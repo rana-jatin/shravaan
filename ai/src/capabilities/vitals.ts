@@ -13,7 +13,9 @@
  * units, the log line carries the metric and never the value, and nothing in
  * this file compares a reading to anything. The one place a vital sign is
  * judged is the safety service's bands, and the one thing that follows from a
- * judgement is a question asked in reviewed copy.
+ * judgement is a question asked in reviewed copy. A deployment can opt into
+ * showing the model the newest readings every turn (ADR 0014); it gets the
+ * same numbers, and still no judgement.
  *
  * BOTH HALVES OF THE CONFIG OR NEITHER. A base URL without a key reaches a
  * service that will answer 401 to everything, which would register two tools
@@ -23,6 +25,7 @@
  */
 
 import { nodeFetch } from "@sp-i/shared/providers/http.ts";
+import { answeredSinceAsked } from "./asked-at.ts";
 import {
   copyKeysFor,
   pendingVitalsReview,
@@ -114,6 +117,23 @@ export const vitalsCapability: Capability = {
     // absence — see the note on `SessionContributions.fetchContext`.
     contributions.fetchContext = (uid) => client.context(uid);
 
+    // The write half of the same seam. Everything else this capability
+    // contributes is read-only to the agent; this one exists because a person
+    // on a device with no screen has nowhere else to say "call me Amma", and a
+    // setting that lasts until the socket closes was never really honoured.
+    contributions.savePreferences = (uid, patch) => client.savePreferences(uid, patch);
+
+    // THE ONE PLACE A READING REACHES A PROMPT WITHOUT BEING ASKED FOR, and
+    // only because a deployment said so. It is not part of `fetchContext` — that
+    // stays identity and entitlements for every caller — and the numbers it
+    // carries are the same numbers `recent_vitals` would return, built by the
+    // same parser. What changes is when the model sees them, not what they say.
+    // docs/adr/0014-health-snapshot-in-prompt.md.
+    const snapshot = cfg.vitals.snapshot;
+    if (snapshot.enabled) {
+      contributions.fetchHealthSnapshot = (uid) => client.snapshot(uid, snapshot.maxAgeHours);
+    }
+
     const { contacts } = parseContacts(cfg.emergency.contacts);
     const transport = buildTransport(cfg);
     const notifier = transport ? new Notifier({ channels: transport.channels }) : null;
@@ -159,13 +179,7 @@ export const vitalsCapability: Capability = {
        * that — least of all one the model has to remember while a person is
        * possibly on the floor.
        */
-      answered: async (record) => {
-        const mark = askedAt(record);
-        if (!mark) return false;
-        const session = sessions.reach(record.uid);
-        if (!session || session.sid !== mark.sid) return false;
-        return session.state.turn_no > mark.turn;
-      },
+      answered: (record) => answeredSinceAsked(sessions, record),
 
       notify: async (record) => {
         if (!notifier || !canEscalate) return { delivered: false, reason: "no_contacts" };
@@ -223,6 +237,10 @@ export const vitalsCapability: Capability = {
       service: redactUrl(apiBase),
       stores: "nothing locally — the safety service owns every reading",
       session_context: "identity and entitlements, never a reading",
+      prompt_snapshot: snapshot.enabled
+        ? `ON — newest reading per kind and last fall within ${snapshot.maxAgeHours}h, ` +
+          `numbers only, reference-only, refreshed at most every ${snapshot.refreshSeconds}s`
+        : "off — readings reach the model only through recent_vitals",
       // Said at boot because it is the promise the design rests on, and an
       // operator reading this line is the person who would notice it breaking.
       never: "the device does not say whether a reading is high, low or normal",
@@ -279,14 +297,4 @@ function readingsOf(record: Escalation): ObservedReading[] {
       typeof (r as ObservedReading).metric === "string" &&
       typeof (r as ObservedReading).value === "number",
   );
-}
-
-/** Where the question was asked. The same mark the daily check-in makes. */
-type AskedAt = { sid: string; turn: number };
-
-function askedAt(record: Escalation): AskedAt | null {
-  const mark = record.payload["askedAt"];
-  if (typeof mark !== "object" || mark === null) return null;
-  const { sid, turn } = mark as Partial<AskedAt>;
-  return typeof sid === "string" && typeof turn === "number" ? { sid, turn } : null;
 }

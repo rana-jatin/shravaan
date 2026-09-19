@@ -18,7 +18,7 @@
 import { createRaiseAlarm, EmergencyAlerter, parseContacts } from "../tools/emergency.ts";
 import { buildTransport, transportGaps } from "../notify/transport.ts";
 import { pendingEmergencyReview } from "../copy/emergency-intent.ts";
-import type { Capability, CapabilityReport } from "./types.ts";
+import { notRegistered, type Capability, type CapabilityReport } from "./types.ts";
 
 export const emergencyCapability: Capability = {
   name: "emergency",
@@ -56,7 +56,7 @@ export const emergencyCapability: Capability = {
         ...transportGaps(cfg),
         effect: "a call for help will be treated as an ordinary turn",
       });
-      return { name: "emergency", registered: false, tools: [], detail: { emergency: false } };
+      return notRegistered("emergency", { emergency: false });
     }
 
     const alerter = new EmergencyAlerter({

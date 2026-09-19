@@ -9,5 +9,32 @@ description = "The real device: mic in / speaker out over the SP-I device WebSoc
 requires-python = ">=3.11"
 dependencies = ["websockets>=13.0", "smbus2>=0.4.3", "paho-mqtt==2.1.0", "gpiozero>=2.0"]
 
+[project.optional-dependencies]
+# Fall detection (pi_client/fall/). Optional: a device without it still talks
+# and still reports its sensors, and says at boot that fall detection is off.
+#
+# scikit-learn is PINNED, not bounded: the artifact is a pickled tree ensemble,
+# and SisFall_model/src/predict.py's `load_bundle` refuses to open it under any
+# version but the one it was trained with. Retraining under a newer one means
+# moving this pin in the same commit. The rest are what `preprocess.py` imports.
+fall = ["scikit-learn==1.8.0", "numpy>=1.26", "scipy>=1.11", "pandas>=2.0", "joblib>=1.3"]
+# The wake word and the help phrases (pi_client/wake/, ADR 0015 W-2). Optional:
+# without it, or without its models in pi/models/, a device streams all day as
+# it always has, and says so at boot. openWakeWord is PINNED because its frozen
+# feature models, and the shape of what they output, are what every head
+# pi/w0/train.py writes depends on. It pulls scikit-learn (unused on the
+# device; our heads run on numpy) and, on Linux, tflite-runtime.
+wake = ["openwakeword==0.6.0", "onnxruntime>=1.17", "numpy>=1.26"]
+# Speaker verification on the wake clip (pi_client/voice/, ADR 0015 §8, W-3b).
+# Optional: without it, wakes carry no verdict and nothing is withheld.
+# kaldi-native-fbank computes the features; it is not sherpa-onnx, which
+# bundles a second onnxruntime into a process openWakeWord already loads one into.
+voice = ["onnxruntime>=1.17", "kaldi-native-fbank==1.22.3", "numpy>=1.26"]
+test = ["pytest>=8.0"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["pi_client"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

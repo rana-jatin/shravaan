@@ -30,7 +30,9 @@
  */
 
 import type { Config } from "@sp-i/shared/config/env.ts";
-import type { JsonContext } from "@sp-i/shared/domain/types.ts";
+import type { AgentPreferencesPatch, JsonContext } from "@sp-i/shared/domain/types.ts";
+import type { HealthSnapshot } from "../domain/vitals.ts";
+import type { SaveOutcome } from "../providers/elderguard.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 import type { EmergencyAlerter } from "../tools/emergency.ts";
 import type { ScheduleStore } from "../scheduler/types.ts";
@@ -113,9 +115,34 @@ export type SessionContributions = {
    * one payload in this system the device may bring up unprompted. Identity
    * and entitlements belong in it; a health record does not, however
    * convenient the same client makes it. The service refuses to put one there
-   * and there is a test on that side asserting the absence.
+   * and there is a test on that side asserting the absence. Readings reach a
+   * prompt by `fetchHealthSnapshot` below or not at all.
    */
   fetchContext?: (uid: string) => Promise<JsonContext | null>;
+  /**
+   * The newest reading of each kind and the newest fall, rendered into the
+   * prompt every turn as reference.
+   *
+   * ⚠ PRESENT ONLY WHERE A DEPLOYMENT SWITCHED IT ON (`VITALS_SNAPSHOT_IN_PROMPT`)
+   * — it reverses the rule that a reading reaches the model only when the
+   * person asks. A separate contribution from `fetchContext`, rather than a
+   * field on it, so that context stays health-free for every caller and this
+   * is one switch rather than a promise each of them keeps. See
+   * docs/adr/0014-health-snapshot-in-prompt.md.
+   *
+   * Throws on a failure; the session keeps what it had.
+   */
+  fetchHealthSnapshot?: (uid: string) => Promise<HealthSnapshot>;
+  /**
+   * Writing a setting back, and the only write in this whole payload.
+   *
+   * Supplied by the same capability as `fetchContext` and for the same reason:
+   * the client, the URL and the credential belong to whoever configured them.
+   * Without it a session still honours "speak slower" for as long as it lasts
+   * and simply cannot write it down — which the tool reports rather than
+   * hides.
+   */
+  savePreferences?: (uid: string, patch: AgentPreferencesPatch) => Promise<SaveOutcome>;
 };
 
 /**

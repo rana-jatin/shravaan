@@ -15,6 +15,7 @@
  */
 
 import type { Fact, FactKind, MemWriteEvent } from "@sp-i/shared/domain/types.ts";
+import { FACT_KINDS } from "@sp-i/shared/domain/types.ts";
 import type { LlmClient } from "../providers/llm-client.ts";
 
 export type DistilledFact = {
@@ -33,14 +34,6 @@ export type Distillation = {
   open_threads: string[];
   mood?: "positive" | "neutral" | "negative" | "mixed";
 };
-
-const FACT_KINDS: FactKind[] = [
-  "preference",
-  "biographical",
-  "relationship",
-  "commitment",
-  "aversion",
-];
 
 const SYSTEM = `You distil durable facts from a conversation between a person and their companion assistant.
 

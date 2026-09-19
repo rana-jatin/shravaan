@@ -13,8 +13,18 @@
  */
 
 import type { ChatMessage } from "../providers/llm-client.ts";
-import type { Profile, Turn } from "@sp-i/shared/domain/types.ts";
+import type { AgentPreferences, Profile, Turn } from "@sp-i/shared/domain/types.ts";
+import type { HealthSnapshot } from "../domain/vitals.ts";
+import { wallClockIn } from "../scheduler/timezone.ts";
 import { SYSTEM_PROMPT } from "./session-deps.ts";
+
+/** A snapshot plus what it takes to say how old each reading is. */
+export type RenderableSnapshot = {
+  snapshot: HealthSnapshot;
+  now: Date;
+  /** The person's zone, so `at` is the time on their clock. */
+  timezone: string;
+};
 
 /**
  * Build the LLM window: oldest first, capped, with each turn's own language.
@@ -22,11 +32,21 @@ import { SYSTEM_PROMPT } from "./session-deps.ts";
  * `language` is per turn rather than per session on purpose — a code-mixing
  * user produces a mixed window, and the model should see that rather than a
  * flattened single value (docs/02-data-contracts.md section 2.4).
+ *
+ * The system message is assembled in DURABILITY ORDER — the stable prompt, then
+ * what the person chose, then what we inferred about them, then (where a
+ * deployment opted in) the health snapshot — because that is also cache order.
+ * Preferences change a few times in a lifetime, the profile changes every
+ * session and the snapshot every turn, so this order extends the
+ * byte-identical prefix Sarvam prices at roughly a third instead of stranding
+ * it behind something that moves.
  */
 export function buildMessages(
   turns: readonly Turn[],
   profile: Profile | null,
   userText: string,
+  preferences?: AgentPreferences | null,
+  health?: RenderableSnapshot | null,
 ): ChatMessage[] {
   const history = [...turns]
     .reverse()
@@ -42,11 +62,68 @@ export function buildMessages(
     history[history.length - 1]!.role === "user" &&
     history[history.length - 1]!.content === userText;
 
+  // Memory off means the profile is not rendered AT ALL — not trimmed, not
+  // summarised. The other half of that switch is in the session, which stops
+  // emitting mem:writes; one without the other would still be leaking
+  // yesterday, or still be collecting.
+  const remembering = preferences?.memory_enabled !== false;
+
   return [
-    { role: "system" as const, content: SYSTEM_PROMPT + profileBlock(profile) },
+    {
+      role: "system" as const,
+      content:
+        SYSTEM_PROMPT +
+        preferencesBlock(preferences) +
+        (remembering ? profileBlock(profile) : "") +
+        // LAST, because it is the least durable thing here: the readings move
+        // between turns and `minutes_ago` moves every turn, so anything after
+        // it would fall out of the cached prefix with it.
+        (health ? healthSnapshotBlock(health.snapshot, health.now, health.timezone) : ""),
+    },
     ...history,
     ...(alreadyIncluded ? [] : [{ role: "user" as const, content: userText }]),
   ];
+}
+
+/**
+ * What they asked for, as standing instructions.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * WHAT IS DELIBERATELY NOT IN HERE, because both omissions look like bugs.
+ *
+ * NOTHING ABOUT LANGUAGE. SYSTEM_PROMPT already says to reply in the language
+ * the user is speaking, and gates 2 and 3 own switching. A stored language is a
+ * SEED and a TTS voice — it opens the session and picks the voice — and as a
+ * standing instruction it would fight the gate on every code-mixed turn, which
+ * is most turns for most of these users.
+ *
+ * NOTHING ABOUT PACE. That is a parameter on the TTS socket. A model told to
+ * "speak slowly" writes shorter sentences with more full stops, which is a
+ * different thing than a slower voice and not the thing anybody asked for.
+ *
+ * The name instruction carries its own hedge for the same reason profileBlock
+ * does: a companion that opens every sentence with your name is not warm, it is
+ * a call centre.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export function preferencesBlock(preferences: AgentPreferences | null | undefined): string {
+  const p = preferences;
+  if (!p) return "";
+
+  const lines: string[] = [];
+  if (p.preferred_name) {
+    lines.push(
+      `They ask to be called ${p.preferred_name}. Use it when it is natural, ` +
+        `not in every sentence.`,
+    );
+  }
+  if (p.pronouns) lines.push(`Refer to them as ${p.pronouns}.`);
+  if (p.response_length === "brief") {
+    lines.push(`They have asked you to keep it short: one sentence unless they ask for more.`);
+  }
+  if (lines.length === 0) return "";
+
+  return `\n\n${lines.join("\n")}`;
 }
 
 /**
@@ -85,4 +162,111 @@ export function profileBlock(profile: Profile | null): string {
     `Draw on this only when it is genuinely relevant. Do not recite it, and do not ` +
     `open by listing what you remember — that is unsettling rather than warm.`
   );
+}
+
+/**
+ * The standing instructions that travel with the readings.
+ *
+ * Each clause is a failure somebody would otherwise meet:
+ *
+ * - "Do not bring these up yourself." A companion that opens with this
+ *   morning's oxygen level is the product the context payload was kept clean
+ *   to avoid. The model knowing is the decision (ADR 0014); the model raising
+ *   it is not.
+ * - "whether their device measured it or they told you". "You told me" and
+ *   "your band measured" are not interchangeable sentences, for the same reason
+ *   `source` travels on `recent_vitals`.
+ * - "Never say whether a reading is high, low, normal…" The rule the whole
+ *   vitals capability exists under. The JSON below carries nothing that judges
+ *   a reading, so the only way one gets judged is the model improvising —
+ *   which is what this sentence is for.
+ * - "do not mention it unless they do". The escalation ladder asks about a
+ *   fall in reviewed copy and decides whether it was answered. A model that
+ *   also asked would be a second, unreviewed voice on the same question, and a
+ *   false alarm (the detector's rate is about one an hour of activity on its
+ *   own test set) would be raised twice.
+ */
+const HEALTH_SNAPSHOT_RULES =
+  "Health readings on record, for reference only. Do not bring these up yourself. " +
+  "If they ask about their health or a reading, you may tell them the number, the unit, " +
+  "when it was taken, and whether their device measured it or they told you. Never say " +
+  "whether a reading is high, low, normal, better or worse, or what it might mean. If a " +
+  "fall is listed, do not mention it unless they do — the device asks about falls separately.";
+
+/**
+ * The newest reading of each kind, and the newest fall, as reference.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ONLY IN A DEPLOYMENT THAT SWITCHED IT ON (`VITALS_SNAPSHOT_IN_PROMPT`), and it
+ * reverses the rule that vitals reach the model only when asked for. See
+ * docs/adr/0014-health-snapshot-in-prompt.md for why, and for what it still
+ * forbids.
+ *
+ * WHAT IS DELIBERATELY NOT IN HERE: a band, a direction, an alert, a trend, a
+ * detector's probability. The snapshot type cannot hold them — `parseSnapshot`
+ * builds it field by field — and this function names every key it writes, so
+ * neither half can pass one through by accident.
+ *
+ * `minutes_ago` IS COMPUTED HERE rather than left to the model, which has no
+ * clock and does date arithmetic badly. `at` is the person's own wall clock,
+ * written with the date because the window reaches back three days and "10:30"
+ * alone would be yesterday's as easily as today's.
+ *
+ * EMPTY RENDERS NOTHING. No readings and no fall is the same to the model as no
+ * snapshot at all, and `recent_vitals` still answers a question about an older
+ * reading.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export function healthSnapshotBlock(snapshot: HealthSnapshot, now: Date, timezone: string): string {
+  const readings = snapshot.readings.map((r) => ({
+    kind: r.kind,
+    value: r.value,
+    ...(r.second === undefined ? {} : { second: r.second }),
+    unit: r.unit,
+    at: localStamp(r.at, timezone),
+    minutes_ago: minutesAgo(r.at, now),
+    source: r.source,
+  }));
+  const fall = snapshot.lastFall;
+  if (readings.length === 0 && !fall) return "";
+
+  const body = {
+    readings,
+    ...(fall
+      ? {
+          last_fall: {
+            at: localStamp(fall.at, timezone),
+            minutes_ago: minutesAgo(fall.at, now),
+            source: fall.source,
+          },
+        }
+      : {}),
+  };
+  return `\n\n${HEALTH_SNAPSHOT_RULES}\n${JSON.stringify(body)}`;
+}
+
+/** Whole minutes, never negative: a device clock running ahead is "just now". */
+function minutesAgo(at: string, now: Date): number {
+  return Math.max(0, Math.round((now.getTime() - Date.parse(at)) / 60_000));
+}
+
+/**
+ * `2026-09-18 10:30` on the person's clock.
+ *
+ * An unusable zone falls back to UTC, marked as such, rather than throwing out
+ * of prompt assembly — a wrong clock face is a worse answer than a labelled
+ * one, and a turn that fails to build is worse than both.
+ */
+function localStamp(at: string, timezone: string): string {
+  const instant = new Date(at);
+  try {
+    const w = wallClockIn(instant, timezone);
+    return `${w.year}-${pad(w.month)}-${pad(w.day)} ${pad(w.hour)}:${pad(w.minute)}`;
+  } catch {
+    return `${instant.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  }
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
 }

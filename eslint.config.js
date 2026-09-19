@@ -17,8 +17,21 @@ export default tseslint.config(
   {
     // frontend/ is a browser app (JSX, DOM globals, its own tsconfig target)
     // and needs its own eslint setup (react-hooks, jsx-a11y, ...) — out of
-    // scope for the starter. Everything else here is the Node-side rules.
-    ignores: ["node_modules/", "dist/", "assets/", "*.config.js", "frontend/"],
+    // scope for the starter. SisFall_model/ is a Python project; the only
+    // JavaScript in it is the data and charts of a generated HTML report.
+    // .venv/ is the Python environment W-0's tooling runs in
+    // (docs/w0-help-detection.md), and its packages ship JavaScript of their
+    // own — gitignored, so prettier skips it, but eslint does not read that.
+    // Everything else here is the Node-side rules.
+    ignores: [
+      "node_modules/",
+      "dist/",
+      "assets/",
+      "*.config.js",
+      "frontend/",
+      "SisFall_model/",
+      ".venv/",
+    ],
   },
 
   eslint.configs.recommended,

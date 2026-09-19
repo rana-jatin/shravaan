@@ -39,21 +39,11 @@
  */
 
 import type { LanguageCode } from "@sp-i/shared/domain/types.ts";
-import type { CopySet } from "../i18n/types.ts";
+import { DRAFT_LANGUAGES, type CopySet } from "../i18n/types.ts";
 import { t } from "../i18n/resolve.ts";
 
 /** Languages whose phrases still need a native speaker. */
-export const PENDING_REVIEW: LanguageCode[] = [
-  "bn-IN",
-  "ta-IN",
-  "te-IN",
-  "gu-IN",
-  "kn-IN",
-  "ml-IN",
-  "mr-IN",
-  "pa-IN",
-  "or-IN",
-];
+export const PENDING_REVIEW: readonly LanguageCode[] = DRAFT_LANGUAGES;
 
 /**
  * ⚠ TWO TIERS, AND THE SPLIT IS THE MOST IMPORTANT DECISION IN THIS FILE.

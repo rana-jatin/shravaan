@@ -142,6 +142,22 @@ are, in copy a human reviewed. If you find yourself wanting to tell somebody
 alone at eleven at night that their pulse looked wrong, that is the moment this
 rule exists for.
 
+### A write about the person asks whose voice it was
+
+A device that verifies its speaker puts a verdict on each wake (ADR 0015 §8). If
+your tool writes something down as the person's — a confirmation, a reading, a
+setting, a fact — call `ctx.host.speaker()` first. On `someone_else`, stop and
+return `reason: "voice_not_matched"` as data. If the tool has a live effect as
+well, keep the effect and skip the write.
+
+- **Never refuse anything else on it.** Help, conversation and every read are
+  untouched, because the voice this misjudges is the person's own on a bad day.
+- **Never treat `unknown` as a non-match.** Every device that does not verify
+  sends `unknown`, and so does the answer to every reminder.
+
+Nothing enforces this, so a reviewer has to. See `ai/test/attribution.test.ts`
+for the shape.
+
 ### Config is nested by concern, and validated at boot
 
 `cfg.thing.apiBase`, not `cfg.thingApiBase`. Fail at boot, not on the first

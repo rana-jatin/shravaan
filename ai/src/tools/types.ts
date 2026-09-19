@@ -13,9 +13,47 @@
  *      would be spoken by a Hindi voice.
  */
 
-import type { FactKind, JsonContext, LanguageCode } from "@sp-i/shared/domain/types.ts";
+import type {
+  AgentPreferencesPatch,
+  FactKind,
+  JsonContext,
+  LanguageCode,
+} from "@sp-i/shared/domain/types.ts";
+import type { SaveOutcome } from "../providers/elderguard.ts";
+import type { Attribution } from "../domain/attribution.ts";
 import type { MoodTrend } from "../domain/care-signals.ts";
 import type { GameHost } from "../domain/games/types.ts";
+
+/**
+ * A preference write as a tool sees it: the safety service's answer, or the
+ * session declining to ask because the voice was not the person's (ADR 0015
+ * §8). Not a SaveOutcome variant — the service never says that; we do.
+ */
+export type PreferenceWrite = SaveOutcome | { saved: false; reason: "voice_not_matched" };
+
+/**
+ * Something only some devices can do, which a tool may need before it is
+ * offered. Entitlement asks "may this person have it"; this asks "can the
+ * thing on the table do it". A tool that needs a feature the device did not
+ * announce is never described to the model (see ToolRegistry.offerableTo).
+ */
+export type DeviceFeature = "voice_id";
+
+/** What the device said in `hello` about verifying voices (ADR 0015 §8). */
+export type VoiceIdStatus = {
+  /** A voiceprint is on the device now. */
+  enrolled: boolean;
+  /** The wake phrase the takes are made of, as the device says it. */
+  phrase: string | null;
+};
+
+/** The answer to "learn my voice". A refusal is data, never an error. */
+export type EnrolStart =
+  | { started: true; takes: number; phrase: string | null; replacing: boolean }
+  | {
+      started: false;
+      reason: "device_cannot_verify" | "voice_not_matched" | "already_enrolling" | "media_playing";
+    };
 
 /**
  * The slice of the live session a tool is allowed to touch.
@@ -49,6 +87,85 @@ export interface SessionToolHost {
   /** Current TTS pace, and a setter that clamps to a sane speaking range. */
   pace(): number;
   setPace(pace: number): number;
+
+  /**
+   * Is there anywhere to write a setting down at all?
+   *
+   * Synchronous, and separate from `savePreference` for the reason `pace()` is
+   * separate from `setPace()`: the two tools with a LIVE effect must answer
+   * "will this last?" without waiting for a network round trip to find out.
+   * Deployment shape is knowable now; whether one particular write landed is
+   * not, and is not worth four seconds of somebody's turn.
+   *
+   * Also false while `speaker()` is `someone_else`: nothing said in that voice
+   * is written down, so nothing said in it will last.
+   */
+  remembers(): boolean;
+
+  /**
+   * Whose voice woke the device, as far as the device could tell (ADR 0015 §8).
+   *
+   * `someone_else` is the only answer that withholds anything, and what it
+   * withholds is a WRITE. Two ways to honour it, and a tool is one or the other:
+   *
+   *   - A tool whose whole effect is the write — confirming a dose, storing a
+   *     reading, remembering or forgetting a fact — asks this and stops, with
+   *     `reason: "voice_not_matched"` as data for the model to narrate.
+   *   - A tool with a live effect — language, pace — runs, and the host
+   *     declines the write behind it: `remembers()` is false and
+   *     `savePreference` answers `voice_not_matched`. The voice changes for the
+   *     conversation and is not changed tomorrow.
+   *
+   * Nothing else consults it. Help, stop, music, reads and conversation do not.
+   */
+  speaker(): Attribution;
+
+  /**
+   * Write down a setting, because they asked for it.
+   *
+   * ⚠ THE CALLER IS WHAT MAKES THIS HONEST. Nothing on the other end can tell a
+   * choice from a guess, so only a tool the user actually triggered may reach
+   * this — never detection, never the distiller.
+   *
+   * AWAIT THIS ONLY WHERE THE WRITE *IS* THE EFFECT. Setting a name changes
+   * nothing until it is stored, so `set_preference` waits on it. A pace or a
+   * language has already changed the voice by the time this is called, and
+   * waiting on the write would put a backend round trip inside a 250 ms tool —
+   * so those fire it and forget it, on the same principle as `#emitMemWrite`:
+   * a failure here degrades tomorrow's conversation, not today's turn.
+   *
+   * Never throws. A backend that is missing or unreachable comes back as
+   * `saved: false` with a reason, because a tool result is narrated to the user
+   * and "I could not write that down" is a sentence; an exception is a spoken
+   * apology from a key with nine placeholder translations.
+   */
+  savePreference(patch: AgentPreferencesPatch): Promise<PreferenceWrite>;
+
+  /**
+   * Whether this device verifies voices, and whether it has one enrolled.
+   * Null for every device that does not, which is every device before W-3b.
+   */
+  voiceId(): VoiceIdStatus | null;
+
+  /**
+   * Ask the device to learn the person's voice from `takes` repetitions of the
+   * wake phrase, starting once this reply has finished playing, so that the
+   * instructions, in the companion's own voice, are not what it learns. The
+   * ASR sleeps while it listens: the takes are the wake phrase, which never
+   * leaves the device. The session speaks the result when the device reports.
+   *
+   * Refused for `someone_else`: a voiceprint is a write about the person, and
+   * a visitor replacing it would make the person the stranger (ADR 0015 §8).
+   */
+  enrolVoice(takes: number): EnrolStart;
+
+  /**
+   * Delete the voiceprint from the device, and wait for it to say so. Anyone
+   * may ask: deleting it is the direction consent runs, and the device falls
+   * back to `unknown`, which is where every device started. Throws if the
+   * device does not answer, which is the device failing, not a domain outcome.
+   */
+  forgetVoice(): Promise<{ existed: boolean }>;
 
   /** Close once the current reply has drained. Never mid-sentence. */
   requestEnd(reason: string): void;
@@ -164,6 +281,8 @@ export type ToolDefinition = {
   mutates_context: boolean;
   /** Entitlement required to OFFER this tool at all. */
   requires_entitlement?: string | undefined;
+  /** A device feature required to offer it. See DeviceFeature. */
+  requires_device?: DeviceFeature | undefined;
 
   handler: (
     args: Record<string, unknown>,

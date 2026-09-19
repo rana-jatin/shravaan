@@ -1,10 +1,11 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import alerts, auth, companion, devices, telemetry
+from app.api.v1.endpoints import alerts, auth, companion, devices, preferences, telemetry
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
 api_router.include_router(devices.router)
+api_router.include_router(preferences.router)
 api_router.include_router(telemetry.router)
 api_router.include_router(alerts.router)
 # Mounted unconditionally, unlike the companion capabilities on the Node side,

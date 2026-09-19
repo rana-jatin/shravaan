@@ -27,11 +27,24 @@ const TRANSITIONS: Record<TurnPhase, Partial<Record<TurnEvent["type"], TurnPhase
     idle_timeout: "idle",
     proactive_speech: "speaking",
   },
-  user_speaking: { partial: "user_speaking", speech_end: "thinking" },
+  // `turn_skipped` from both phases where somebody is talking: an utterance can
+  // end with nothing to answer, and the phase has to come back to a gap on its
+  // own rather than wait for a speech_end that is not coming (D14).
+  user_speaking: { partial: "user_speaking", speech_end: "thinking", turn_skipped: "listening" },
   thinking: { first_clause_ready: "speaking", tool_dispatched: "tool_wait" },
   tool_wait: { tool_result: "speaking", first_clause_ready: "speaking" },
   speaking: { speech_start: "interrupted", playback_drained: "listening" },
-  interrupted: { speech_start: "user_speaking", partial: "user_speaking" },
+  // `speech_end` HERE is the other half of D14. A barge-in lands in this phase
+  // on the interrupter's FIRST sign of speech, and the provider does not send a
+  // second speech_start for the same sentence — so without this edge their
+  // final found no way out, the reply to it ran and drained in `interrupted`,
+  // and the session never reached `listening` again until they spoke once more.
+  interrupted: {
+    speech_start: "user_speaking",
+    partial: "user_speaking",
+    speech_end: "thinking",
+    turn_skipped: "listening",
+  },
 };
 
 export type TransitionResult = {

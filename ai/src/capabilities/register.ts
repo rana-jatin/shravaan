@@ -22,7 +22,13 @@ import type { EscalationStore } from "../escalation/types.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
 import { SessionRegistry } from "../orchestrator/session-registry.ts";
 import { CAPABILITIES } from "./catalogue.ts";
-import type { Capability, CapabilityLog, CapabilityReport, SessionContributions } from "./types.ts";
+import {
+  notRegistered,
+  type Capability,
+  type CapabilityLog,
+  type CapabilityReport,
+  type SessionContributions,
+} from "./types.ts";
 
 export type CapabilityWiring = {
   tools: ToolRegistry;
@@ -127,7 +133,7 @@ export function registerCapabilities(
         capability: capability.name,
         err: err instanceof Error ? err.message : String(err),
       });
-      reports.push({ name: capability.name, registered: false, tools: [], detail: {} });
+      reports.push(notRegistered(capability.name));
     }
   }
 

@@ -62,4 +62,39 @@ describe("device transport", () => {
     assert.equal(ws.readyState, WebSocket.OPEN);
     ws.close();
   });
+
+  it("takes a device that verifies voices, and its reports, before and after hello", async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    // Before hello there is no session to give them to; after it, a report
+    // nobody asked for and a malformed one must both be survivable.
+    ws.send(JSON.stringify({ type: "voice_enrolment", status: "done", takes: 3 }));
+    ws.send(JSON.stringify({ type: "voice_forgotten", existed: true }));
+    const ready = new Promise<void>((r) =>
+      ws.on("message", (d) => {
+        if ((JSON.parse(d.toString()) as Record<string, unknown>)["type"] === "ready") r();
+      }),
+    );
+    ws.send(
+      JSON.stringify({
+        type: "hello",
+        uid: "u-voice",
+        listen: "on_wake",
+        voice_id: { enrolled: false, phrase: "Hey Shravaan" },
+      }),
+    );
+    await ready;
+    for (const m of [
+      { type: "voice_enrolment", status: "take", n: 1, of: 3 },
+      { type: "voice_enrolment", status: "nonsense" },
+      { type: "voice_enrolment" },
+      { type: "voice_forgotten" },
+      { type: "wake", trigger: "wake_word", phrase: "hey-shravaan", voice: { match: "yes" } },
+    ]) {
+      ws.send(JSON.stringify(m));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(ws.readyState, WebSocket.OPEN);
+    ws.close();
+  });
 });

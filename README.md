@@ -92,6 +92,7 @@ loops — one scheduler, one escalation sweep:
 | Vitals | Keeps readings the person recites; picks up alerts the safety service raised from the band. | `VITALS_API_BASE` + `VITALS_API_KEY` |
 | Emergency | `raise_alarm`, plus a local phrase matcher that runs before the model. | `EMERGENCY_CONTACTS` |
 | Calendar, weather, news, music | Read-only helpers. | their own feeds and keys |
+| Panchang | Today's tithi, sunrise, Rahu Kalam and choghadiya; when a Hindu, Sikh, Jain or Muslim festival falls. Computed on the server. Hindu, Sikh and Jain dates are pinned to published calendars, for the home city or any Indian city the person names; Muslim dates are one date for all of India, predicted from the crescent at New Delhi and said as expected. | `PANCHANG_ENABLED` + the traditions the person keeps (+ a home, or it asks which city; + `PANCHANG_MUSLIM_SECT` for a Muslim household) |
 
 **Everything that reacts to a person's health does the same three things, in
 this order: ask them, wait, then tell somebody.** Nothing in this product tells
@@ -211,7 +212,7 @@ The full list, with the reasoning for each, is in
 | [docs/06-speakability-gate.md](docs/06-speakability-gate.md) | Heard vs. speakable, and the three gates. |
 | [docs/07-defect-register.md](docs/07-defect-register.md) | Known defects, with the mechanism for each. |
 | [docs/08-follow-ups.md](docs/08-follow-ups.md) | What was deliberately not done, and why. |
-| [docs/adr/](docs/adr/) | Ten architecture decisions, including ones still Proposed. |
+| [docs/adr/](docs/adr/) | Thirteen architecture decisions, including ones still Proposed. |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) is how to add a capability without editing
 anybody else's code. `CLAUDE.md` has the conventions and gotchas for anyone

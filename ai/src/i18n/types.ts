@@ -66,6 +66,23 @@ export const ready = (...variants: string[]): CopySet => ({ variants, needsNativ
 /** Machine-drafted. Counted at boot, and not shippable. */
 export const draft = (...variants: string[]): CopySet => ({ variants, needsNativeReview: true });
 
+/**
+ * The nine languages still awaiting native-speaker review — repeated across
+ * every hand-rolled phrase table that predates this resolver (refusals.ts,
+ * emergency-intent.ts, stop-intent.ts), each as its own `PENDING_REVIEW`.
+ */
+export const DRAFT_LANGUAGES: readonly LanguageCode[] = [
+  "bn-IN",
+  "ta-IN",
+  "te-IN",
+  "gu-IN",
+  "kn-IN",
+  "ml-IN",
+  "mr-IN",
+  "pa-IN",
+  "or-IN",
+];
+
 /** One line of the boot-time review report. */
 export type ReviewEntry = {
   /** Which catalogue — "filler", "gate.unsupported_language", "medication". */

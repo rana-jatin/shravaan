@@ -39,8 +39,7 @@ export type AsrOptions = {
  * NEVER populated on this path. Sarvam documents `language_probability`, a
  * detection score, and no ASR confidence anywhere (docs/05-open-questions.md Q4).
  */
-export type TranscriptEvent = AsrTranscript;
-export type SarvamAsrEvents = AsrEvents;
+type TranscriptEvent = AsrTranscript;
 
 export class SarvamAsr extends EventEmitter<AsrEvents> implements AsrClient {
   readonly provider = "sarvam" as const;

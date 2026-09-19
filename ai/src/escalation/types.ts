@@ -23,6 +23,7 @@
  */
 
 import type { Iso8601 } from "@sp-i/shared/domain/types.ts";
+import { compareByThenId } from "../domain/sort.ts";
 
 /**
  * Where one reminder has got to.
@@ -171,6 +172,5 @@ export type EscalationStore = {
 
 /** Oldest due first: a backlog is worked in the order it happened. */
 export function compareEscalations(a: Escalation, b: Escalation): number {
-  if (a.dueAt !== b.dueAt) return a.dueAt < b.dueAt ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return compareByThenId(a, b, (e) => e.dueAt);
 }

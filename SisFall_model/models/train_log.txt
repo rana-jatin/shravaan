@@ -1,0 +1,168 @@
+==============================================================================
+1. DATASET
+==============================================================================
+[preprocess] reusing cached C:\Users\Lenovo\Desktop\Semester_Project\SisFall_model\data\windows.parquet
+  276,674 windows at 0.24 s stride (2.74% positive)
+  139,309 windows on the 0.48 s evaluation grid (2.72% positive)
+  4505 trials (1798 fall / 2707 ADL), 38 subjects, 14.54 h of ADL recording
+  18,569 guard-band windows dropped entirely
+
+==============================================================================
+2. TUNING (grouped by subject)
+==============================================================================
+
+[tune] config 1/6: {'max_iter': 200, 'learning_rate': 0.1, 'max_leaf_nodes': 31, 'l2_regularization': 0.0}
+  [split check] tune cfg1 subject-CV fold 1/5: 30 train / 8 test subjects, no overlap
+    fold 1 done in 10s (27567 test windows)
+  [split check] tune cfg1 subject-CV fold 2/5: 31 train / 7 test subjects, no overlap
+    fold 2 done in 7s (27017 test windows)
+  [split check] tune cfg1 subject-CV fold 3/5: 30 train / 8 test subjects, no overlap
+    fold 3 done in 7s (28958 test windows)
+  [split check] tune cfg1 subject-CV fold 4/5: 30 train / 8 test subjects, no overlap
+    fold 4 done in 7s (28727 test windows)
+  [split check] tune cfg1 subject-CV fold 5/5: 31 train / 7 test subjects, no overlap
+    fold 5 done in 2s (27040 test windows)
+  -> PR-AUC 0.99375  sens 0.9889 @ 0.96 FA/h (thr 0.960)
+
+[tune] config 2/6: {'max_iter': 400, 'learning_rate': 0.06, 'max_leaf_nodes': 31, 'l2_regularization': 1.0}
+  [split check] tune cfg2 subject-CV fold 1/5: 30 train / 8 test subjects, no overlap
+    fold 1 done in 15s (27567 test windows)
+  [split check] tune cfg2 subject-CV fold 2/5: 31 train / 7 test subjects, no overlap
+    fold 2 done in 14s (27017 test windows)
+  [split check] tune cfg2 subject-CV fold 3/5: 30 train / 8 test subjects, no overlap
+    fold 3 done in 15s (28958 test windows)
+  [split check] tune cfg2 subject-CV fold 4/5: 30 train / 8 test subjects, no overlap
+    fold 4 done in 14s (28727 test windows)
+  [split check] tune cfg2 subject-CV fold 5/5: 31 train / 7 test subjects, no overlap
+    fold 5 done in 11s (27040 test windows)
+  -> PR-AUC 0.99501  sens 0.9883 @ 0.62 FA/h (thr 0.940)
+
+[tune] config 3/6: {'max_iter': 400, 'learning_rate': 0.06, 'max_leaf_nodes': 63, 'l2_regularization': 1.0}
+  [split check] tune cfg3 subject-CV fold 1/5: 30 train / 8 test subjects, no overlap
+    fold 1 done in 21s (27567 test windows)
+  [split check] tune cfg3 subject-CV fold 2/5: 31 train / 7 test subjects, no overlap
+    fold 2 done in 20s (27017 test windows)
+  [split check] tune cfg3 subject-CV fold 3/5: 30 train / 8 test subjects, no overlap
+    fold 3 done in 18s (28958 test windows)
+  [split check] tune cfg3 subject-CV fold 4/5: 30 train / 8 test subjects, no overlap
+    fold 4 done in 11s (28727 test windows)
+  [split check] tune cfg3 subject-CV fold 5/5: 31 train / 7 test subjects, no overlap
+    fold 5 done in 5s (27040 test windows)
+  -> PR-AUC 0.99474  sens 0.9883 @ 0.96 FA/h (thr 0.940)
+
+[tune] config 4/6: {'max_iter': 600, 'learning_rate': 0.05, 'max_leaf_nodes': 31, 'l2_regularization': 10.0}
+  [split check] tune cfg4 subject-CV fold 1/5: 30 train / 8 test subjects, no overlap
+    fold 1 done in 21s (27567 test windows)
+  [split check] tune cfg4 subject-CV fold 2/5: 31 train / 7 test subjects, no overlap
+    fold 2 done in 21s (27017 test windows)
+  [split check] tune cfg4 subject-CV fold 3/5: 30 train / 8 test subjects, no overlap
+    fold 3 done in 21s (28958 test windows)
+  [split check] tune cfg4 subject-CV fold 4/5: 30 train / 8 test subjects, no overlap
+    fold 4 done in 21s (28727 test windows)
+  [split check] tune cfg4 subject-CV fold 5/5: 31 train / 7 test subjects, no overlap
+    fold 5 done in 12s (27040 test windows)
+  -> PR-AUC 0.99458  sens 0.9833 @ 0.96 FA/h (thr 0.940)
+
+[tune] config 5/6: {'max_iter': 400, 'learning_rate': 0.1, 'max_leaf_nodes': 15, 'l2_regularization': 0.0}
+  [split check] tune cfg5 subject-CV fold 1/5: 30 train / 8 test subjects, no overlap
+    fold 1 done in 8s (27567 test windows)
+  [split check] tune cfg5 subject-CV fold 2/5: 31 train / 7 test subjects, no overlap
+    fold 2 done in 9s (27017 test windows)
+  [split check] tune cfg5 subject-CV fold 3/5: 30 train / 8 test subjects, no overlap
+    fold 3 done in 6s (28958 test windows)
+  [split check] tune cfg5 subject-CV fold 4/5: 30 train / 8 test subjects, no overlap
+    fold 4 done in 9s (28727 test windows)
+  [split check] tune cfg5 subject-CV fold 5/5: 31 train / 7 test subjects, no overlap
+    fold 5 done in 10s (27040 test windows)
+  -> PR-AUC 0.96154  sens 0.9722 @ 2.00 FA/h (thr 0.999)
+
+[tune] config 6/6: {'max_iter': 300, 'learning_rate': 0.08, 'max_leaf_nodes': 31, 'l2_regularization': 1.0, 'class_weight': 'balanced'}
+  [split check] tune cfg6 subject-CV fold 1/5: 30 train / 8 test subjects, no overlap
+    fold 1 done in 11s (27567 test windows)
+  [split check] tune cfg6 subject-CV fold 2/5: 31 train / 7 test subjects, no overlap
+    fold 2 done in 7s (27017 test windows)
+  [split check] tune cfg6 subject-CV fold 3/5: 30 train / 8 test subjects, no overlap
+    fold 3 done in 10s (28958 test windows)
+  [split check] tune cfg6 subject-CV fold 4/5: 30 train / 8 test subjects, no overlap
+    fold 4 done in 10s (28727 test windows)
+  [split check] tune cfg6 subject-CV fold 5/5: 31 train / 7 test subjects, no overlap
+    fold 5 done in 10s (27040 test windows)
+  -> PR-AUC 0.99495  sens 0.9822 @ 0.69 FA/h (thr 0.995)
+
+[tune] winner: {'max_iter': 200, 'learning_rate': 0.1, 'max_leaf_nodes': 31, 'l2_regularization': 0.0}
+
+==============================================================================
+3. PRIMARY SPLIT - subject-wise GroupKFold(5)
+==============================================================================
+  selected threshold 0.960  (maximum trial sensitivity at <= 1.0 false alarms per hour of ADL)
+  ROC-AUC 0.99968   PR-AUC 0.99375
+  trial sensitivity 0.9889 (1778/1798)   0.96 FA/h  (14 events / 14.54 h)
+  wrote C:\Users\Lenovo\Desktop\Semester_Project\SisFall_model\models\threshold_sweep.csv
+  post-impact leakage probe: pre-impact negatives fire 0.0000%, post-impact (lying on the floor) negatives fire 0.1135%
+
+==============================================================================
+4. SECONDARY SPLIT - device-block holdout
+==============================================================================
+  [split check] device-block holdout: 19 train / 19 test subjects, no overlap
+  ROC-AUC 0.99980   PR-AUC 0.99691
+  at the CV threshold 0.960: sensitivity 0.9947, 1.13 FA/h
+
+==============================================================================
+5. TRANSFER - train on adults (SA), false alarms on elderly (SE)
+==============================================================================
+  [split check] SA -> SE transfer: 23 train / 15 test subjects, no overlap
+  elderly false alarms: 15 events in 5.01 h = 3.00 FA/h
+
+==============================================================================
+6. FINAL MODEL on all 38 subjects
+==============================================================================
+  fitted on 276,674 windows in 8s
+  wrote C:\Users\Lenovo\Desktop\Semester_Project\SisFall_model\models\fall_detector_v1.joblib (0.4 MB)
+  wrote C:\Users\Lenovo\Desktop\Semester_Project\SisFall_model\models\metrics.json
+
+==============================================================================
+7. BREAKDOWNS at threshold 0.960 (subject-wise CV, out-of-fold)
+==============================================================================
+
+  Per fall type:
+    F01  Fwd fall walking (slip)            119/119  100.00%
+    F02  Bwd fall walking (slip)            120/120  100.00%
+    F03  Lateral fall walking (slip)        120/120  100.00%
+    F04  Fwd fall walking (trip)            120/120  100.00%
+    F05  Fwd fall jogging (trip)            120/120  100.00%
+    F06  Vertical fall walking (faint)      120/120  100.00%
+    F07  Fall walking, hands on table (fain 120/120  100.00%
+    F08  Fwd fall getting up                120/120  100.00%
+    F09  Lateral fall getting up            119/120   99.17%
+    F10  Fwd fall sitting down              114/119   95.80%
+    F11  Bwd fall sitting down              119/120   99.17%
+    F12  Lateral fall sitting down          120/120  100.00%
+    F13  Fwd fall while sitting (faint)     110/120   91.67%
+    F14  Bwd fall while sitting (faint)     118/120   98.33%
+    F15  Lateral fall while sitting (faint) 119/120   99.17%
+
+  Per ADL type (* = designated hard negative):
+    D01  Walking slowly                        0 ev /  1.08 h =   0.00 FA/h   trials firing   0/ 38
+    D02  Walking quickly                       0 ev /  1.08 h =   0.00 FA/h   trials firing   0/ 38
+    D03* Jogging slowly                        0 ev /  1.08 h =   0.00 FA/h   trials firing   0/ 38
+    D04* Jogging quickly                       0 ev /  1.02 h =   0.00 FA/h   trials firing   0/ 36
+    D05  Stairs up/down slowly                 0 ev /  1.32 h =   0.00 FA/h   trials firing   0/190
+    D06* Stairs up/down quickly                0 ev /  0.82 h =   0.00 FA/h   trials firing   0/118
+    D07  Sit half-height chair slow            0 ev /  0.63 h =   0.00 FA/h   trials firing   0/190
+    D08  Sit half-height chair quick           1 ev /  0.63 h =   1.58 FA/h   trials firing   1/190
+    D09  Sit low chair slow                    0 ev /  0.62 h =   0.00 FA/h   trials firing   0/185
+    D10  Sit low chair quick                   0 ev /  0.62 h =   0.00 FA/h   trials firing   0/185
+    D11* Try to get up, collapse into chair    1 ev /  0.63 h =   1.58 FA/h   trials firing   1/190
+    D12  Sit -> lie slowly -> sit              0 ev /  0.63 h =   0.00 FA/h   trials firing   0/190
+    D13  Sit -> lie quickly -> sit             0 ev /  0.40 h =   0.00 FA/h   trials firing   0/120
+    D14* Back -> lateral -> back               8 ev /  0.63 h =  12.63 FA/h   trials firing   6/190
+    D15  Bend at knees and get up              0 ev /  0.63 h =   0.00 FA/h   trials firing   0/190
+    D16  Bend without bending knees            0 ev /  0.63 h =   0.00 FA/h   trials firing   0/190
+    D17  Get into/out of a car                 0 ev /  1.28 h =   0.00 FA/h   trials firing   0/189
+    D18* Stumble while walking                 3 ev /  0.40 h =   7.50 FA/h   trials firing   3/120
+    D19* Gentle jump (reach high object)       1 ev /  0.40 h =   2.50 FA/h   trials firing   1/120
+
+  Adults -> elderly false alarms at threshold 0.50: adults 1.154 FA/h, elderly 4.396 FA/h
+    ratio adults/elderly = 0.263   (the elderly cohort false-alarms 3.81x more often)
+
+Total wall time 6.8 min

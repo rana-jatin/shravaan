@@ -31,6 +31,27 @@ function num(name: string, fallback: number): number {
   return n;
 }
 
+/** `num`, refusing zero and below — for a duration where zero would mean "never". */
+function positive(name: string, fallback: number): number {
+  const n = num(name, fallback);
+  if (n <= 0) throw new Error(`Env var ${name} must be greater than 0, got ${n}`);
+  return n;
+}
+
+/** A number, or null when unset. Malformed still throws, as `num` does. */
+function optNum(name: string): number | null {
+  const v = process.env[name];
+  return !v || v.trim() === "" ? null : num(name, 0);
+}
+
+/** `a, b,,c` → `["a","b","c"]`. Lowercased: these are tokens, not labels. */
+function list(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s !== "");
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig() {
@@ -58,6 +79,41 @@ export function loadConfig() {
     throw new Error(
       "CARE_SIGNALS_ENABLED=true requires DEEPGRAM_API_KEY — the analysis runs on " +
         "Deepgram's /v1/read. See docs/adr/0009-audio-intelligence.md.",
+    );
+  }
+
+  // The same rule, for the health snapshot: switched on with nowhere to fetch
+  // it from would boot a deployment that believes the model can see readings
+  // and renders nothing, turn after turn, with no line saying why.
+  const snapshotEnabled = opt("VITALS_SNAPSHOT_IN_PROMPT", "false") === "true";
+  if (
+    snapshotEnabled &&
+    (!process.env["VITALS_API_BASE"]?.trim() || !process.env["VITALS_API_KEY"]?.trim())
+  ) {
+    throw new Error(
+      "VITALS_SNAPSHOT_IN_PROMPT=true requires VITALS_API_BASE and VITALS_API_KEY — the " +
+        "snapshot comes from the safety service. See docs/adr/0014-health-snapshot-in-prompt.md.",
+    );
+  }
+  const snapshotMaxAgeHours = num("VITALS_SNAPSHOT_MAX_AGE_HOURS", 24);
+  // The service caps its window at 72 and answers 422 above it — which would
+  // be a snapshot that fails on every turn and is logged as a warning nobody
+  // reads. Refused here instead, where the operator is looking.
+  if (
+    !Number.isInteger(snapshotMaxAgeHours) ||
+    snapshotMaxAgeHours < 1 ||
+    snapshotMaxAgeHours > 72
+  ) {
+    throw new Error(
+      `VITALS_SNAPSHOT_MAX_AGE_HOURS must be a whole number from 1 to 72. Got ${snapshotMaxAgeHours}.`,
+    );
+  }
+  const snapshotRefreshSeconds = num("VITALS_SNAPSHOT_REFRESH_SECONDS", 30);
+  if (snapshotRefreshSeconds < 5) {
+    throw new Error(
+      `VITALS_SNAPSHOT_REFRESH_SECONDS must be at least 5 — it is fetched per session, and ` +
+        `every live conversation polling the safety service faster than that buys nothing a ` +
+        `person could notice. Got ${snapshotRefreshSeconds}.`,
     );
   }
 
@@ -180,6 +236,41 @@ export function loadConfig() {
       ttsSampleRate,
       ttsSpeaker: opt("TTS_SPEAKER", "shubh"),
       ttsPace: num("TTS_PACE", 1.0),
+    },
+
+    /**
+     * For a device that holds its microphone until woken (`hello.listen:
+     * "on_wake"`). A device that does not ask for this streams all day and
+     * none of it applies.
+     */
+    listening: {
+      /**
+       * How long the ASR stays open after the conversation goes quiet — the
+       * window for a follow-up, or for answering a reminder, without saying the
+       * wake word again. Measured from the end of our own reply, not from the
+       * wake: a long answer must not eat the time the person has to respond.
+       *
+       * A GUESS until W-0 measures it. Shorter spends less Sarvam time and
+       * hears less of a television; longer is kinder to somebody who answers
+       * slowly. A reminder answered after the window has closed is not lost —
+       * it is an unconfirmed dose, and the ladder already handles that.
+       */
+      idleMs: positive("LISTEN_IDLE_MS", 10000),
+    },
+
+    /**
+     * Speaker verification's server half (ADR 0015 §8, W-3b). The voiceprint is
+     * made and kept on the device; what this turns on is the two tools that ask
+     * the device to make one or delete one — "remember my voice", "forget my
+     * voice" — offered only to a device that says it can.
+     *
+     * OFF BY DEFAULT, BECAUSE IT COLLECTS BIOMETRIC DATA and who may consent to
+     * that for somebody with dementia is open (ADR 0015 open question 3). A
+     * deployment turns it on after deciding that, not before. Off, a device's
+     * verdicts still count, but nobody can enrol.
+     */
+    voiceId: {
+      enrolment: opt("VOICE_ENROLMENT_ENABLED", "false") === "true",
     },
 
     /** Deepgram. Two features share one credential, which is why the key
@@ -501,6 +592,57 @@ export function loadConfig() {
     },
 
     /**
+     * get_panchang and find_festival. Computed in-process; nothing leaves it.
+     *
+     * OFF BY DEFAULT, and not for residency — there is no hop. Off because a
+     * festival calendar says something about which religion a person keeps,
+     * and a companion that greets a Sikh grandmother with Karwa Chauth has
+     * guessed about her. Somebody who knows her turns it on and names the
+     * traditions; nothing infers them, least of all from the language she speaks.
+     *
+     * Values here are checked in the capability, not thrown on: a malformed
+     * latitude costs the panchang, not the whole companion. See
+     * ai/src/capabilities/panchang.ts.
+     */
+    panchang: {
+      enabled: opt("PANCHANG_ENABLED", "false") === "true",
+      /**
+       * Which festival lists are OFFERED unprompted: `hindu`, `sikh`, `jain`,
+       * `muslim`, comma-separated. Asked by name, any festival is answered —
+       * "when is Guru Nanak Jayanti" deserves a date whoever asks it.
+       */
+      traditions: list("PANCHANG_TRADITIONS"),
+      /**
+       * Only with `muslim` above: `sunni` or `shia`, whichever the person keeps.
+       * Unset offers what every Muslim household keeps and nothing else; a sect
+       * adds its own observances. Named by somebody who knows the person, like
+       * the traditions — never inferred. Checked in the capability.
+       */
+      muslimSect: opt("PANCHANG_MUSLIM_SECT", "").toLowerCase() || null,
+      /**
+       * Where sunrise is measured. A panchang is a local thing: the tithi of
+       * a day is the one in force at THAT sunrise, so Chennai and Amritsar can
+       * disagree about which day a festival falls on, and both be right.
+       * Required when enabled. City-level precision is plenty.
+       */
+      latitude: optNum("PANCHANG_LATITUDE"),
+      longitude: optNum("PANCHANG_LONGITUDE"),
+      /**
+       * Regional festivals to include beside the pan-Indian ones — `punjab`,
+       * `tamil_nadu`, `bengal`, `kerala` and so on. Empty means pan-Indian only,
+       * so a household in Delhi is not told about Vishu.
+       */
+      regions: list("PANCHANG_REGIONS"),
+      /**
+       * How a Krishna paksha month is named. `purnimanta` (North India: the
+       * month ends at the full moon) or `amanta` (South and West: it ends at the
+       * new moon). The same night is "Bhadrapada" to one and "Shravana" to the
+       * other; the wrong one is simply wrong to the person hearing it.
+       */
+      monthNames: opt("PANCHANG_MONTH_NAMES", "purnimanta"),
+    },
+
+    /**
      * Medication reminders, and the ladder when one goes unanswered.
      *
      * OFF BY DEFAULT, like every capability that can act on its own. This one
@@ -646,6 +788,36 @@ export function loadConfig() {
       nudgeAfterMinutes: num("VITALS_NUDGE_MINUTES", 2),
       escalateAfterMinutes: num("VITALS_ESCALATE_MINUTES", 3),
       abandonAfterMinutes: num("VITALS_ABANDON_MINUTES", 30),
+      /**
+       * The newest reading of each kind, and the newest fall, rendered into the
+       * system prompt on every turn as reference.
+       *
+       * ⚠ OFF BY DEFAULT, AND IT REVERSES A RULE. Without it the model sees a
+       * reading only when the person asks and the `recent_vitals` tool runs.
+       * With it the model always knows — and is told not to raise it, not to
+       * judge it, and not to mention a fall first. That instruction is a
+       * prompt, not a guarantee. docs/adr/0014-health-snapshot-in-prompt.md
+       * records the decision and what it still forbids.
+       *
+       * Residency is unchanged — the readings go to the same in-country model
+       * the tool result already reached — but the frequency is not: every turn
+       * rather than when asked.
+       */
+      snapshot: {
+        enabled: snapshotEnabled,
+        /**
+         * At most one fetch per session this often, started by a turn and
+         * never waited on by one. Thirty seconds matches the alert poll: a
+         * reading newer than that is at most one turn late to the model.
+         */
+        refreshSeconds: snapshotRefreshSeconds,
+        /**
+         * Older than this is absent. A month-old oxygen level beside today's
+         * pulse, with nothing to set it apart, reads as current. Capped at 72
+         * by the service.
+         */
+        maxAgeHours: snapshotMaxAgeHours,
+      },
     },
 
     /** raise_alarm. Inert unless contacts AND a relay are configured. */

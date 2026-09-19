@@ -22,6 +22,12 @@
  * blood pressure on Tuesday" and nothing larger. It is not a history, not an
  * export, and not a summary — a companion that could pull a month of somebody's
  * vitals into a prompt would eventually be asked to interpret them.
+ *
+ * THIS IS NO LONGER THE ONLY WAY A READING REACHES THE MODEL. A deployment can
+ * opt into the health snapshot (ADR 0014): the newest reading of each kind,
+ * within at most three days, rendered every turn as reference. It is the same
+ * numbers through the same parser, with the same refusal to judge them — the
+ * snapshot is newer and narrower than this tool, never longer.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -100,6 +106,18 @@ export function createLogVital(deps: VitalsDeps): ToolSpec {
       // a spoken_fallback_key and eleven translations to say something the
       // model can say better itself. See the header of tools/builtin.ts.
       if (!parsed.ok) return { logged: false, reason: parsed.reason, kind: parsed.kind };
+
+      // ADR 0015 §8: a reading is written into somebody's health record, and a
+      // voice the device did not match does not get to write it — including a
+      // relative reading the person's own numbers aloud, which is the cost §8
+      // accepted. The number is not logged here either.
+      if (ctx.host.speaker() === "someone_else") {
+        deps.log?.("info", "vital not stored — the voice was not matched", {
+          uid: ctx.uid,
+          kind: parsed.reading.kind,
+        });
+        return { logged: false, reason: "voice_not_matched", kind: parsed.reading.kind };
+      }
 
       const outcome = await deps.sink.record(ctx.uid, parsed.reading);
       if (!outcome.ok) {

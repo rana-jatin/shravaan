@@ -7,7 +7,7 @@
 
 import { NEWS_CATEGORIES, createGetNews, type NewsCategory } from "../tools/news.ts";
 import { isHttpUrl } from "../domain/url.ts";
-import type { Capability, CapabilityReport } from "./types.ts";
+import { notRegistered, type Capability, type CapabilityReport } from "./types.ts";
 
 export const newsCapability: Capability = {
   name: "news",
@@ -62,7 +62,7 @@ export const newsCapability: Capability = {
     if (categories.length === 0) {
       // Every configured feed turned out unusable. `isConfigured` answered on
       // the presence of a key; this is the check that reads the values.
-      return { name: "news", registered: false, tools: [], detail: { news: [] } };
+      return notRegistered("news", { news: [] });
     }
 
     const spec = createGetNews({

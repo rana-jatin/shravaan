@@ -29,6 +29,7 @@
  */
 
 import type { Iso8601 } from "@sp-i/shared/domain/types.ts";
+import { compareByThenId } from "../domain/sort.ts";
 
 /** 0 = Sunday, matching `Date#getDay` and the `DAYS` table in domain/ical.ts. */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -116,6 +117,5 @@ export type ScheduleStore = {
  * millisecond still sort deterministically.
  */
 export function compareSchedules(a: Schedule, b: Schedule): number {
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return compareByThenId(a, b, (s) => s.createdAt);
 }

@@ -27,8 +27,8 @@
 import { randomUUID } from "node:crypto";
 import { acknowledgeOpen } from "../escalation/acknowledge.ts";
 import type { EscalationStore } from "../escalation/types.ts";
-import { isValidTimeZone, parseWallClock } from "../scheduler/timezone.ts";
-import type { Schedule, ScheduleStore, Weekday } from "../scheduler/types.ts";
+import { isValidTimeZone, parseWallClock, readDays } from "../scheduler/timezone.ts";
+import type { Schedule, ScheduleStore } from "../scheduler/types.ts";
 import type { ToolSpec } from "./registry.ts";
 import { STORE_MS } from "./types.ts";
 
@@ -235,6 +235,18 @@ export function createConfirmMedication(deps: MedicationDeps): ToolSpec {
     deadline_ms: STORE_MS,
 
     handler: async (_args, ctx) => {
+      // ADR 0015 §8, and ADR 0011's asymmetry behind it: a confirmation that
+      // is not confirmed costs the family a message, and a false one switches
+      // the safety net off. So a voice the device did not match closes nothing,
+      // and the ladder carries on as though nobody had answered — which, as far
+      // as anybody can tell, nobody did.
+      if (ctx.host.speaker() === "someone_else") {
+        deps.log?.("info", "medication confirmation withheld — the voice was not matched", {
+          uid: ctx.uid,
+        });
+        return { confirmed: 0, reason: "voice_not_matched" };
+      }
+
       const settled = await acknowledgeOpen(
         { store: deps.escalations, ...(deps.log ? { log: deps.log } : {}) },
         ctx.uid,
@@ -255,15 +267,4 @@ export function createConfirmMedication(deps: MedicationDeps): ToolSpec {
       };
     },
   };
-}
-
-function readDays(value: unknown): Weekday[] | null {
-  if (!Array.isArray(value)) return null;
-  const days = value
-    .map((d) => Number(d))
-    .filter((d): d is Weekday => Number.isInteger(d) && d >= 0 && d <= 6);
-  const unique = [...new Set(days)].sort();
-  // Seven of seven is every day, which is what an absent `days` already means.
-  // Storing it explicitly would be a second way to say the same thing.
-  return unique.length === 0 || unique.length === 7 ? null : unique;
 }

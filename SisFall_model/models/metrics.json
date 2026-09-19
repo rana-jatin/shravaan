@@ -1,0 +1,1149 @@
+{
+  "generated_utc": "2026-08-23T16:45:45+00:00",
+  "selected_threshold": 0.96,
+  "threshold_rationale": "maximum trial sensitivity at <= 1.0 false alarms per hour of ADL",
+  "model_params": {
+    "max_iter": 200,
+    "learning_rate": 0.1,
+    "max_leaf_nodes": 31,
+    "l2_regularization": 0.0
+  },
+  "dataset": {
+    "n_trials": 4505,
+    "n_fall_trials": 1798,
+    "n_adl_trials": 2707,
+    "n_subjects": 38,
+    "n_windows_train_grid": 276674,
+    "n_windows_eval_grid": 139309,
+    "positive_frac_train_grid": 0.02744746524790909,
+    "positive_frac_eval_grid": 0.027227243035266923,
+    "n_guard_windows_dropped": 18569,
+    "adl_hours": 14.535550130208334,
+    "channels_used": ["ax", "ay", "az", "gx", "gy", "gz"],
+    "channels_dropped": "MMA8451Q x/y/z (raw columns 7-9)"
+  },
+  "tuning": [
+    {
+      "params": {
+        "max_iter": 200,
+        "learning_rate": 0.1,
+        "max_leaf_nodes": 31,
+        "l2_regularization": 0.0
+      },
+      "roc_auc": 0.99967662439942,
+      "pr_auc": 0.9937451871328752,
+      "trial_sensitivity": 0.9888765294771968,
+      "fa_per_hour": 0.9631558403080092,
+      "threshold": 0.96
+    },
+    {
+      "params": {
+        "max_iter": 400,
+        "learning_rate": 0.06,
+        "max_leaf_nodes": 31,
+        "l2_regularization": 1.0
+      },
+      "roc_auc": 0.9994725377990454,
+      "pr_auc": 0.9950094817940173,
+      "trial_sensitivity": 0.9883203559510567,
+      "fa_per_hour": 0.6191716116265773,
+      "threshold": 0.9400000000000001
+    },
+    {
+      "params": {
+        "max_iter": 400,
+        "learning_rate": 0.06,
+        "max_leaf_nodes": 63,
+        "l2_regularization": 1.0
+      },
+      "roc_auc": 0.9994663317205233,
+      "pr_auc": 0.9947437521465938,
+      "trial_sensitivity": 0.9883203559510567,
+      "fa_per_hour": 0.9631558403080092,
+      "threshold": 0.9400000000000001
+    },
+    {
+      "params": {
+        "max_iter": 600,
+        "learning_rate": 0.05,
+        "max_leaf_nodes": 31,
+        "l2_regularization": 10.0
+      },
+      "roc_auc": 0.9995188149118364,
+      "pr_auc": 0.9945832674014476,
+      "trial_sensitivity": 0.9833147942157954,
+      "fa_per_hour": 0.9631558403080092,
+      "threshold": 0.9400000000000001
+    },
+    {
+      "params": {
+        "max_iter": 400,
+        "learning_rate": 0.1,
+        "max_leaf_nodes": 15,
+        "l2_regularization": 0.0
+      },
+      "roc_auc": 0.9907792692261997,
+      "pr_auc": 0.961537024328381,
+      "trial_sensitivity": 0.9721913236929922,
+      "fa_per_hour": 1.9951085263523047,
+      "threshold": 0.999
+    },
+    {
+      "params": {
+        "max_iter": 300,
+        "learning_rate": 0.08,
+        "max_leaf_nodes": 31,
+        "l2_regularization": 1.0,
+        "class_weight": "balanced"
+      },
+      "roc_auc": 0.9996162211624445,
+      "pr_auc": 0.9949500184144237,
+      "trial_sensitivity": 0.982202447163515,
+      "fa_per_hour": 0.6879684573628637,
+      "threshold": 0.995
+    }
+  ],
+  "subject_cv": {
+    "name": "subject-wise GroupKFold(5)",
+    "roc_auc": 0.99967662439942,
+    "pr_auc": 0.9937451871328752,
+    "n_windows": 139309,
+    "n_positive_windows": 3793,
+    "operating_point": {
+      "threshold": 0.96,
+      "n_fall_trials": 1798,
+      "n_fall_trials_detected": 1778,
+      "trial_sensitivity": 0.9888765294771968,
+      "n_adl_trials": 2707,
+      "adl_hours": 14.535550130208334,
+      "fa_events": 14,
+      "fa_per_hour": 0.9631558403080092,
+      "adl_trials_with_fa": 12
+    },
+    "per_fall_type": {
+      "F01": {
+        "activity": "Fwd fall walking (slip)",
+        "n_trials": 119,
+        "n_detected": 119,
+        "sensitivity": 1.0
+      },
+      "F02": {
+        "activity": "Bwd fall walking (slip)",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F03": {
+        "activity": "Lateral fall walking (slip)",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F04": {
+        "activity": "Fwd fall walking (trip)",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F05": {
+        "activity": "Fwd fall jogging (trip)",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F06": {
+        "activity": "Vertical fall walking (faint)",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F07": {
+        "activity": "Fall walking, hands on table (faint)",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F08": {
+        "activity": "Fwd fall getting up",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F09": {
+        "activity": "Lateral fall getting up",
+        "n_trials": 120,
+        "n_detected": 119,
+        "sensitivity": 0.9916666666666667
+      },
+      "F10": {
+        "activity": "Fwd fall sitting down",
+        "n_trials": 119,
+        "n_detected": 114,
+        "sensitivity": 0.957983193277311
+      },
+      "F11": {
+        "activity": "Bwd fall sitting down",
+        "n_trials": 120,
+        "n_detected": 119,
+        "sensitivity": 0.9916666666666667
+      },
+      "F12": {
+        "activity": "Lateral fall sitting down",
+        "n_trials": 120,
+        "n_detected": 120,
+        "sensitivity": 1.0
+      },
+      "F13": {
+        "activity": "Fwd fall while sitting (faint)",
+        "n_trials": 120,
+        "n_detected": 110,
+        "sensitivity": 0.9166666666666666
+      },
+      "F14": {
+        "activity": "Bwd fall while sitting (faint)",
+        "n_trials": 120,
+        "n_detected": 118,
+        "sensitivity": 0.9833333333333333
+      },
+      "F15": {
+        "activity": "Lateral fall while sitting (faint)",
+        "n_trials": 120,
+        "n_detected": 119,
+        "sensitivity": 0.9916666666666667
+      }
+    },
+    "per_adl_type": {
+      "D01": {
+        "activity": "Walking slowly",
+        "n_trials": 38,
+        "hours": 1.0777610948350695,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D02": {
+        "activity": "Walking quickly",
+        "n_trials": 38,
+        "hours": 1.0777888997395833,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D03": {
+        "activity": "Jogging slowly",
+        "n_trials": 38,
+        "hours": 1.0777666558159722,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D04": {
+        "activity": "Jogging quickly",
+        "n_trials": 36,
+        "hours": 1.025,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D05": {
+        "activity": "Stairs up/down slowly",
+        "n_trials": 190,
+        "hours": 1.319433322482639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D06": {
+        "activity": "Stairs up/down quickly",
+        "n_trials": 118,
+        "hours": 0.8194611273871528,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D07": {
+        "activity": "Sit half-height chair slow",
+        "n_trials": 190,
+        "hours": 0.6333444552951389,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D08": {
+        "activity": "Sit half-height chair quick",
+        "n_trials": 190,
+        "hours": 0.6333444552951389,
+        "fa_events": 1,
+        "fa_per_hour": 1.5789196410253554,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.005263157894736842,
+        "hard_negative": false
+      },
+      "D09": {
+        "activity": "Sit low chair slow",
+        "n_trials": 185,
+        "hours": 0.6166722276475695,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D10": {
+        "activity": "Sit low chair quick",
+        "n_trials": 185,
+        "hours": 0.6166666666666667,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D11": {
+        "activity": "Try to get up, collapse into chair",
+        "n_trials": 190,
+        "hours": 0.6311333550347222,
+        "fa_events": 1,
+        "fa_per_hour": 1.5844511972354627,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.005263157894736842,
+        "hard_negative": true
+      },
+      "D12": {
+        "activity": "Sit -> lie slowly -> sit",
+        "n_trials": 190,
+        "hours": 0.6333388943142361,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D13": {
+        "activity": "Sit -> lie quickly -> sit",
+        "n_trials": 120,
+        "hours": 0.3999944390190972,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D14": {
+        "activity": "Back -> lateral -> back",
+        "n_trials": 190,
+        "hours": 0.6333333333333333,
+        "fa_events": 8,
+        "fa_per_hour": 12.631578947368421,
+        "trials_with_fa": 6,
+        "trial_fa_rate": 0.031578947368421054,
+        "hard_negative": true
+      },
+      "D15": {
+        "activity": "Bend at knees and get up",
+        "n_trials": 190,
+        "hours": 0.6305499945746528,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D16": {
+        "activity": "Bend without bending knees",
+        "n_trials": 190,
+        "hours": 0.6305611165364583,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D17": {
+        "activity": "Get into/out of a car",
+        "n_trials": 189,
+        "hours": 1.279405517578125,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D18": {
+        "activity": "Stumble while walking",
+        "n_trials": 120,
+        "hours": 0.3999944390190972,
+        "fa_events": 3,
+        "fa_per_hour": 7.500104269841534,
+        "trials_with_fa": 3,
+        "trial_fa_rate": 0.025,
+        "hard_negative": true
+      },
+      "D19": {
+        "activity": "Gentle jump (reach high object)",
+        "n_trials": 120,
+        "hours": 0.4,
+        "fa_events": 1,
+        "fa_per_hour": 2.5,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.008333333333333333,
+        "hard_negative": true
+      }
+    },
+    "hard_negative_adl": {
+      "D03": {
+        "activity": "Jogging slowly",
+        "n_trials": 38,
+        "hours": 1.0777666558159722,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D04": {
+        "activity": "Jogging quickly",
+        "n_trials": 36,
+        "hours": 1.025,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D06": {
+        "activity": "Stairs up/down quickly",
+        "n_trials": 118,
+        "hours": 0.8194611273871528,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D11": {
+        "activity": "Try to get up, collapse into chair",
+        "n_trials": 190,
+        "hours": 0.6311333550347222,
+        "fa_events": 1,
+        "fa_per_hour": 1.5844511972354627,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.005263157894736842,
+        "hard_negative": true
+      },
+      "D14": {
+        "activity": "Back -> lateral -> back",
+        "n_trials": 190,
+        "hours": 0.6333333333333333,
+        "fa_events": 8,
+        "fa_per_hour": 12.631578947368421,
+        "trials_with_fa": 6,
+        "trial_fa_rate": 0.031578947368421054,
+        "hard_negative": true
+      },
+      "D18": {
+        "activity": "Stumble while walking",
+        "n_trials": 120,
+        "hours": 0.3999944390190972,
+        "fa_events": 3,
+        "fa_per_hour": 7.500104269841534,
+        "trials_with_fa": 3,
+        "trial_fa_rate": 0.025,
+        "hard_negative": true
+      },
+      "D19": {
+        "activity": "Gentle jump (reach high object)",
+        "n_trials": 120,
+        "hours": 0.4,
+        "fa_events": 1,
+        "fa_per_hour": 2.5,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.008333333333333333,
+        "hard_negative": true
+      }
+    },
+    "cohort_false_alarms": {
+      "SA": {
+        "n_subjects": 23,
+        "n_adl_trials": 1814,
+        "hours": 9.53052734375,
+        "fa_events": 5,
+        "fa_per_hour": 0.5246299412045585
+      },
+      "SE": {
+        "n_subjects": 15,
+        "n_adl_trials": 893,
+        "hours": 5.005022243923611,
+        "fa_events": 9,
+        "fa_per_hour": 1.7981938064164498
+      }
+    },
+    "adults_to_elderly": {
+      "threshold": 0.5,
+      "adults_fa_per_hour": 1.1541858706500288,
+      "elderly_fa_per_hour": 4.3955848601291,
+      "ratio_adults_over_elderly": 0.26257845255571516,
+      "ratio_elderly_over_adults": 3.8083856092030826,
+      "ratio_definition": "adults_fa_per_hour / elderly_fa_per_hour",
+      "note": "Elderly cohort supports false-alarm claims only: all 75 elderly fall trials come from one subject (SE06)."
+    },
+    "post_impact_leakage_probe": {
+      "threshold": 0.96,
+      "pre_impact_windows": 15220,
+      "pre_impact_firing_rate": 0.0,
+      "post_impact_windows": 22035,
+      "post_impact_firing_rate": 0.0011345586566825505,
+      "interpretation": "Both rates should be near zero. A high post-impact rate would mean the model learned that the subject is lying down instead of that a fall just happened."
+    }
+  },
+  "device_block": {
+    "name": "device-block holdout (SA01-13+SE01-06 -> SA14-23+SE07-15)",
+    "roc_auc": 0.9998043418337614,
+    "pr_auc": 0.996914069328388,
+    "n_windows": 64927,
+    "n_positive_windows": 1579,
+    "operating_point": {
+      "threshold": 0.96,
+      "n_fall_trials": 748,
+      "n_fall_trials_detected": 744,
+      "trial_sensitivity": 0.9946524064171123,
+      "n_adl_trials": 1317,
+      "adl_hours": 7.079072265625,
+      "fa_events": 8,
+      "fa_per_hour": 1.1300915854252396,
+      "adl_trials_with_fa": 5
+    },
+    "per_fall_type": {
+      "F01": {
+        "activity": "Fwd fall walking (slip)",
+        "n_trials": 49,
+        "n_detected": 49,
+        "sensitivity": 1.0
+      },
+      "F02": {
+        "activity": "Bwd fall walking (slip)",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F03": {
+        "activity": "Lateral fall walking (slip)",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F04": {
+        "activity": "Fwd fall walking (trip)",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F05": {
+        "activity": "Fwd fall jogging (trip)",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F06": {
+        "activity": "Vertical fall walking (faint)",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F07": {
+        "activity": "Fall walking, hands on table (faint)",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F08": {
+        "activity": "Fwd fall getting up",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F09": {
+        "activity": "Lateral fall getting up",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F10": {
+        "activity": "Fwd fall sitting down",
+        "n_trials": 49,
+        "n_detected": 49,
+        "sensitivity": 1.0
+      },
+      "F11": {
+        "activity": "Bwd fall sitting down",
+        "n_trials": 50,
+        "n_detected": 49,
+        "sensitivity": 0.98
+      },
+      "F12": {
+        "activity": "Lateral fall sitting down",
+        "n_trials": 50,
+        "n_detected": 50,
+        "sensitivity": 1.0
+      },
+      "F13": {
+        "activity": "Fwd fall while sitting (faint)",
+        "n_trials": 50,
+        "n_detected": 49,
+        "sensitivity": 0.98
+      },
+      "F14": {
+        "activity": "Bwd fall while sitting (faint)",
+        "n_trials": 50,
+        "n_detected": 49,
+        "sensitivity": 0.98
+      },
+      "F15": {
+        "activity": "Lateral fall while sitting (faint)",
+        "n_trials": 50,
+        "n_detected": 49,
+        "sensitivity": 0.98
+      }
+    },
+    "per_adl_type": {
+      "D01": {
+        "activity": "Walking slowly",
+        "n_trials": 19,
+        "hours": 0.5277610948350695,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D02": {
+        "activity": "Walking quickly",
+        "n_trials": 19,
+        "hours": 0.5277777777777778,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D03": {
+        "activity": "Jogging slowly",
+        "n_trials": 19,
+        "hours": 0.5277610948350695,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D04": {
+        "activity": "Jogging quickly",
+        "n_trials": 18,
+        "hours": 0.4999888780381944,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D05": {
+        "activity": "Stairs up/down slowly",
+        "n_trials": 95,
+        "hours": 0.6596944173177083,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D06": {
+        "activity": "Stairs up/down quickly",
+        "n_trials": 48,
+        "hours": 0.33333889431423613,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D07": {
+        "activity": "Sit half-height chair slow",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D08": {
+        "activity": "Sit half-height chair quick",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D09": {
+        "activity": "Sit low chair slow",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D10": {
+        "activity": "Sit low chair quick",
+        "n_trials": 95,
+        "hours": 0.3166611056857639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D11": {
+        "activity": "Try to get up, collapse into chair",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D12": {
+        "activity": "Sit -> lie slowly -> sit",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D13": {
+        "activity": "Sit -> lie quickly -> sit",
+        "n_trials": 50,
+        "hours": 0.1666611056857639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D14": {
+        "activity": "Back -> lateral -> back",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 8,
+        "fa_per_hour": 25.263157894736842,
+        "trials_with_fa": 5,
+        "trial_fa_rate": 0.05263157894736842,
+        "hard_negative": true
+      },
+      "D15": {
+        "activity": "Bend at knees and get up",
+        "n_trials": 95,
+        "hours": 0.3166611056857639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D16": {
+        "activity": "Bend without bending knees",
+        "n_trials": 95,
+        "hours": 0.3166611056857639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D17": {
+        "activity": "Get into/out of a car",
+        "n_trials": 94,
+        "hours": 0.6527777777777778,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D18": {
+        "activity": "Stumble while walking",
+        "n_trials": 50,
+        "hours": 0.1666611056857639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D19": {
+        "activity": "Gentle jump (reach high object)",
+        "n_trials": 50,
+        "hours": 0.16666666666666666,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      }
+    },
+    "hard_negative_adl": {
+      "D03": {
+        "activity": "Jogging slowly",
+        "n_trials": 19,
+        "hours": 0.5277610948350695,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D04": {
+        "activity": "Jogging quickly",
+        "n_trials": 18,
+        "hours": 0.4999888780381944,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D06": {
+        "activity": "Stairs up/down quickly",
+        "n_trials": 48,
+        "hours": 0.33333889431423613,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D11": {
+        "activity": "Try to get up, collapse into chair",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D14": {
+        "activity": "Back -> lateral -> back",
+        "n_trials": 95,
+        "hours": 0.31666666666666665,
+        "fa_events": 8,
+        "fa_per_hour": 25.263157894736842,
+        "trials_with_fa": 5,
+        "trial_fa_rate": 0.05263157894736842,
+        "hard_negative": true
+      },
+      "D18": {
+        "activity": "Stumble while walking",
+        "n_trials": 50,
+        "hours": 0.1666611056857639,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D19": {
+        "activity": "Gentle jump (reach high object)",
+        "n_trials": 50,
+        "hours": 0.16666666666666666,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      }
+    },
+    "cohort_false_alarms": {
+      "SA": {
+        "n_subjects": 10,
+        "n_adl_trials": 787,
+        "hours": 4.131905381944445,
+        "fa_events": 0,
+        "fa_per_hour": 0.0
+      },
+      "SE": {
+        "n_subjects": 9,
+        "n_adl_trials": 530,
+        "hours": 2.9471666124131946,
+        "fa_events": 8,
+        "fa_per_hour": 2.7144715762945792
+      }
+    },
+    "adults_to_elderly": {
+      "threshold": 0.5,
+      "adults_fa_per_hour": 0.0,
+      "elderly_fa_per_hour": 4.0717073644418695,
+      "ratio_adults_over_elderly": 0.0,
+      "ratio_elderly_over_adults": null,
+      "ratio_definition": "adults_fa_per_hour / elderly_fa_per_hour",
+      "note": "Elderly cohort supports false-alarm claims only: all 75 elderly fall trials come from one subject (SE06)."
+    },
+    "post_impact_leakage_probe": {
+      "threshold": 0.96,
+      "pre_impact_windows": 6043,
+      "pre_impact_firing_rate": 0.0,
+      "post_impact_windows": 9449,
+      "post_impact_firing_rate": 0.0005291565244999471,
+      "interpretation": "Both rates should be near zero. A high post-impact rate would mean the model learned that the subject is lying down instead of that a fall just happened."
+    },
+    "threshold_rechosen_on_this_split": 0.98,
+    "operating_point_at_own_threshold": {
+      "threshold": 0.98,
+      "n_fall_trials": 748,
+      "n_fall_trials_detected": 744,
+      "trial_sensitivity": 0.9946524064171123,
+      "n_adl_trials": 1317,
+      "adl_hours": 7.079072265625,
+      "fa_events": 7,
+      "fa_per_hour": 0.9888301372470847,
+      "adl_trials_with_fa": 5
+    }
+  },
+  "transfer_sa_to_se": {
+    "name": "train on all SA, evaluate false alarms on all SE",
+    "threshold": 0.96,
+    "elderly_adl_trials": 893,
+    "elderly_adl_hours": 5.005022243923611,
+    "elderly_fa_events": 15,
+    "elderly_fa_per_hour": 2.99698967736075,
+    "elderly_adl_trials_with_fa": 12,
+    "per_adl_type": {
+      "D01": {
+        "activity": "Walking slowly",
+        "n_trials": 15,
+        "hours": 0.43887220594618054,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D02": {
+        "activity": "Walking quickly",
+        "n_trials": 15,
+        "hours": 0.43890001085069447,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D03": {
+        "activity": "Jogging slowly",
+        "n_trials": 15,
+        "hours": 0.43887776692708336,
+        "fa_events": 2,
+        "fa_per_hour": 4.557077507032355,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.06666666666666667,
+        "hard_negative": true
+      },
+      "D04": {
+        "activity": "Jogging quickly",
+        "n_trials": 13,
+        "hours": 0.3861111111111111,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D05": {
+        "activity": "Stairs up/down slowly",
+        "n_trials": 75,
+        "hours": 0.5208444552951389,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D06": {
+        "activity": "Stairs up/down quickly",
+        "n_trials": 5,
+        "hours": 0.034722222222222224,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D07": {
+        "activity": "Sit half-height chair slow",
+        "n_trials": 75,
+        "hours": 0.2500111219618056,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D08": {
+        "activity": "Sit half-height chair quick",
+        "n_trials": 75,
+        "hours": 0.2500111219618056,
+        "fa_events": 1,
+        "fa_per_hour": 3.9998220565274325,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.013333333333333334,
+        "hard_negative": false
+      },
+      "D09": {
+        "activity": "Sit low chair slow",
+        "n_trials": 70,
+        "hours": 0.2333388943142361,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D10": {
+        "activity": "Sit low chair quick",
+        "n_trials": 70,
+        "hours": 0.2333388943142361,
+        "fa_events": 2,
+        "fa_per_hour": 8.571224295365916,
+        "trials_with_fa": 2,
+        "trial_fa_rate": 0.02857142857142857,
+        "hard_negative": false
+      },
+      "D11": {
+        "activity": "Try to get up, collapse into chair",
+        "n_trials": 75,
+        "hours": 0.2478000047471788,
+        "fa_events": 1,
+        "fa_per_hour": 4.035512432779261,
+        "trials_with_fa": 1,
+        "trial_fa_rate": 0.013333333333333334,
+        "hard_negative": true
+      },
+      "D12": {
+        "activity": "Sit -> lie slowly -> sit",
+        "n_trials": 75,
+        "hours": 0.25000556098090276,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D13": {
+        "activity": "Sit -> lie quickly -> sit",
+        "n_trials": 5,
+        "hours": 0.016666666666666666,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D14": {
+        "activity": "Back -> lateral -> back",
+        "n_trials": 75,
+        "hours": 0.25,
+        "fa_events": 9,
+        "fa_per_hour": 36.0,
+        "trials_with_fa": 7,
+        "trial_fa_rate": 0.09333333333333334,
+        "hard_negative": true
+      },
+      "D15": {
+        "activity": "Bend at knees and get up",
+        "n_trials": 75,
+        "hours": 0.24721666124131944,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D16": {
+        "activity": "Bend without bending knees",
+        "n_trials": 75,
+        "hours": 0.2472333441840278,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D17": {
+        "activity": "Get into/out of a car",
+        "n_trials": 75,
+        "hours": 0.4877389187282986,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": false
+      },
+      "D18": {
+        "activity": "Stumble while walking",
+        "n_trials": 5,
+        "hours": 0.016666666666666666,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      },
+      "D19": {
+        "activity": "Gentle jump (reach high object)",
+        "n_trials": 5,
+        "hours": 0.016666666666666666,
+        "fa_events": 0,
+        "fa_per_hour": 0.0,
+        "trials_with_fa": 0,
+        "trial_fa_rate": 0.0,
+        "hard_negative": true
+      }
+    },
+    "note": "Elderly fall sensitivity is deliberately NOT reported: all 75 elderly fall trials come from a single subject (SE06, a judo instructor), so the number would describe one person, not a cohort."
+  },
+  "adults_to_elderly": {
+    "threshold": 0.5,
+    "adults_fa_per_hour": 1.1541858706500288,
+    "elderly_fa_per_hour": 4.3955848601291,
+    "ratio_adults_over_elderly": 0.26257845255571516,
+    "ratio_elderly_over_adults": 3.8083856092030826,
+    "ratio_definition": "adults_fa_per_hour / elderly_fa_per_hour",
+    "note": "Elderly cohort supports false-alarm claims only: all 75 elderly fall trials come from one subject (SE06)."
+  },
+  "notes": [
+    "No whole-file classification accuracy is reported anywhere: every fall trial ends lying down and every ADL trial ends upright, so that number measures the recording protocol (AUC 0.99989) rather than fall detection.",
+    "Windows within +-1.75 s of impact but outside +-0.5 s are dropped as a guard band; every window after the subject is on the floor is negative.",
+    "MMA8451Q (+-8 g) is excluded: it saturates in 23.3% of fall trials vs 0.5% of ADL trials, which is class-correlated clipping.",
+    "Elderly fall sensitivity is not reported (all 75 elderly fall trials are from subject SE06)."
+  ]
+}

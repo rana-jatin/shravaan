@@ -13,9 +13,9 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.schema import CreateTable
 
 from app.core.database import GUID
-from app.models import Alert, Device, TelemetryRecord, User
+from app.models import Alert, Device, TelemetryRecord, User, UserPreferences
 
-TABLES = (User, Device, TelemetryRecord, Alert)
+TABLES = (User, Device, TelemetryRecord, Alert, UserPreferences)
 
 # Column name -> table, for every UUID-typed column in the schema.
 UUID_COLUMNS = {
@@ -23,6 +23,11 @@ UUID_COLUMNS = {
     "devices": ["id", "owner_id"],
     "telemetry_records": ["id", "event_id", "device_id"],
     "alerts": ["id", "device_id"],
+    # A foreign key inherits its type from the column it references, so this
+    # one is a GUID without saying so. That is exactly the case worth pinning:
+    # nothing in the model declares the type, so nothing would fail loudly if
+    # the referenced column ever stopped being portable.
+    "user_preferences": ["user_id"],
 }
 
 

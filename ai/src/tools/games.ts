@@ -29,10 +29,10 @@
  *
  * ⚠ THREE TOOLS IS A REAL COST, PAID BY EVERY TURN. The schemas go to the model
  * on every request whether or not anyone is playing, and builtin.ts already
- * notes that eight is more than a companion needs for most turns and that
+ * notes that nine is more than a companion needs for most turns and that
  * selection quality under a realistic tool count is unmeasured (ADR 0003). This
- * takes the zero-configuration list to eleven, and a deployment with weather and
- * news to thirteen. If selection degrades, the fallback is one `play_game` tool
+ * takes the zero-configuration list to twelve, and a deployment with weather and
+ * news to fourteen. If selection degrades, the fallback is one `play_game` tool
  * with an `action` parameter — more compact, but `validateArgs` cannot express
  * "required only when action is answer", so it trades precision for tokens.
  * Measure before making that trade.

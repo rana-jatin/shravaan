@@ -27,9 +27,13 @@
  */
 
 import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
-import type { JsonContext } from "@sp-i/shared/domain/types.ts";
-import type { Reading, StoredVital } from "../domain/vitals.ts";
-import { toWirePayload } from "../domain/vitals.ts";
+import type {
+  AgentPreferences,
+  AgentPreferencesPatch,
+  JsonContext,
+} from "@sp-i/shared/domain/types.ts";
+import type { HealthSnapshot, Reading, StoredVital } from "../domain/vitals.ts";
+import { parseSnapshot, toWirePayload } from "../domain/vitals.ts";
 
 /** What the safety service calls an alert. Mirrors its `CompanionAlert`. */
 export type RemoteAlert = {
@@ -62,6 +66,37 @@ export interface VitalsSink {
 
 /** An alert plus the person it belongs to. What the service-wide feed returns. */
 export type OwnedAlert = RemoteAlert & { uid: string };
+
+export type SaveOutcome =
+  | { saved: true; preferences: AgentPreferences }
+  /**
+   * `unknown_user` — this deployment's uid does not name anybody over there.
+   * `rejected` — the service refused the value, which the tool layer should
+   * have caught first and which is therefore caught rather than trusted.
+   * `not_configured` — no safety service in this deployment, so the setting
+   * applies to this conversation and is not written down. `unavailable` — it
+   * is configured and did not answer.
+   *
+   * The last two are the same sentence to the user ("for now") and different
+   * lines in a log, which is why they are not collapsed.
+   */
+  | {
+      saved: false;
+      reason: "unknown_user" | "rejected" | "not_configured" | "unavailable";
+    };
+
+/**
+ * Writing down a choice somebody made.
+ *
+ * ⚠ ONLY EVER REACHED FROM A TOOL THE USER TRIGGERED. Language detection, the
+ * distiller and every other inference in this package stop at our own memory.
+ * The service on the other end cannot tell a choice from a guess, so the rule
+ * is kept here — the interface is narrow so that the only callers are the ones
+ * that can honestly claim somebody asked.
+ */
+export interface PreferencesSink {
+  savePreferences(uid: string, patch: AgentPreferencesPatch): Promise<SaveOutcome>;
+}
 
 /** Alerts raised by readings this process never saw. */
 export interface AlertFeed {
@@ -96,7 +131,7 @@ export type ElderguardOptions = {
 
 const DEFAULT_TIMEOUT_MS = 4000;
 
-export class ElderguardClient implements VitalsSink, AlertFeed {
+export class ElderguardClient implements VitalsSink, AlertFeed, PreferencesSink {
   readonly #base: string;
   readonly #key: string;
   readonly #fetch: HttpFetch;
@@ -130,6 +165,28 @@ export class ElderguardClient implements VitalsSink, AlertFeed {
     // service has never heard of has no readings, which is what the tool says.
     if (res.status === 404) return [];
     return parse<StoredVital[]>(res, "safety service");
+  }
+
+  /**
+   * The newest reading of each kind and the newest fall, within the window.
+   *
+   * THROWS ON A FAILURE rather than returning null like `context`, because the
+   * caller's answer to a miss is different: the session keeps the snapshot it
+   * already has and says so in a log line, where `context` has nothing to keep.
+   * A 404 is not a failure — a person the service has never heard of has no
+   * readings — and is an empty snapshot.
+   *
+   * Everything past the status goes through `parseSnapshot`, which is the
+   * allow-list for what may reach a prompt. Nothing here reads a field itself.
+   */
+  async snapshot(uid: string, maxAgeHours: number): Promise<HealthSnapshot> {
+    const res = await this.#send(
+      `/companion/snapshot/${encodeURIComponent(uid)}?max_age_hours=${maxAgeHours}`,
+    );
+    if (res.status === 404) return { readings: [], lastFall: null };
+    const snapshot = parseSnapshot(await parse<unknown>(res, "safety service"));
+    if (!snapshot) throw new Error("safety service returned something that is not a snapshot");
+    return snapshot;
   }
 
   async allOpen(): Promise<OwnedAlert[]> {
@@ -171,22 +228,57 @@ export class ElderguardClient implements VitalsSink, AlertFeed {
       const body = await parse<{
         uid: string;
         fetched_at: string;
-        identity: { display_name: string; timezone?: string | null };
+        identity: {
+          display_name: string;
+          preferred_name?: string | null;
+          pronouns?: string | null;
+          locale_hint?: string | null;
+          timezone?: string | null;
+        };
         entitlements: JsonContext["entitlements"];
+        preferences?: WirePreferences | null;
       }>(res, "safety service");
 
+      const preferences = parsePreferences(body.preferences);
       return {
         uid: body.uid,
         fetched_at: body.fetched_at,
         identity: {
           display_name: body.identity.display_name,
-          ...(body.identity.timezone ? { timezone: body.identity.timezone } : {}),
+          ...(body.identity.preferred_name ? { preferred_name: body.identity.preferred_name } : {}),
+          ...(body.identity.pronouns ? { pronouns: body.identity.pronouns } : {}),
+          ...(body.identity.locale_hint ? { locale_hint: body.identity.locale_hint } : {}),
+          ...(usableTimezone(body.identity.timezone)
+            ? { timezone: body.identity.timezone!.trim() }
+            : {}),
         },
         entitlements: body.entitlements ?? [],
+        ...(preferences ? { preferences } : {}),
       };
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Write one or more settings, and take back what is now stored.
+   *
+   * NOT RETRIED, and that is `shared/providers/http.ts` doing its job rather
+   * than an oversight: the method is the gate there, and a PUT is never
+   * replayed. The cost of a dropped write is that the person says "slower"
+   * twice; the cost of a replayed one is a setting quietly reappearing after
+   * somebody changed it back.
+   */
+  async savePreferences(uid: string, patch: AgentPreferencesPatch): Promise<SaveOutcome> {
+    const res = await this.#send(`/companion/preferences/${encodeURIComponent(uid)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+
+    if (res.status === 404) return { saved: false, reason: "unknown_user" };
+    if (res.status === 422) return { saved: false, reason: "rejected" };
+    const body = await parse<WirePreferences>(res, "safety service");
+    return { saved: true, preferences: parsePreferences(body) ?? {} };
   }
 
   #send(path: string, init: { method?: string; body?: string } = {}): ReturnType<HttpFetch> {
@@ -199,6 +291,82 @@ export class ElderguardClient implements VitalsSink, AlertFeed {
         ...(init.body ? { "content-type": "application/json" } : {}),
       },
     });
+  }
+}
+
+/** Preferences as the service sends them: every field nullable, none required. */
+type WirePreferences = {
+  preferred_name?: string | null;
+  pronouns?: string | null;
+  preferred_language?: string | null;
+  timezone?: string | null;
+  speech_pace?: number | null;
+  response_length?: string | null;
+  memory_enabled?: boolean | null;
+  updated_at?: string | null;
+};
+
+/**
+ * Null and absent both mean "not set", and both become absent on this side.
+ *
+ * WHY NOT JUST CAST THE BODY. Everything here ends up either in the system
+ * prompt or in a TTS parameter, and the two failure modes are ugly in
+ * different ways: a null `preferred_name` reaching the prompt renders the word
+ * "null" as somebody's name, and a `speech_pace` of 0 makes the voice stop.
+ * The service validates all of this, so none of it should be reachable — which
+ * is exactly the argument that was made about every parser that later turned
+ * out to be load-bearing.
+ *
+ * Returns null when nothing survived, so the caller can leave the field off
+ * `JsonContext` entirely rather than attaching an empty object.
+ */
+function parsePreferences(body: WirePreferences | null | undefined): AgentPreferences | null {
+  if (!body || typeof body !== "object") return null;
+
+  const out: AgentPreferences = {};
+  if (typeof body.preferred_name === "string" && body.preferred_name.trim() !== "") {
+    out.preferred_name = body.preferred_name.trim();
+  }
+  if (typeof body.pronouns === "string" && body.pronouns.trim() !== "") {
+    out.pronouns = body.pronouns.trim();
+  }
+  // Not checked for speakability here. That is gate 1's decision and it is made
+  // once, at session open, on reviewed copy — silently dropping the language
+  // would turn a refusal the user can hear into a preference that never applied.
+  if (typeof body.preferred_language === "string" && body.preferred_language.trim() !== "") {
+    out.preferred_language = body.preferred_language.trim();
+  }
+  if (usableTimezone(body.timezone)) out.timezone = body.timezone!.trim();
+  if (typeof body.speech_pace === "number" && Number.isFinite(body.speech_pace)) {
+    out.speech_pace = body.speech_pace;
+  }
+  if (body.response_length === "brief" || body.response_length === "normal") {
+    out.response_length = body.response_length;
+  }
+  if (typeof body.memory_enabled === "boolean") out.memory_enabled = body.memory_enabled;
+  if (typeof body.updated_at === "string" && body.updated_at !== "") {
+    out.updated_at = body.updated_at;
+  }
+
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * A timezone we can actually format a date in.
+ *
+ * `get_time` passes this straight to `Intl.DateTimeFormat`, which THROWS on an
+ * unrecognised zone — so an unusable value here does not degrade the answer,
+ * it turns "what time is it" into a tool error and a spoken apology. The
+ * service checks the shape; only this side can check that the runtime's own
+ * tz database has heard of it.
+ */
+function usableTimezone(tz: string | null | undefined): boolean {
+  if (typeof tz !== "string" || tz.trim() === "") return false;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: tz.trim() });
+    return true;
+  } catch {
+    return false;
   }
 }
 

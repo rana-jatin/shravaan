@@ -13,15 +13,35 @@ nobody agreed to. So a reading is numbers and a closed set of tokens; what the
 person actually said stays where it was said.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.models.telemetry import AlertStatus, AlertType
+from app.schemas.preferences import AgentPreferences
 from app.schemas.telemetry import check_blood_pressure
+
+
+def _assume_utc(value: datetime) -> datetime:
+    """
+    A stored time with no zone, read as the UTC it was written in.
+
+    `DateTime(timezone=True)` is honoured by Postgres and ignored by SQLite, so
+    on SQLite every time comes back naive — the same fact `_recently_alerted`
+    in telemetry_service handles the same way. Sent naive, it is not merely
+    imprecise: JavaScript's `Date.parse` reads an ISO time with no offset as
+    the RECEIVER's local time, so a companion running in India aged every
+    reading by five and a half hours. Found by running the real client against
+    the real service; neither side's tests could see it.
+    """
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+#: A time that always goes out with its offset.
+UtcDatetime = Annotated[datetime, AfterValidator(_assume_utc)]
 
 
 class GlucoseContext(StrEnum):
@@ -89,7 +109,7 @@ class SelfReportedVital(BaseModel):
 class VitalRead(BaseModel):
     """One stored reading, on the way back out."""
 
-    recorded_at: datetime
+    recorded_at: UtcDatetime
     heart_rate_bpm: float | None
     spo2_percent: float | None
     temperature_c: float | None
@@ -100,6 +120,47 @@ class VitalRead(BaseModel):
     #: it reads one back — "you told me" and "your band measured" are not
     #: interchangeable sentences to say to somebody.
     source: str
+
+
+class FallSeen(BaseModel):
+    """
+    That a fall was detected, and when. Nothing about how sure anybody was.
+
+    The detector's probability stays in the row's `raw_payload`, where somebody
+    evaluating the detector can find it. It is not here because this object is
+    rendered into a language model's prompt, and "0.97" beside the word "fall"
+    is an invitation to tell somebody they probably fell.
+    """
+
+    recorded_at: UtcDatetime
+    source: str
+
+
+class HealthSnapshot(BaseModel):
+    """
+    The newest reading of each kind, and the newest fall, within a window.
+
+    ⚠ THIS IS NOT `CompanionContext`, AND THE SEPARATION IS THE DESIGN. Context
+    is fetched once, cached for the session, and stays free of health data. This
+    is fetched separately, only by a deployment that switched it on
+    (`VITALS_SNAPSHOT_IN_PROMPT` on the companion), and rendered into the prompt
+    as reference with standing instructions not to raise it. See
+    docs/adr/0014-health-snapshot-in-prompt.md.
+
+    `rows` are `VitalRead`s so the companion expands them with the same code
+    that reads `/vitals` back — one parser, one allow-list. A row can appear for
+    more than one metric (a band sends pulse and oxygen together) and appears
+    once.
+
+    NO JUDGEMENT CROSSES HERE: no band, no direction, no alert, no status. The
+    one place a reading is judged is `ml_eval_service`, and what follows from it
+    is a question asked in reviewed copy — not a field a model can quote.
+    """
+
+    generated_at: datetime
+    max_age_hours: int
+    rows: list[VitalRead]
+    last_fall: FallSeen | None
 
 
 class VitalsAccepted(BaseModel):
@@ -149,7 +210,22 @@ class AlertAck(BaseModel):
 
 
 class ContextIdentity(BaseModel):
+    """
+    Who the companion is talking to. Mirrors `JsonContext["identity"]`.
+
+    `preferred_name` and `display_name` are both here and are not the same
+    field. One is the name on the account; the other is what they asked to be
+    called, which may be a relationship rather than a name at all. The
+    companion prefers the second and falls back to the first, and it needs both
+    to be able to do that.
+    """
+
     display_name: str
+    preferred_name: str | None = None
+    pronouns: str | None = None
+    #: A hint for the opening turn only, never a lock — the speakability gate
+    #: still has the last word on what can be spoken.
+    locale_hint: str | None = None
     timezone: str | None = None
 
 
@@ -163,15 +239,24 @@ class CompanionContext(BaseModel):
     anything here is something the companion may bring up unprompted. A
     `history` of "anomaly: heart rate 195" would produce a device that opens
     the conversation by telling an eighty-year-old their pulse was alarming
-    yesterday. Vitals are readable only through the tool, only when asked, and
-    the alert path speaks its own reviewed copy.
+    yesterday. Vitals are readable through the tool when asked, and — only in a
+    deployment that opted in — through `HealthSnapshot`, a separate call with
+    its own rules; the alert path speaks its own reviewed copy. Keeping them
+    out of THIS object is what lets that opt-in be one switch rather than a
+    promise every caller of context has to keep.
 
     `entitlements` is empty because this service has no such concept. No tool
     in the companion sets `requires_entitlement` today, so an empty list gates
     nothing; if one ever does, this is where the answer will have to come from.
+
+    `preferences` is the one part of this payload the person chose themselves,
+    and it is why the no-health-data rule above matters more rather than less:
+    the rest of this object is read at session open, but preferences are
+    rendered into the system prompt as standing instructions on every turn.
     """
 
     uid: str
     fetched_at: datetime
     identity: ContextIdentity
     entitlements: list[dict] = Field(default_factory=list)
+    preferences: AgentPreferences = Field(default_factory=AgentPreferences)

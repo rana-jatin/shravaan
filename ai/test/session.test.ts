@@ -23,6 +23,7 @@ import { describe, it } from "node:test";
 import { resolveCopy } from "../src/copy/refusals.ts";
 import { resolveFiller } from "../src/copy/fillers.ts";
 import { resolveRespondIn } from "../src/domain/languages.ts";
+import type { HealthSnapshot } from "../src/domain/vitals.ts";
 import { SYSTEM_PROMPT } from "../src/orchestrator/session.ts";
 import { RateLimitError } from "../src/providers/llm-client.ts";
 import { ToolRegistry } from "../src/tools/registry.ts";
@@ -202,7 +203,7 @@ describe("session — the echo guard lifecycle", () => {
     assert.equal(h.device.audio.length, 1, "audio must reach the device");
   });
 
-  it("disarms when synthesis reports the utterance complete", async () => {
+  it("disarms when synthesis is complete and there is nothing left to play", async () => {
     const h = await opened();
     h.llm.script.push(says("Theek hai."));
 
@@ -214,6 +215,108 @@ describe("session — the echo guard lifecycle", () => {
     assert.equal(h.session.state.agent_speaking, false);
     // Back to listening, not idle: the session is still very much open.
     assert.equal(h.session.phase, "listening");
+  });
+});
+
+/**
+ * Bulbul's `done` means it has finished SYNTHESISING. Measured live on
+ * 2026-09-19: 4.7 s of reply, all of it sent within 0.9 s. The reply is over
+ * when the device has PLAYED it, and until then the echo guard has echo to
+ * guard against and the person has not heard the question yet.
+ */
+describe("session — a reply is over when the device has played it", () => {
+  /** `ms` of TTS audio at the configured rate. */
+  const audio = (ms: number) => Buffer.alloc((testConfig().audio.ttsSampleRate * 2 * ms) / 1000);
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("stays speaking after `done` until the audio sent has had time to play", async () => {
+    const h = await opened();
+    h.llm.script.push(says("Theek hai."));
+    h.asr().utterance("Suno");
+    await waitFor(() => h.tts().spoken.length > 0, "a reply");
+
+    h.tts().emit("audio", audio(200));
+    h.tts().emitDone();
+    await pause(100);
+
+    assert.equal(h.session.phase, "speaking", "called over with half the reply unplayed");
+    assert.equal(h.session.state.agent_speaking, true);
+    await waitFor(() => h.session.phase === "listening", "the end of playback");
+  });
+
+  /** A turn whose tool waits for `finish`, so the filler is spoken first. */
+  async function fillerThenReply() {
+    let finish = (): void => undefined;
+    const tools = new ToolRegistry().register({
+      name: "look_up",
+      description: "Look something up",
+      parameters: { type: "object", properties: {} },
+      filler_threshold_ms: 0,
+      handler: () => new Promise((r) => (finish = () => r({ found: true }))),
+    });
+    const h = await opened({ tools });
+    h.llm.script.push(callsTool("look_up"), says("Mil gaya."));
+    h.asr().utterance("Dekho zara");
+    await waitFor(() => h.tts().spoken.length === 1, "the filler");
+    const reply = async () => {
+      finish();
+      await waitFor(() => h.tts().spoken.includes("Mil gaya."), "the reply");
+      assert.equal(h.session.phase, "speaking");
+    };
+    return { h, reply };
+  }
+
+  it("does not let a filler's end cut short the reply that follows it", async () => {
+    // The filler's `done` sets a drain for when the FILLER has played. By then
+    // the reply can be `speaking` with none of its audio back yet.
+    const { h, reply } = await fillerThenReply();
+    h.tts().emit("audio", audio(100));
+    h.tts().emitDone();
+    await reply();
+
+    await pause(200);
+    assert.equal(h.session.phase, "speaking", "the reply was called over before it was heard");
+
+    h.tts().emit("audio", audio(50));
+    h.tts().emitDone();
+    await waitFor(() => h.session.phase === "listening", "the end of the reply");
+  });
+
+  it("nor when the reply's text reached Bulbul before the filler's `done` came back", async () => {
+    // Bulbul works through its input in order, so the reply can be queued
+    // behind the filler: its text goes out first, its audio after the `done`.
+    const { h, reply } = await fillerThenReply();
+    h.tts().emit("audio", audio(100));
+    await reply();
+    h.tts().emitDone();
+    h.tts().emit("audio", audio(400));
+
+    await pause(200);
+    assert.equal(h.session.phase, "speaking", "the reply was called over while it played");
+
+    h.tts().emitDone();
+    await waitFor(() => h.session.phase === "listening", "the end of the reply");
+  });
+
+  it("starts the next reply's clock afresh after a barge-in", async () => {
+    // The device dropped the rest of the first reply. Counting it would leave
+    // the second one `speaking` for as long as the first would have played.
+    const h = await opened();
+    h.llm.script.push(says("Pehli baat yeh hai."), says("Haan, boliye."));
+    h.asr().utterance("Batao");
+    await waitFor(() => h.tts().spoken.length > 0, "a reply");
+
+    h.tts().emit("audio", audio(600));
+    h.asr().speechStart();
+    h.asr().partial("ruko ek minute");
+    await waitFor(() => h.device.control.some((m) => m["type"] === "clear_audio"), "the barge-in");
+    h.asr().final("ruko ek minute");
+    await waitFor(() => h.tts().spoken.includes("Haan, boliye."), "the second reply");
+
+    h.tts().emit("audio", audio(50));
+    h.tts().emitDone();
+    await pause(250);
+    assert.equal(h.session.phase, "listening", "still waiting out a reply the device threw away");
   });
 });
 
@@ -691,5 +794,128 @@ describe("session — turn timing", () => {
     await waitFor(() => h.logs.some((l) => l.msg === "turn timing"), "a timing line");
 
     assert.equal(h.logs.filter((l) => l.msg === "turn timing").length, 1);
+  });
+});
+
+describe("session — the health snapshot (ADR 0014)", () => {
+  const T0 = Date.parse("2026-09-18T05:00:00Z");
+  const OXYGEN: HealthSnapshot = {
+    readings: [
+      { kind: "spo2", value: 96, unit: "%", at: "2026-09-18T04:48:00Z", source: "device" },
+    ],
+    lastFall: null,
+  };
+
+  /** A clock the test moves by hand; the refresh interval is read against it. */
+  function movableClock() {
+    let t = T0;
+    return {
+      now: () => t,
+      sleep: async (ms: number) => {
+        t += ms;
+      },
+      rand: () => 1,
+      advance: (ms: number) => {
+        t += ms;
+      },
+    };
+  }
+
+  function system(h: { llm: { calls: Array<{ messages: Array<{ content: string }> }> } }, i = -1) {
+    return h.llm.calls.at(i)!.messages[0]!.content;
+  }
+
+  async function turn(h: Awaited<ReturnType<typeof opened>>, text: string): Promise<void> {
+    const before = h.llm.rounds;
+    h.llm.script.push(says("Haan ji."));
+    h.asr().final(text);
+    await waitFor(() => h.llm.rounds > before, "an LLM call");
+    await waitFor(() => h.session.turns.length >= 2 * (before + 1), "the turn recorded");
+  }
+
+  it("renders the newest readings last in the system message once they have arrived", async () => {
+    const h = await opened({ clock: movableClock(), fetchHealthSnapshot: async () => OXYGEN });
+    await settle();
+
+    await turn(h, "Namaste");
+
+    const content = system(h);
+    assert.ok(content.startsWith(SYSTEM_PROMPT), "the cached prefix must survive the snapshot");
+    const block = content.slice(content.indexOf("Health readings on record"));
+    assert.ok(block.length < content.length, "the snapshot block is present");
+    assert.match(block, /"kind":"spo2","value":96/);
+    assert.match(block, /"minutes_ago":12/, "age is computed against the session's clock");
+  });
+
+  it("never holds a turn for a fetch that has not come back", async () => {
+    // THE LATENCY PROPERTY. The service hanging must cost the model the
+    // readings, never the person their reply.
+    const h = await opened({
+      clock: movableClock(),
+      fetchHealthSnapshot: () => new Promise(() => {}),
+    });
+    h.llm.script.push(says("Main theek hoon."));
+    h.asr().final("Aap kaise ho?");
+    await waitFor(() => h.tts().spoken.length > 0, "a reply");
+
+    assert.ok(!system(h).includes("Health readings"), "nothing arrived, so nothing renders");
+  });
+
+  it("asks at most once per interval, however many turns there are", async () => {
+    const clock = movableClock();
+    let fetches = 0;
+    const h = await opened({
+      clock,
+      fetchHealthSnapshot: async () => {
+        fetches += 1;
+        return OXYGEN;
+      },
+    });
+    await settle();
+    assert.equal(fetches, 1, "fetched once when the session opened");
+
+    await turn(h, "Ek");
+    await turn(h, "Do");
+    assert.equal(fetches, 1, "two turns inside the interval ask nothing");
+
+    clock.advance(31_000);
+    await turn(h, "Teen");
+    assert.equal(fetches, 2, "a turn after the interval starts one fetch");
+  });
+
+  it("keeps what it had when a refresh fails, and logs no value", async () => {
+    const clock = movableClock();
+    let calls = 0;
+    const h = await opened({
+      clock,
+      fetchHealthSnapshot: async () => {
+        calls += 1;
+        if (calls === 1) return OXYGEN;
+        throw new Error("safety service returned HTTP 503");
+      },
+    });
+    await settle();
+
+    clock.advance(31_000);
+    await turn(h, "Ek"); // starts the failing refresh
+    await settle();
+    await turn(h, "Do");
+
+    // The service being down does not make the reading from twenty minutes
+    // ago less true; it keeps ageing visibly instead.
+    assert.match(system(h), /"kind":"spo2","value":96/);
+    const failure = h.logs.find((l) => l.msg === "health snapshot fetch failed");
+    assert.ok(failure, "the miss is logged");
+    assert.equal(failure.extra["kept_previous"], true);
+    // The exact field set, rather than searching the line for "96": the sid is
+    // a random UUID and contains digits. Pinning the fields is stricter anyway —
+    // a reading added to this line later fails here whatever its value.
+    assert.deepEqual(Object.keys(failure.extra).sort(), ["err", "kept_previous", "sid"]);
+  });
+
+  it("renders nothing when the deployment did not opt in", async () => {
+    const h = await opened({ clock: movableClock() });
+    await turn(h, "Namaste");
+    assert.ok(!system(h).includes("Health readings"));
   });
 });

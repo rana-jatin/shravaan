@@ -3,13 +3,52 @@
  *
  * Protocol (device <-> server):
  *   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
- *   device -> server   json    : { type: "hello", uid, locale_hint? }
+ *   device -> server   json    : { type: "hello", uid, sid?, locale_hint?, listen?, voice_id? }
+ *                                { type: "wake", trigger, phrase?, voice? } -- woken; streaming now
+ *                                { type: "media_ended" }     -- playback finished
+ *                                { type: "voice_enrolment", status, n?, of?, takes?, reason? }
+ *                                { type: "voice_forgotten", existed }
  *   server -> device   binary  : linear16 PCM @ TTS_SAMPLE_RATE, mono
  *   server -> device   json    : { type: "clear_audio" }        -- flush playback NOW
  *                                { type: "ready", sid }
+ *                                { type: "notice", key, language } -- nothing left to say it with
  *                                { type: "session_closed", reason }
  *                                { type: "play_media", source, ... } -- start music
  *                                { type: "stop_media" }              -- stop it
+ *                                { type: "set_media_volume", volume }
+ *                                { type: "listen" }  -- stream the microphone
+ *                                { type: "sleep" }   -- stop streaming it
+ *                                { type: "enrol_voice", takes } -- learn the voice from the wake phrase
+ *                                { type: "forget_voice" }       -- delete the voiceprint
+ *
+ * WAITING FOR A WAKE IS OPT-IN. A device that sends `listen: "on_wake"` in its
+ * hello holds its microphone until somebody wakes it, and nothing leaves the
+ * house before then. The session still opens at hello — a reminder can only be
+ * spoken into a live one — and what waits for the wake is the ASR socket. The
+ * server says `listen` whenever it opens one, including after a reminder, which
+ * nobody answers with a wake word; and `sleep` once the conversation has been
+ * quiet for LISTEN_IDLE_MS. Whatever it said last is what the device does.
+ * Without the field, a device streams all day and hears neither. See
+ * Session.wake.
+ *
+ * A WAKE MAY SAY WHOSE VOICE IT WAS. `voice` is `{ match, score, model }`: the
+ * device's own verdict on the wake phrase against a voiceprint it keeps and
+ * never sends (ADR 0015 §8). A non-match withholds the writes §8 names and
+ * nothing else — help is heard from anyone. Absent or malformed, it is no
+ * verdict, and nothing is withheld. See ai/src/domain/attribution.ts.
+ *
+ * `trigger` is "wake_word" or "help_phrase" from a device running the detector
+ * (pi/pi_client/wake), "push_to_talk" from the laptop's key, and
+ * "detector_down" from a device whose detector died and is now streaming
+ * everything so that help is still heard (ADR 0015 §5). The server treats them
+ * alike; the log keeps them apart.
+ *
+ * A DEVICE THAT VERIFIES SAYS SO. `hello.voice_id` is `{ enrolled, phrase }`,
+ * and only such a device is offered "learn my voice" / "forget my voice", and
+ * only where VOICE_ENROLMENT_ENABLED. The voiceprint is made and deleted on the
+ * device: the server sends `enrol_voice` / `forget_voice` and hears back
+ * `voice_enrolment` / `voice_forgotten`, and no audio of the takes, and no
+ * voiceprint, ever crosses this socket (ADR 0015 §8).
  *
  * MEDIA IS NOT SPEECH, and does not travel as PCM. `play_media` carries a
  * `source` of "radio" (with `urls`, best first — stations rot, so the device
@@ -29,6 +68,11 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { loadConfig } from "@sp-i/shared/config/env.ts";
 import { assertMatrixIntegrity, SPEAKABLE } from "@sp-i/ai/domain/languages.ts";
 import { redundancyProfile } from "@sp-i/ai/domain/asr-failover.ts";
+import {
+  parseEnrolmentReport,
+  parseVoiceIdHello,
+  parseVoiceVerdict,
+} from "@sp-i/ai/domain/attribution.ts";
 import { pendingNativeReview } from "@sp-i/ai/copy/refusals.ts";
 import { pendingCopyReview } from "@sp-i/ai/copy/fillers.ts";
 import { Session } from "@sp-i/ai/orchestrator/session.ts";
@@ -176,6 +220,28 @@ export function start(): ServerHandle {
         return;
       }
 
+      // Only meaningful to a session whose device said `listen: "on_wake"`;
+      // any other ignores it.
+      if (msg["type"] === "wake") {
+        session?.wake(
+          typeof msg["trigger"] === "string" ? msg["trigger"] : "unspecified",
+          parseVoiceVerdict(msg["voice"]),
+        );
+        return;
+      }
+
+      // The device's own account of enrolling or forgetting a voice. Only a
+      // session whose device said `voice_id` in its hello acts on either.
+      if (msg["type"] === "voice_enrolment") {
+        const report = parseEnrolmentReport(msg);
+        if (report) session?.voiceEnrolment(report);
+        return;
+      }
+      if (msg["type"] === "voice_forgotten") {
+        session?.voiceForgotten(msg["existed"] === true);
+        return;
+      }
+
       if (msg["type"] === "hello" && session === null) {
         session = new Session({
           cfg,
@@ -200,6 +266,10 @@ export function start(): ServerHandle {
           // provided the idle window has not lapsed.
           sid: typeof msg["sid"] === "string" ? msg["sid"] : undefined,
           localeHint: typeof msg["locale_hint"] === "string" ? msg["locale_hint"] : undefined,
+          // Anything but the one opt-in value is a device that streams all day,
+          // which is what every device did before this field existed.
+          listen: msg["listen"] === "on_wake" ? "on_wake" : "always",
+          voiceId: parseVoiceIdHello(msg["voice_id"]),
           log,
           device: {
             sendAudio: (pcm) => {

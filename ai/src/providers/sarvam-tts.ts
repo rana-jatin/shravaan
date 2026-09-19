@@ -61,9 +61,6 @@ const QUEUE_MAX_AGE_MS = 3000;
 /** Belt and braces on the age limit, for a pathological burst. */
 const QUEUE_MAX_ITEMS = 24;
 
-/** @deprecated Use `TtsEvents`. Kept so older imports keep resolving. */
-export type SarvamTtsEvents = TtsEvents;
-
 export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
   #ws: WebSocket | null = null;
   #keepalive: NodeJS.Timeout | null = null;
@@ -91,6 +88,15 @@ export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
     this.#intentionallyClosed = false;
     const url = new URL("/text-to-speech/ws", this.#cfg.sarvam.wsBase);
     url.searchParams.set("model", this.#cfg.sarvam.ttsModel);
+    // HERE, in the query string, and not in the config frame. Measured against a
+    // live key on 2026-09-19: sent as a config field it is accepted and ignored,
+    // and Bulbul streams the audio and says nothing when it is finished. Without
+    // that event `done` never fires, and a session never learns that its reply
+    // ended: the phase stays `speaking` forever after the first reply, so no
+    // reminder finds a gap and a woken device never goes back to sleep. As a
+    // query parameter it gets {"type":"event","data":{"event_type":"final"}}
+    // after each flush, which #onMessage has always known how to read.
+    url.searchParams.set("send_completion_event", "true");
 
     const ws = new WebSocket(url, {
       headers: { "api-subscription-key": this.#cfg.sarvam.apiKey },
@@ -165,7 +171,7 @@ export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
         output_audio_codec: "linear16",
         // Bulbul streaming is capped at 24 kHz; env validation enforces this.
         sample_rate: this.#cfg.audio.ttsSampleRate,
-        send_completion_event: true,
+        // send_completion_event is NOT here — it is ignored here. See connect().
       },
     });
     this.#configured = true;

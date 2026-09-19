@@ -12,6 +12,7 @@ import type { Entitlement, JsonContext } from "@sp-i/shared/domain/types.ts";
 import {
   DEFAULT_DEADLINE_MS,
   DEFAULT_FILLER_THRESHOLD_MS,
+  type DeviceFeature,
   type JsonSchemaProperty,
   type ToolDefinition,
 } from "./types.ts";
@@ -28,6 +29,8 @@ function isGranted(e: Entitlement, now: Date): boolean {
   const exp = Date.parse(e.expires_at);
   return Number.isFinite(exp) && exp > now.getTime();
 }
+
+const NO_FEATURES: ReadonlySet<DeviceFeature> = new Set();
 
 export class ToolRegistry {
   readonly #tools = new Map<string, ToolDefinition>();
@@ -58,9 +61,18 @@ export class ToolRegistry {
    * (backend unreachable), entitlement-gated tools are withheld: silently
    * offering a capability we cannot verify is worse than temporarily offering
    * fewer.
+   *
+   * A tool with `requires_device` is invisible unless the device in this
+   * conversation announced that feature. The default is no features, so a
+   * caller that does not say gets the tools every device can run.
    */
-  offerableTo(ctx: JsonContext | null, now: Date = new Date()): ToolDefinition[] {
+  offerableTo(
+    ctx: JsonContext | null,
+    now: Date = new Date(),
+    device: ReadonlySet<DeviceFeature> = NO_FEATURES,
+  ): ToolDefinition[] {
     return this.all().filter((t) => {
+      if (t.requires_device && !device.has(t.requires_device)) return false;
       if (!t.requires_entitlement) return true;
       if (!ctx) return false;
       const ent = ctx.entitlements.find((e) => e.key === t.requires_entitlement);
@@ -79,8 +91,12 @@ export class ToolRegistry {
   }
 
   /** OpenAI-style function schemas for the tools this user may be offered. */
-  schemasFor(ctx: JsonContext | null, now: Date = new Date()): ToolSchema[] {
-    return this.offerableTo(ctx, now).map(toSchema);
+  schemasFor(
+    ctx: JsonContext | null,
+    now: Date = new Date(),
+    device: ReadonlySet<DeviceFeature> = NO_FEATURES,
+  ): ToolSchema[] {
+    return this.offerableTo(ctx, now, device).map(toSchema);
   }
 }
 

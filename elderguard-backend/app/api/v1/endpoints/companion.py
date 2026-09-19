@@ -26,7 +26,7 @@ joined by accident.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -35,19 +35,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_elder, require_companion
 from app.models.device import Device, DeviceStatus
-from app.models.telemetry import Alert, AlertStatus, TelemetryRecord
+from app.models.telemetry import Alert, AlertStatus, MotionState, TelemetryRecord
 from app.models.user import User
 from app.schemas.companion import (
     AlertAck,
     CompanionAlert,
     CompanionContext,
     ContextIdentity,
+    FallSeen,
+    HealthSnapshot,
     OwnedAlert,
     SelfReportedVital,
     VitalRead,
     VitalsAccepted,
 )
+from app.schemas.preferences import AgentPreferences, AgentPreferencesPatch
 from app.schemas.telemetry import TelemetryPoint
+from app.services.preferences_service import read_preferences, write_preferences
 from app.services.telemetry_service import save_telemetry_batch
 
 router = APIRouter(
@@ -165,6 +169,91 @@ async def recent_vitals(
     return list(rows)
 
 
+#: The column that stands for each kind of reading. Diastolic is absent on
+#: purpose: a blood pressure is a pair, `check_blood_pressure` guarantees the
+#: two arrive together, and asking for the newest systolic finds the pair.
+_SNAPSHOT_METRICS = (
+    TelemetryRecord.heart_rate_bpm,
+    TelemetryRecord.spo2_percent,
+    TelemetryRecord.temperature_c,
+    TelemetryRecord.systolic_mmhg,
+    TelemetryRecord.glucose_mgdl,
+)
+
+
+@router.get(
+    "/snapshot/{uid}",
+    response_model=HealthSnapshot,
+    summary="The newest reading of each kind, and the newest fall",
+)
+async def health_snapshot(
+    elder: User = Depends(get_elder),
+    db: AsyncSession = Depends(get_db),
+    max_age_hours: int = Query(default=24, ge=1, le=72),
+) -> HealthSnapshot:
+    """
+    What a companion that opted in renders into its prompt every turn.
+
+    NEWEST PER METRIC, NOT NEWEST ROWS. `/vitals` answers "what did I say on
+    Tuesday" and is newest-rows-first, which is the wrong question here: a Pi
+    publishing every five seconds would push a band's oxygen reading from ten
+    minutes ago off the end of any limit worth sending. One indexed query per
+    metric asks the right one.
+
+    WINDOWED, because a reading's age is part of what it is. An oxygen level
+    from last month, rendered beside today's pulse with nothing to set it
+    apart, reads as current. Older than the window is absent, and absent is a
+    true answer: nothing recent was measured.
+
+    The window is capped at three days so that this cannot become the export
+    `/vitals` refuses to be.
+    """
+    generated_at = datetime.now(UTC)
+    devices = await _devices_of(db, elder)
+    if not devices:
+        return HealthSnapshot(
+            generated_at=generated_at, max_age_hours=max_age_hours, rows=[], last_fall=None
+        )
+
+    device_ids = [d.id for d in devices]
+    cutoff = generated_at - timedelta(hours=max_age_hours)
+    recent = (
+        TelemetryRecord.device_id.in_(device_ids),
+        TelemetryRecord.recorded_at >= cutoff,
+    )
+
+    found: dict[UUID, TelemetryRecord] = {}
+    for column in _SNAPSHOT_METRICS:
+        row = await db.scalar(
+            select(TelemetryRecord)
+            .where(*recent, column.is_not(None))
+            .order_by(TelemetryRecord.recorded_at.desc())
+            .limit(1)
+        )
+        if row is not None:
+            found[row.id] = row
+
+    fall = await db.scalar(
+        select(TelemetryRecord)
+        .where(*recent, TelemetryRecord.motion_state == MotionState.FALL)
+        .order_by(TelemetryRecord.recorded_at.desc())
+        .limit(1)
+    )
+
+    # Newest first, which the companion relies on: it keeps the first reading
+    # of each kind it meets, and a row fetched for oxygen can also carry an
+    # older pulse than the row fetched for pulse.
+    rows = sorted(found.values(), key=lambda r: r.recorded_at, reverse=True)
+    return HealthSnapshot(
+        generated_at=generated_at,
+        max_age_hours=max_age_hours,
+        rows=[VitalRead.model_validate(row, from_attributes=True) for row in rows],
+        last_fall=(
+            FallSeen(recorded_at=fall.recorded_at, source=fall.source) if fall is not None else None
+        ),
+    )
+
+
 @router.get(
     "/alerts",
     response_model=list[OwnedAlert],
@@ -271,7 +360,10 @@ async def acknowledge_alert(
     response_model=CompanionContext,
     summary="Who the companion is talking to",
 )
-async def companion_context(elder: User = Depends(get_elder)) -> CompanionContext:
+async def companion_context(
+    elder: User = Depends(get_elder),
+    db: AsyncSession = Depends(get_db),
+) -> CompanionContext:
     """
     What goes into the model's prompt at the top of a session.
 
@@ -279,11 +371,57 @@ async def companion_context(elder: User = Depends(get_elder)) -> CompanionContex
     the one payload the companion reads without being asked to, so anything in
     it is something the device may raise unprompted — and a companion that
     opens with yesterday's alarming pulse reading is the exact product nobody
-    should build. Vitals are behind a tool the person has to ask for.
+    should build. Vitals are behind a tool the person has to ask for, and —
+    where a deployment opted in — behind `/snapshot`, which is a separate call
+    precisely so that this one never has to carry them.
+
+    Preferences ride along on this rather than on a second call, because the
+    companion already fetches this once per session and caches it. A separate
+    endpoint would mean two round trips before the first word, to assemble one
+    picture of one person.
     """
+    prefs = await read_preferences(db, elder)
     return CompanionContext(
         uid=str(elder.id),
         fetched_at=datetime.now(UTC),
-        identity=ContextIdentity(display_name=elder.full_name),
+        identity=ContextIdentity(
+            display_name=elder.full_name,
+            preferred_name=prefs.preferred_name,
+            pronouns=prefs.pronouns,
+            # The same value reaches the companion twice, and both readings are
+            # used: as a locale HINT for the opening turn, and as the stored
+            # choice that outranks anything the distiller inferred. The gate
+            # treats those two differently, so it is handed both.
+            locale_hint=prefs.preferred_language,
+            timezone=prefs.timezone,
+        ),
         entitlements=[],
+        preferences=prefs,
     )
+
+
+@router.put(
+    "/preferences/{uid}",
+    response_model=AgentPreferences,
+    summary="Record a setting the person asked for out loud",
+)
+async def set_companion_preferences(
+    patch: AgentPreferencesPatch,
+    elder: User = Depends(get_elder),
+    db: AsyncSession = Depends(get_db),
+) -> AgentPreferences:
+    """
+    The companion writing down a choice, not a guess.
+
+    ⚠ ONLY EVER CALLED FROM A TOOL THE USER TRIGGERED. Language detection,
+    the distiller and every other inference on the companion side stop at its
+    own memory; what reaches this table is what somebody actually asked for.
+    That is the entire distinction the table exists to hold, and it can only be
+    kept on the calling side — this route cannot tell a choice from a guess, so
+    the rule is written down at both ends.
+
+    A partial update: fields that are absent are left alone, fields sent as
+    null are cleared. The full merged object comes back so the companion can
+    keep talking without a second round trip.
+    """
+    return await write_preferences(db, elder, patch)

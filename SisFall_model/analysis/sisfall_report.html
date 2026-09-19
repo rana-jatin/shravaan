@@ -1,0 +1,3785 @@
+<title>SisFall Teardown</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,500;1,400&display=swap"
+/>
+<style>
+  :root {
+    color-scheme: light;
+    --plane: #f2f4f6;
+    --surface: #fbfcfd;
+    --surface-2: #eef1f4;
+    --ink: #0d1117;
+    --ink-2: #454f5b;
+    --ink-3: #7b8794;
+    --rule: #dde3e9;
+    --rule-2: #c3ccd6;
+    --s1: #2a78d6;
+    --s2: #eb6834;
+    --s3: #1baf7a;
+    --crit: #c0392f;
+    --warn: #a9741a;
+    --good: #0f7a3d;
+    --crit-bg: #fdf0ee;
+    --warn-bg: #fbf5e8;
+    --good-bg: #edf7f0;
+    --info-bg: #eef4fc;
+    --shadow: 0 1px 2px rgba(13, 17, 23, 0.05), 0 0 0 1px rgba(13, 17, 23, 0.06);
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --serif: "IBM Plex Serif", Georgia, "Times New Roman", serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --plane: #0c0f13;
+      --surface: #161b22;
+      --surface-2: #1d232b;
+      --ink: #eaeef3;
+      --ink-2: #aab5c0;
+      --ink-3: #7d8794;
+      --rule: #252c35;
+      --rule-2: #38414c;
+      --s1: #3987e5;
+      --s2: #d95926;
+      --s3: #199e70;
+      --crit: #e8695e;
+      --warn: #d8a13c;
+      --good: #3fa86a;
+      --crit-bg: #241715;
+      --warn-bg: #221d12;
+      --good-bg: #12211a;
+      --info-bg: #131c28;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --plane: #0c0f13;
+    --surface: #161b22;
+    --surface-2: #1d232b;
+    --ink: #eaeef3;
+    --ink-2: #aab5c0;
+    --ink-3: #7d8794;
+    --rule: #252c35;
+    --rule-2: #38414c;
+    --s1: #3987e5;
+    --s2: #d95926;
+    --s3: #199e70;
+    --crit: #e8695e;
+    --warn: #d8a13c;
+    --good: #3fa86a;
+    --crit-bg: #241715;
+    --warn-bg: #221d12;
+    --good-bg: #12211a;
+    --info-bg: #131c28;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: var(--plane);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 16.5px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 24px 96px;
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 0 56px;
+    align-items: start;
+  }
+  @media (max-width: 940px) {
+    .wrap {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+  }
+
+  /* ---------- masthead ---------- */
+  .mast {
+    grid-column: 1/-1;
+    padding: 64px 0 30px;
+    border-bottom: 2px solid var(--ink);
+    margin-bottom: 0;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 18px;
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    align-items: center;
+    max-width: none;
+    line-height: 1.5;
+  }
+  .eyebrow b {
+    color: var(--s1);
+    font-weight: 600;
+  }
+  h1 {
+    font-family: var(--sans);
+    font-weight: 700;
+    font-size: clamp(34px, 5.6vw, 58px);
+    line-height: 1.03;
+    letter-spacing: -0.028em;
+    margin: 0 0 16px;
+    text-wrap: balance;
+    max-width: 16ch;
+  }
+  .dek {
+    font-size: 19px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    max-width: 60ch;
+    margin: 0;
+  }
+  .dek em {
+    font-style: italic;
+    color: var(--ink);
+  }
+
+  /* ---------- rail ---------- */
+  .rail {
+    position: sticky;
+    top: 24px;
+    padding-top: 38px;
+    font-family: var(--sans);
+    font-size: 13px;
+  }
+  @media (max-width: 940px) {
+    .rail {
+      position: static;
+      padding: 24px 0 0;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 8px;
+    }
+  }
+  .rail .lbl {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 12px;
+  }
+  .rail ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    counter-reset: s;
+  }
+  .rail li {
+    counter-increment: s;
+    margin-bottom: 2px;
+  }
+  .rail a {
+    display: grid;
+    grid-template-columns: 22px 1fr;
+    gap: 8px;
+    padding: 5px 8px 5px 0;
+    color: var(--ink-2);
+    text-decoration: none;
+    border-radius: 4px;
+    line-height: 1.35;
+  }
+  .rail a::before {
+    content: counter(s, decimal-leading-zero);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    padding-top: 2px;
+  }
+  .rail a:hover,
+  .rail a:focus-visible {
+    color: var(--s1);
+    background: var(--surface-2);
+  }
+  .rail a.on {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .rail a.on::before {
+    color: var(--s1);
+  }
+
+  /* ---------- body ---------- */
+  main {
+    padding-top: 38px;
+    min-width: 0;
+  }
+  section {
+    margin: 0 0 60px;
+    scroll-margin-top: 20px;
+  }
+  h2 {
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 27px;
+    letter-spacing: -0.018em;
+    line-height: 1.2;
+    margin: 0 0 6px;
+    text-wrap: balance;
+  }
+  .h2num {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.13em;
+    color: var(--s1);
+    text-transform: uppercase;
+    display: block;
+    margin-bottom: 9px;
+    font-weight: 500;
+  }
+  .sub {
+    color: var(--ink-2);
+    font-size: 16px;
+    margin: 0 0 22px;
+    max-width: 62ch;
+  }
+  h3 {
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 16.5px;
+    letter-spacing: -0.005em;
+    margin: 32px 0 8px;
+    color: var(--ink);
+  }
+  p {
+    margin: 0 0 15px;
+    max-width: 66ch;
+  }
+  main a {
+    color: var(--s1);
+  }
+  code,
+  .m {
+    font-family: var(--mono);
+    font-size: 0.87em;
+    background: var(--surface-2);
+    padding: 1.5px 5px;
+    border-radius: 3px;
+    color: var(--ink);
+  }
+  strong {
+    font-weight: 600;
+  }
+  ul.pts {
+    margin: 0 0 16px;
+    padding-left: 0;
+    list-style: none;
+    max-width: 66ch;
+  }
+  ul.pts li {
+    position: relative;
+    padding-left: 20px;
+    margin-bottom: 9px;
+  }
+  ul.pts li::before {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 0.68em;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--rule-2);
+  }
+
+  /* ---------- stat strip ---------- */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    overflow: hidden;
+    margin: 0 0 8px;
+  }
+  .stat {
+    background: var(--surface);
+    padding: 14px 15px 15px;
+  }
+  .stat .v {
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 25px;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+    display: block;
+  }
+  .stat .k {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-top: 5px;
+    display: block;
+    line-height: 1.35;
+  }
+  .stat .v small {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--ink-2);
+    letter-spacing: 0;
+  }
+
+  /* ---------- callouts ---------- */
+  .call {
+    border-radius: 7px;
+    padding: 15px 18px;
+    margin: 20px 0;
+    font-size: 15.5px;
+    line-height: 1.55;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+  }
+  .call.crit {
+    background: var(--crit-bg);
+    border-color: color-mix(in srgb, var(--crit) 30%, transparent);
+  }
+  .call.warn {
+    background: var(--warn-bg);
+    border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  }
+  .call.good {
+    background: var(--good-bg);
+    border-color: color-mix(in srgb, var(--good) 30%, transparent);
+  }
+  .call.info {
+    background: var(--info-bg);
+    border-color: color-mix(in srgb, var(--s1) 26%, transparent);
+  }
+  .call .tag {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 7px;
+  }
+  .call.crit .tag {
+    color: var(--crit);
+  }
+  .call.warn .tag {
+    color: var(--warn);
+  }
+  .call.good .tag {
+    color: var(--good);
+  }
+  .call.info .tag {
+    color: var(--s1);
+  }
+  .call p {
+    margin: 0 0 9px;
+    max-width: none;
+  }
+  .call p:last-child {
+    margin: 0;
+  }
+  .call .tag svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+
+  /* ---------- figures ---------- */
+  figure {
+    margin: 26px 0;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 18px 18px 14px;
+    box-shadow: var(--shadow);
+  }
+  .breakout {
+    margin-left: 0;
+    margin-right: calc(-1 * min(150px, 8vw));
+  }
+  @media (max-width: 940px) {
+    .breakout {
+      margin-right: 0;
+    }
+  }
+  figcaption {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-2);
+    line-height: 1.5;
+    margin-top: 12px;
+    padding-top: 11px;
+    border-top: 1px solid var(--rule);
+  }
+  figcaption b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .figtitle {
+    font-family: var(--sans);
+    font-weight: 600;
+    font-size: 14.5px;
+    margin: 0 0 3px;
+    color: var(--ink);
+  }
+  .figsub {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    margin: 0 0 14px;
+    letter-spacing: 0.02em;
+  }
+  .scroller {
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin: 0 0 20px;
+  }
+  figure .scroller {
+    margin: 0;
+  }
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+  svg text {
+    font-family: var(--mono);
+    fill: var(--ink-3);
+  }
+  .axis line,
+  .axis path {
+    stroke: var(--rule-2);
+  }
+  .grid line {
+    stroke: var(--rule);
+  }
+
+  /* legend */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    color: var(--ink-2);
+    margin: 0 0 12px;
+    align-items: center;
+  }
+  .legend .it {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend .sw {
+    width: 11px;
+    height: 11px;
+    border-radius: 2.5px;
+    flex: none;
+  }
+  .legend .swl {
+    width: 15px;
+    height: 2.5px;
+    border-radius: 2px;
+    flex: none;
+  }
+
+  /* ---------- tables ---------- */
+  .tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--sans);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tbl th {
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 500;
+    padding: 0 10px 8px;
+    border-bottom: 1px solid var(--rule-2);
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+  .tbl th:first-child,
+  .tbl td:first-child {
+    text-align: left;
+    padding-left: 0;
+  }
+  .tbl th:last-child,
+  .tbl td:last-child {
+    padding-right: 0;
+  }
+  .tbl td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--rule);
+    text-align: right;
+    color: var(--ink-2);
+  }
+  .tbl td:first-child {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .tbl tbody tr:hover td {
+    background: var(--surface-2);
+  }
+  .tbl .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .tbl .code {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .tbl .hi {
+    color: var(--crit);
+    font-weight: 600;
+  }
+  .tbl .lo {
+    color: var(--good);
+    font-weight: 600;
+  }
+  .chip {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    padding: 2px 6px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+  .chip.f {
+    background: color-mix(in srgb, var(--s2) 17%, transparent);
+    color: var(--s2);
+  }
+  .chip.d {
+    background: color-mix(in srgb, var(--s1) 15%, transparent);
+    color: var(--s1);
+  }
+
+  /* tooltip */
+  #tip {
+    position: fixed;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.1s;
+    z-index: 50;
+    background: var(--ink);
+    color: var(--plane);
+    font-family: var(--sans);
+    font-size: 12px;
+    padding: 7px 10px;
+    border-radius: 5px;
+    line-height: 1.45;
+    max-width: 250px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  }
+  #tip b {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  #tip .r {
+    color: var(--ink-3);
+  }
+
+  footer {
+    grid-column: 1/-1;
+    border-top: 1px solid var(--rule);
+    margin-top: 20px;
+    padding-top: 22px;
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-3);
+    display: flex;
+    gap: 26px;
+    flex-wrap: wrap;
+  }
+  :focus-visible {
+    outline: 2px solid var(--s1);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+</style>
+<div class="wrap">
+  <header class="mast">
+    <p class="eyebrow">
+      <b>SisFall v1.0</b><span>·</span><span>Sucerquia, López &amp; Vargas-Bonilla, UdeA 2016</span
+      ><span>·</span><span>full-corpus audit, all 4,505 files parsed</span>
+    </p>
+    <h1>SisFall Teardown</h1>
+    <p class="dek">
+      A complete read of the fall-and-movement dataset before modelling it: what is actually in the
+      files, how the three sensors really behave, and the reason
+      <em
+        >every fall trial can be separated from every ADL trial by a single number that has nothing
+        to do with falling.</em
+      >
+    </p>
+  </header>
+
+  <nav class="rail" aria-label="Sections">
+    <div class="lbl">Contents</div>
+    <ol>
+      <li><a href="#inventory">What's in the box</a></li>
+      <li><a href="#integrity">Integrity &amp; anomalies</a></li>
+      <li><a href="#sensors">The three sensors</a></li>
+      <li><a href="#fingerprint">Device fingerprint</a></li>
+      <li><a href="#leak">The posture shortcut</a></li>
+      <li><a href="#classes">Hard negatives</a></li>
+      <li><a href="#benchmark">An honest benchmark</a></li>
+      <li><a href="#recipe">How to model it</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <div class="stats" id="stats"></div>
+    <p
+      style="font-family: var(--sans); font-size: 12.5px; color: var(--ink-3); margin: 10px 0 40px"
+    >
+      Every number on this page was computed from the raw <span class="m">.txt</span> files — no
+      sampling, no shortcuts. Reproduction scripts are in <span class="m">analysis/</span>.
+    </p>
+
+    <!-- ============================================================= 1 -->
+    <section id="inventory">
+      <span class="h2num">Section 01</span>
+      <h2>What's actually in the box</h2>
+      <p class="sub">
+        The Readme promises 4,510 files. The archive holds 4,505 recordings, and the difference is
+        not rounding.
+      </p>
+
+      <p>
+        SisFall is 38 volunteers wearing a belt-mounted device at the waist — two accelerometers and
+        one gyroscope, all sampled at 200&nbsp;Hz, all stored as raw ADC counts. Twenty-three adults
+        (SA, 19–30&nbsp;yr) performed 19 activities of daily living and 15 fall types; fifteen
+        elderly subjects (SE, 60–75&nbsp;yr) performed ADLs only, with one exception —
+        <span class="m">SE06</span>, a 60-year-old judo instructor, who performed the falls too.
+      </p>
+
+      <p>
+        That exception matters more than it looks. Of 22.0 hours of recording, the elderly cohort
+        contributes 5.0 hours of ADL and just
+        <strong>0.31 hours of falls, all from a single person</strong>. Any claim about how a model
+        performs on elderly falls rests on one judo expert.
+      </p>
+
+      <figure>
+        <p class="figtitle">Corpus composition</p>
+        <p class="figsub">trials and recorded hours by cohort</p>
+        <div class="scroller">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Cohort</th>
+                <th>Subjects</th>
+                <th>ADL trials</th>
+                <th>Fall trials</th>
+                <th>ADL hours</th>
+                <th>Fall hours</th>
+                <th>Age</th>
+                <th>BMI</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>SA — adults</td>
+                <td class="num">23</td>
+                <td class="num">1,809</td>
+                <td class="num">1,723</td>
+                <td class="num">9.50</td>
+                <td class="num">7.18</td>
+                <td class="num">23.4</td>
+                <td class="num">21.6</td>
+              </tr>
+              <tr>
+                <td>SE — elderly</td>
+                <td class="num">15</td>
+                <td class="num">898</td>
+                <td class="num">75</td>
+                <td class="num">5.04</td>
+                <td class="num">0.31</td>
+                <td class="num">65.9</td>
+                <td class="num">25.2</td>
+              </tr>
+              <tr>
+                <td>All</td>
+                <td class="num">38</td>
+                <td class="num">2,707</td>
+                <td class="num">1,798</td>
+                <td class="num">14.54</td>
+                <td class="num">7.49</td>
+                <td class="num">40.2</td>
+                <td class="num">23.0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <figcaption>
+          The 75 elderly fall trials all come from <b>SE06</b>. Gender is near-balanced in both
+          cohorts (12F/11M adults, 7F/8M elderly).
+        </figcaption>
+      </figure>
+
+      <h3>Missing trials</h3>
+      <p>
+        Reconciling the archive against the Readme's own protocol rules, ten subject-activity cells
+        are short or absent. None of these are documented anywhere in the distribution.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Subject</th>
+              <th>Activity</th>
+              <th>Expected</th>
+              <th>Present</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>SA15</td>
+              <td class="code">D17 — get into/out of car</td>
+              <td class="num">5</td>
+              <td class="num hi">0</td>
+              <td style="text-align: left">files present but mislabelled — see below</td>
+            </tr>
+            <tr>
+              <td>SE02</td>
+              <td class="code">D09, D10 — sit low chair</td>
+              <td class="num">10</td>
+              <td class="num hi">0</td>
+              <td style="text-align: left">likely mobility exclusion</td>
+            </tr>
+            <tr>
+              <td>SE02, SE15</td>
+              <td class="code">D04 — jogging quickly</td>
+              <td class="num">1 ea.</td>
+              <td class="num hi">0</td>
+              <td style="text-align: left">likely medical exclusion</td>
+            </tr>
+            <tr>
+              <td>SA17, SA20</td>
+              <td class="code">D06 — stairs quickly</td>
+              <td class="num">5 ea.</td>
+              <td class="num">4</td>
+              <td style="text-align: left">one trial short</td>
+            </tr>
+            <tr>
+              <td>SA20</td>
+              <td class="code">D17, F01, F10</td>
+              <td class="num">5 ea.</td>
+              <td class="num">4</td>
+              <td style="text-align: left">one trial short each</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="call warn">
+        <span class="tag">Readme is wrong about SE06</span>
+        <p>
+          The Readme states elderly subjects did not perform D06, D13, D18 or D19 on medical advice.
+          <strong>SE06 performed all four</strong>, five trials each — 20 files that a loader
+          following the documented protocol will not expect. Treat the Readme's exclusion list as
+          applying to SE01–SE05 and SE07–SE15 only.
+        </p>
+      </div>
+
+      <p>
+        The archive also carries 39 stray Windows <span class="m">desktop.ini</span> files and one
+        <span class="m">images.rar</span> in <span class="m">SA04/</span>. Glob on
+        <span class="m">*.txt</span>, not on directory contents.
+      </p>
+    </section>
+
+    <!-- ============================================================= 2 -->
+    <section id="integrity">
+      <span class="h2num">Section 02</span>
+      <h2>Integrity is excellent — with two sharp exceptions</h2>
+      <p class="sub">
+        15.86 million samples parsed without a single malformed row. Then there are the five files
+        in the wrong folder.
+      </p>
+
+      <p>
+        The raw data quality is genuinely good, and worth stating plainly because it is unusual:
+        across all 4,505 files there are
+        <strong
+          >zero parse failures, zero malformed rows, zero missing values, zero dead channels</strong
+        >, and no evidence of sensor drop-out. The longest run of identical consecutive samples
+        anywhere in the corpus is <strong>one</strong> — there is no stuck-sensor or zero-order-hold
+        artifact. Only 9 duplicated consecutive rows exist in 15.9M samples. Files are
+        comma-separated with a trailing semicolon and CRLF line endings; strip the
+        <span class="m">;</span> and the columns parse as integers directly.
+      </p>
+
+      <div class="call crit">
+        <span class="tag">Mislabelled files — silent cross-cohort leak</span>
+        <p>
+          Five files named <span class="m">D17_SE15_R01…R05.txt</span> are stored inside the
+          <span class="m">SA15/</span> folder. Their contents are <strong>not</strong> copies of the
+          identically-named files in <span class="m">SE15/</span> — all five differ byte-for-byte
+          and in length, so these are distinct recordings carrying the wrong subject ID.
+        </p>
+        <p>
+          The near-certain reading: these are <strong>SA15's missing D17 trials</strong>, saved with
+          a typo'd subject code. A loader that derives the subject from the <em>filename</em> — the
+          obvious implementation, and what the Readme's naming convention invites — will file five
+          adult recordings under an elderly subject, moving them across the SA/SE boundary and
+          corrupting any subject-wise split.
+          <strong>Derive the subject from the containing folder, not the filename.</strong>
+        </p>
+      </div>
+
+      <h3>Duration outliers</h3>
+      <p>
+        99.0% of files match their nominal duration to within 50&nbsp;ms. The 47 that do not cluster
+        into three explicable groups: <span class="m">SE01</span>'s walking and jogging trials
+        (D01–D04) run <strong>180&nbsp;s instead of 100&nbsp;s</strong> and
+        <span class="m">SE03</span>'s D04 runs 110&nbsp;s; the D17 car-entry trials vary freely from
+        16.0&nbsp;s to 27.0&nbsp;s because the task is self-paced; and a handful of 12&nbsp;s trials
+        are truncated to ~10&nbsp;s. Fixed-length windowing handles all three, but a pipeline that
+        assumes a constant sample count per activity code will break.
+      </p>
+    </section>
+
+    <!-- ============================================================= 3 -->
+    <section id="sensors">
+      <span class="h2num">Section 03</span>
+      <h2>The three sensors are not interchangeable</h2>
+      <p class="sub">
+        Two accelerometers measure the same motion. Only one of them survives a fall.
+      </p>
+
+      <p>
+        The device carries an <strong>ADXL345</strong> (±16&nbsp;g, 13-bit), an
+        <strong>ITG3200</strong> gyroscope (±2000&nbsp;°/s, 16-bit) and an
+        <strong>MMA8451Q</strong> (±8&nbsp;g, 14-bit). The two accelerometers agree closely on
+        ordinary motion — median correlation 0.990 between their magnitude signals, median gain
+        ratio 1.01, so they are measuring the same thing to within about 1%.
+      </p>
+
+      <p>They stop agreeing exactly where it matters.</p>
+
+      <figure>
+        <p class="figtitle">Clipping, by sensor and by class</p>
+        <p class="figsub">
+          files containing at least one saturated sample · 15,858,929 samples total
+        </p>
+        <div class="scroller">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Sensor</th>
+                <th>Range</th>
+                <th>Files clipped</th>
+                <th>Samples</th>
+                <th>% of fall trials</th>
+                <th>% of ADL trials</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>MMA8451Q</td>
+                <td class="num">±8 g</td>
+                <td class="num hi">431</td>
+                <td class="num">1,222</td>
+                <td class="num hi">23.3%</td>
+                <td class="num">0.5%</td>
+              </tr>
+              <tr>
+                <td>ADXL345</td>
+                <td class="num">±16 g</td>
+                <td class="num lo">11</td>
+                <td class="num">13</td>
+                <td class="num lo">0.6%</td>
+                <td class="num lo">0.0%</td>
+              </tr>
+              <tr>
+                <td>ITG3200</td>
+                <td class="num">±2000 °/s</td>
+                <td class="num lo">2</td>
+                <td class="num">9</td>
+                <td class="num lo">0.1%</td>
+                <td class="num lo">0.0%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <figcaption>
+          The ±8 g accelerometer saturates in <b>nearly a quarter of all fall trials</b> and almost
+          never during ADLs. Peak magnitude reaches 26.4 g in the corpus — well past the MMA's
+          ceiling, comfortably inside the ADXL's.
+        </figcaption>
+      </figure>
+
+      <div class="call crit">
+        <span class="tag">Do not train on the MMA8451Q</span>
+        <p>
+          Its clipping is <strong>class-correlated</strong>: 23.3% of falls versus 0.5% of ADLs. A
+          model given MMA channels can reach high accuracy by detecting the saturation signature
+          rather than the motion — a shortcut that evaporates on any device with different range.
+          Worse, the clipping destroys exactly the peak-amplitude information a fall detector needs.
+          Use the ADXL345 as the primary accelerometer; keep the MMA only as a redundancy or
+          quiet-motion channel.
+        </p>
+      </div>
+
+      <h3>Neither accelerometer is calibrated</h3>
+      <p>
+        I isolated <strong>21,562 static one-second windows</strong> across the corpus (acceleration
+        s.d.&nbsp;&lt;&nbsp;0.02&nbsp;g, mean |gyro|&nbsp;&lt;&nbsp;3&nbsp;°/s) and fitted an
+        axis-aligned ellipsoid to the resting gravity vector. A perfectly calibrated sensor puts
+        every static point on a unit sphere; these do not.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Sensor</th>
+              <th>Offset x</th>
+              <th>Offset y</th>
+              <th>Offset z</th>
+              <th>Gain x</th>
+              <th>Gain y</th>
+              <th>Gain z</th>
+              <th>|a| at rest</th>
+              <th>s.d. after calib.</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>ADXL345</td>
+              <td class="num">+11.2 mg</td>
+              <td class="num">+19.1 mg</td>
+              <td class="num hi">−57.8 mg</td>
+              <td class="num">+1.69%</td>
+              <td class="num">+2.04%</td>
+              <td class="num">−0.60%</td>
+              <td class="num">0.997 ± 0.051</td>
+              <td class="num">± 0.040</td>
+            </tr>
+            <tr>
+              <td>MMA8451Q</td>
+              <td class="num">−6.7 mg</td>
+              <td class="num">+34.6 mg</td>
+              <td class="num">−3.7 mg</td>
+              <td class="num">−0.22%</td>
+              <td class="num">+1.39%</td>
+              <td class="num">+0.01%</td>
+              <td class="num">0.988 ± 0.025</td>
+              <td class="num">± 0.022</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        The ADXL's z-axis carries a −58&nbsp;mg offset and its x/y gains run ~2% high. Resting
+        magnitude spans 0.91–1.09&nbsp;g across the 5th–95th percentile, and individual files reach
+        0.82&nbsp;g. A global calibration removes only part of it — residual s.d. falls from 0.051
+        to 0.040 — because the rest is per-session variation from remounting the belt.
+        <strong
+          >Prefer magnitude- and orientation-invariant features, or calibrate per recording using
+          its own static periods.</strong
+        >
+      </p>
+
+      <h3>200 Hz is roughly 4× more than the signal needs</h3>
+      <p>
+        Comparing the power spectrum of active windows against the sensors' own static noise floor
+        settles the sampling-rate question. In active windows, spectral density between 1–20&nbsp;Hz
+        exceeds density at 60–100&nbsp;Hz by a factor of <strong>2,218</strong>. In static windows
+        the ADXL's spectrum is nearly flat — 1–20&nbsp;Hz sits only 1.8× above 60–100&nbsp;Hz —
+        which is the signature of broadband electronic noise, not signal.
+      </p>
+
+      <p>
+        The confirmation is a neat inversion: the activities with the <em>highest</em> 95%-energy
+        frequency are the <em>quietest</em> ones. D16 (standing, bending without bending the knees)
+        tops the corpus at 40&nbsp;Hz; jogging and stair-climbing sit near 8–12&nbsp;Hz.
+        High-frequency content tracks the absence of motion, so it is noise.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">High frequency means low signal</p>
+        <p class="figsub">
+          median 95%-energy frequency vs. median signal energy, per activity · log x-axis
+        </p>
+        <div class="scroller"><div id="c-f95"></div></div>
+        <figcaption>
+          If the energy above 20 Hz were real impact content, falls (orange) would sit high and to
+          the right. Instead <b>f95 falls as activity energy rises</b> — the quiet activities are
+          simply measuring the sensor's own noise floor. The ADXL's static RMS is
+          <b>7.98 mg</b> against a quantisation floor of only 1.13 mg, so it is dominated by
+          electronic noise, not by its 13-bit ADC.
+        </figcaption>
+      </figure>
+
+      <div class="call info">
+        <span class="tag">Practical consequence</span>
+        <p>
+          Decimate to <strong>50&nbsp;Hz</strong> with a proper anti-alias filter. It preserves
+          everything below 25&nbsp;Hz — which is essentially all the signal — cuts compute and
+          memory 4×, and discards a band that is mostly noise. The three sensors are not equally
+          band-limited: the lag-1 autocorrelation of the first difference is 0.90 for the gyroscope,
+          0.49 for the MMA and 0.23 for the ADXL, so the ITG3200 is heavily internally low-pass
+          filtered while the ADXL is not. Filter them to a common bandwidth before fusing.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================= 4 -->
+    <section id="fingerprint">
+      <span class="h2num">Section 04</span>
+      <h2>Every subject carries a device fingerprint</h2>
+      <p class="sub">
+        Resting gyroscope bias splits the 38 subjects into three tight clusters that follow the
+        recording schedule, not the people.
+      </p>
+
+      <p>
+        Averaging the gyroscope reading over each subject's static windows gives a zero-rate offset
+        — a property of the hardware, not the person. Plotted, the 38 subjects fall into three
+        clusters so tight that within-cluster spread is a fraction of the gaps between them.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Resting gyroscope bias by subject</p>
+        <p class="figsub">mean of static windows · x-axis vs y-axis zero-rate offset, °/s</p>
+        <div class="scroller"><div id="c-dev"></div></div>
+        <figcaption>
+          Cluster C is exactly <b>SA14–SA23 plus SE07–SE15</b> — two contiguous blocks of subject
+          IDs, i.e. one recording campaign. Clusters A and B interleave across SA01–SA13 and
+          SE01–SE06, consistent with two units alternating in an earlier campaign. <b>SA06</b> sits
+          alone.
+        </figcaption>
+      </figure>
+
+      <p>
+        Three sensor units, then, with the subject blocks that used them clearly visible. The
+        consequence is a leakage channel: a classifier fed six numbers — three accelerometer and
+        three gyroscope resting biases from a single one-second window — recovers
+        <strong>which of the 38 subjects produced it with 69.6% accuracy</strong>, against a 2.6%
+        chance rate.
+      </p>
+
+      <div class="call warn">
+        <span class="tag">Split by subject, and check the batch</span>
+        <p>
+          Because the bias is constant within a subject, any split that puts trials from the same
+          person on both sides of the train/test boundary lets a model memorise the fingerprint.
+          Subject-wise grouping is the minimum. If you want a genuinely conservative estimate, hold
+          out an entire device cluster — the SA14–SA23 / SE07–SE15 block is a natural, and unusually
+          honest, test set.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================= 5 -->
+    <section id="leak">
+      <span class="h2num">Section 05</span>
+      <h2>The posture shortcut</h2>
+      <p class="sub">
+        One scalar — is the subject horizontal in the last two seconds? — separates 1,798 falls from
+        2,707 ADLs with 99.5% sensitivity and not one false positive.
+      </p>
+
+      <p>
+        This is the single most important thing to know before modelling SisFall, and it is a
+        property of the recording protocol rather than of falling.
+      </p>
+
+      <p>
+        Every fall trial ends the same way: the subject lands on the mattress and
+        <em>stays there</em> for the remainder of the 15-second recording. Every ADL trial ends with
+        the subject upright — even the ones that involve lying down, because D12, D13 and D14 all
+        return the subject to sitting or to the starting posture before the recording stops. Measure
+        the tilt of the gravity vector over the final two seconds of each file and the classes fall
+        apart cleanly.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Body tilt over the last two seconds of each recording</p>
+        <p class="figsub">
+          angle between final orientation and the trial's own starting orientation · 5° bins
+        </p>
+        <div class="scroller"><div id="c-post"></div></div>
+        <figcaption>
+          Two distributions that barely touch. Median end-tilt is
+          <b>1.9°–34.2° for every one of the 19 ADL classes</b> and
+          <b>90.0°–96.1° for every one of the 15 fall classes</b>. At the optimal threshold of 56°
+          there are <b>zero false positives</b> among 2,707 ADL trials.
+        </figcaption>
+      </figure>
+
+      <p>
+        As a single-feature classifier this reaches <strong>ROC-AUC 0.99989</strong> — 99.5%
+        sensitivity at 100.0% specificity. For comparison, peak acceleration, the feature the
+        fall-detection literature is built on, manages 0.934 on the same data. The gap is not
+        subtle.
+      </p>
+
+      <p>
+        The nine missed falls are themselves revealing:
+        <strong>five of them are SA14's entire set of F11 trials</strong> (falling backward when
+        trying to sit down), where that subject ended up seated rather than prone. The cue tracks
+        the protocol so tightly that its only failures are the trials where a subject deviated from
+        it.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Single feature (whole-file)</th>
+              <th>ROC-AUC</th>
+              <th>Sensitivity</th>
+              <th>Specificity</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Body tilt over the final 2 s</td>
+              <td class="num hi">0.99989</td>
+              <td class="num">99.5%</td>
+              <td class="num">100.0%</td>
+            </tr>
+            <tr>
+              <td>Horizontal-plane rolling s.d. (0.5 s)</td>
+              <td class="num">0.9791</td>
+              <td class="num">94.8%</td>
+              <td class="num">90.9%</td>
+            </tr>
+            <tr>
+              <td>Peak angular rate</td>
+              <td class="num">0.9263</td>
+              <td class="num">89.4%</td>
+              <td class="num">84.4%</td>
+            </tr>
+            <tr>
+              <td>Peak acceleration magnitude</td>
+              <td class="num">0.9336</td>
+              <td class="num">93.8%</td>
+              <td class="num">76.8%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="call crit">
+        <span class="tag">What this invalidates</span>
+        <p>
+          Any whole-file classification of SisFall is <strong>degenerate</strong>. A model given
+          complete trials will discover the end-posture cue whether or not you intended it to, and a
+          reported 99%+ file-level accuracy is evidence of nothing except that the shortcut was
+          available. It does not transfer: a real wearable sees a continuous stream with no trial
+          boundary, no "end of file", and no guarantee the wearer stays down.
+        </p>
+        <p>
+          Nor is the fix to delete a feature — the cue lives in the raw signal, so any sufficiently
+          flexible model recovers it. <strong>The fix is to change the task.</strong>
+        </p>
+      </div>
+
+      <figure class="breakout">
+        <p class="figtitle">A fall and the three ADLs most often mistaken for one</p>
+        <p class="figsub">subject SA06, first trial of each · 50 Hz · ADXL345</p>
+        <div class="scroller"><div id="c-trace"></div></div>
+        <figcaption>
+          Top row — acceleration magnitude. The stumble, the jump and the chair-collapse all produce
+          impact peaks in the same 4–9 g band as the fall. Bottom row — body tilt.
+          <b>Only the fall stays horizontal</b>, and that, not the peak, is what the file-level task
+          is actually measuring.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- ============================================================= 6 -->
+    <section id="classes">
+      <span class="h2num">Section 06</span>
+      <h2>Peak acceleration alone cannot do it</h2>
+      <p class="sub">
+        Six ADL classes routinely exceed the best single threshold. Four fall classes routinely fall
+        below it.
+      </p>
+
+      <p>
+        Strip away the posture cue and the classic threshold detector is left with the overlap it
+        has always had. The Youden-optimal threshold on peak magnitude is 3.04&nbsp;g; at that
+        setting <strong>every single D04 trial (jogging quickly) is a false positive</strong>, along
+        with 97.5% of fast stair-climbing, 95.8% of gentle jumps and 95.0% of stumbles.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Peak acceleration magnitude by activity</p>
+        <p class="figsub">
+          5th–95th percentile range, median marked · sorted by median · dashed line = Youden-optimal
+          threshold, 3.04 g
+        </p>
+        <div class="scroller"><div id="c-box"></div></div>
+        <figcaption>
+          Falls (orange) and ADLs (blue) interleave heavily through the middle of the range.
+          <b>F13</b> — falling forward while sitting — has a lower median peak than <b>D04</b>,
+          <b>D06</b>, <b>D19</b> and <b>D18</b>. Impact magnitude is a weak sole discriminator,
+          exactly as the wearables literature reports.
+        </figcaption>
+      </figure>
+
+      <p>
+        The four hardest falls are the low-energy ones. <strong>F13</strong> (fainting forward out
+        of a chair) is missed 25.8% of the time at that threshold, F10 11.8%, F15 10.0% and F07 9.2%
+        — all of them short-drop or partially-arrested falls. Meanwhile the six activities above are
+        precisely the ones a real user does every day. This is the actual difficulty of the problem,
+        and it is why the posture shortcut is so seductive.
+      </p>
+
+      <div class="call info">
+        <span class="tag">Keep these as your hard-negative set</span>
+        <p>
+          <span class="m">D04</span> jogging quickly · <span class="m">D06</span> stairs quickly ·
+          <span class="m">D19</span> gentle jump · <span class="m">D18</span> stumble ·
+          <span class="m">D03</span> jogging slowly · <span class="m">D11</span> collapsing into a
+          chair · <span class="m">D14</span> rolling over in bed. Report false-alarm rates on these
+          separately — aggregate specificity hides them, because the other twelve ADL classes are
+          trivially easy.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================= 7 -->
+    <section id="benchmark">
+      <span class="h2num">Section 07</span>
+      <h2>An honest benchmark</h2>
+      <p class="sub">
+        Re-pose the task as online detection, and the numbers become both lower and meaningful.
+      </p>
+
+      <p>
+        The task a wearable actually performs is: given the last two seconds, is a fall happening
+        right now? I rebuilt the dataset that way — decimated to 50&nbsp;Hz, 2&nbsp;s windows at
+        0.5&nbsp;s stride, 36 features per window. A window is <strong>positive</strong> if its
+        centre lands within ±0.5&nbsp;s of the impact; windows from 0.5–1.75&nbsp;s away are dropped
+        as a guard band; everything else is negative —
+        <em>including the post-impact period when the subject is lying motionless on the floor</em>.
+        That last choice is what removes the shortcut, because now "lying down" appears on both
+        sides of the label.
+      </p>
+
+      <p>
+        That yields 136,153 usable windows, 3,677 of them positive (2.70%). Evaluated with
+        subject-wise 5-fold grouping, a gradient-boosted tree reaches ROC-AUC 0.9992 and PR-AUC
+        0.9944.
+      </p>
+
+      <h3>What the model is actually using</h3>
+      <p>
+        Permutation importance puts within-window orientation change and end-of-window tilt far
+        ahead of everything else — which invites the conclusion that the posture cue has survived.
+        Ablation says otherwise, and the disagreement is instructive: these features are heavily
+        redundant, so permutation importance credits whichever one the model happened to pick.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Feature set</th>
+              <th>Features</th>
+              <th>ROC-AUC</th>
+              <th>PR-AUC</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>All features</td>
+              <td class="num">36</td>
+              <td class="num">0.9992</td>
+              <td class="num">0.9944</td>
+            </tr>
+            <tr>
+              <td>Posture features removed</td>
+              <td class="num">34</td>
+              <td class="num">0.9994</td>
+              <td class="num">0.9926</td>
+            </tr>
+            <tr>
+              <td>Accelerometer only</td>
+              <td class="num">28</td>
+              <td class="num">0.9992</td>
+              <td class="num">0.9946</td>
+            </tr>
+            <tr>
+              <td>Accelerometer only, no posture</td>
+              <td class="num">26</td>
+              <td class="num">0.9994</td>
+              <td class="num">0.9927</td>
+            </tr>
+            <tr>
+              <td>SMV magnitude features only</td>
+              <td class="num">14</td>
+              <td class="num">0.9980</td>
+              <td class="num">0.9515</td>
+            </tr>
+            <tr>
+              <td>Posture features only</td>
+              <td class="num">2</td>
+              <td class="num">0.9932</td>
+              <td class="num">0.8353</td>
+            </tr>
+            <tr>
+              <td>Peak magnitude alone</td>
+              <td class="num">1</td>
+              <td class="num">0.9677</td>
+              <td class="num hi">0.5617</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        Removing both posture features costs 0.0018 PR-AUC — nothing. The kinematics carry the
+        signal on their own. The gyroscope is also <strong>redundant</strong>: accelerometer-only
+        matches the full set exactly, so a single-accelerometer device loses nothing here. But
+        magnitude features alone give up 4.3 points of PR-AUC, and peak magnitude alone collapses to
+        0.56. <strong>Direction matters; the second accelerometer and the gyroscope do not.</strong>
+      </p>
+
+      <h3>Subject-wise grouping matters less than expected</h3>
+      <p>
+        Random 5-fold reaches PR-AUC 0.9989 against 0.9944 for subject-wise — a real but small
+        optimism of 0.45 points. Worth reporting honestly: on <em>this</em> task the leakage penalty
+        is modest, because the impact signature is stereotyped across people. That is not licence to
+        skip subject-wise splitting; it is a reason to state which you used.
+      </p>
+
+      <h3>The number that actually matters</h3>
+      <p>
+        Window-level AUC is not a deployment metric. Converting the out-of-fold predictions into
+        <em>events</em> — merging consecutive firing windows, then counting how many independent
+        alarms occur per hour of ADL — gives the curve a product team would ask for.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Detection rate against false alarms per hour</p>
+        <p class="figsub">
+          subject-wise out-of-fold predictions · 14.5 h of ADL · event-merged · log x-axis
+        </p>
+        <div class="scroller"><div id="c-roc"></div></div>
+        <figcaption>
+          At a decision threshold of 0.9 the detector catches
+          <b>98.6% of fall trials at 1.52 false alarms per hour</b>. Tightening to 0.999 trades
+          sensitivity down to 93.5% for 0.55/h. There is no setting on this curve that a person
+          would tolerate wearing all day.
+        </figcaption>
+      </figure>
+
+      <div class="call warn">
+        <span class="tag">Read both directions of the bias</span>
+        <p>
+          1.5 alarms per hour is <em>pessimistic</em> as a real-world figure — SisFall's ADL corpus
+          is deliberately enriched with jogging, stumbling and jumping, while a real day is mostly
+          sitting and standing. It is simultaneously <em>optimistic</em> about sensitivity: these
+          are rehearsed falls onto a mattress by healthy young adults who knew they were about to
+          fall. Neither bias cancels the other, and the direction of each is worth stating in any
+          write-up.
+        </p>
+      </div>
+
+      <h3>The elderly cost more</h3>
+      <p>
+        Training on adults and thresholding at 0.9, the false-alarm rate on elderly ADL is
+        <strong>2.00/h against 1.26/h for adults — 1.6× higher</strong>, on the same activities. The
+        worst offender is <span class="m">D14</span>, changing position while lying on one's back:
+        17.4 false alarms per hour of that activity. An older adult turning over in bed looks like a
+        fall to a model trained on younger bodies.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Activity</th>
+              <th>Code</th>
+              <th>False alarms / hour</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Change position while lying on back</td>
+              <td class="code">D14</td>
+              <td class="num hi">17.37</td>
+            </tr>
+            <tr>
+              <td>Sit, lie down quickly, sit again</td>
+              <td class="code">D13</td>
+              <td class="num hi">10.00</td>
+            </tr>
+            <tr>
+              <td>Stumble while walking</td>
+              <td class="code">D18</td>
+              <td class="num">5.00</td>
+            </tr>
+            <tr>
+              <td>Gentle jump to reach a high object</td>
+              <td class="code">D19</td>
+              <td class="num">5.00</td>
+            </tr>
+            <tr>
+              <td>Walking upstairs and downstairs quickly</td>
+              <td class="code">D06</td>
+              <td class="num">2.44</td>
+            </tr>
+            <tr>
+              <td>Trying to get up, collapsing into a chair</td>
+              <td class="code">D11</td>
+              <td class="num">1.58</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-family: var(--sans); font-size: 12.5px; color: var(--ink-3); margin-top: -6px">
+        All other ADL classes produced zero false alarms at this threshold.
+      </p>
+    </section>
+
+    <!-- ============================================================= 8 -->
+    <section id="recipe">
+      <span class="h2num">Section 08</span>
+      <h2>How to model it</h2>
+      <p class="sub">Eight decisions, each following from something above.</p>
+
+      <ul class="pts">
+        <li>
+          <strong>Take the subject from the folder, not the filename.</strong> Five files disagree,
+          and they cross the adult/elderly boundary.
+        </li>
+        <li>
+          <strong>Use the ADXL345; drop the MMA8451Q.</strong> The ±8&nbsp;g sensor clips in 23% of
+          falls and 0.5% of ADLs — a class-correlated artifact that a model will happily exploit.
+          The gyroscope adds nothing measurable here, so an accelerometer-only pipeline is a
+          defensible simplification.
+        </li>
+        <li>
+          <strong>Decimate to 50&nbsp;Hz</strong> with an anti-alias filter. Above ~25&nbsp;Hz the
+          ADXL is measuring its own noise floor.
+        </li>
+        <li>
+          <strong>Never evaluate on whole files.</strong> Use overlapping windows with the
+          post-impact lying period labelled negative, or the end-posture cue solves the task for
+          you.
+        </li>
+        <li>
+          <strong>Group splits by subject at minimum</strong>, and prefer holding out the SA14–SA23
+          / SE07–SE15 device block for a conservative estimate.
+        </li>
+        <li>
+          <strong>Report event-level false alarms per hour</strong>, not window accuracy. A 0.999
+          AUC and an unusable product are entirely compatible.
+        </li>
+        <li>
+          <strong>Break out the seven hard negatives</strong> (D04, D06, D19, D18, D03, D11, D14)
+          separately. Aggregate specificity is dominated by twelve trivial classes.
+        </li>
+        <li>
+          <strong>Do not claim elderly-fall performance.</strong> All 75 elderly fall trials come
+          from one judo instructor. The elderly cohort supports claims about false alarms, and
+          nothing else.
+        </li>
+      </ul>
+
+      <div class="call good">
+        <span class="tag">Where the headroom is</span>
+        <p>
+          The honest ceiling on this corpus is roughly
+          <strong>98–99% trial sensitivity at 1–2 false alarms per hour</strong>, subject-wise,
+          using windowed features on a single accelerometer. Gains beyond that will come from
+          reducing false alarms on the seven hard negatives and from post-fall confirmation logic —
+          not from a larger model, and not from the sensors SisFall already gives you.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span
+      >SisFall v1.0 · A. Sucerquia, J.D. López, J.F. Vargas-Bonilla · SISTEMIC, Universidad de
+      Antioquia · February 2016</span
+    >
+    <span>All figures computed from 4,505 raw files / 15,858,929 samples</span>
+  </footer>
+</div>
+<div id="tip" role="status" aria-live="polite"></div>
+<script>
+  const D = {
+    traces: [
+      {
+        file: "F01_SA06_R01.txt",
+        code: "F01",
+        activity: "Fwd fall walking (slip)",
+        t: [
+          0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22, 0.24, 0.26, 0.28,
+          0.3, 0.32, 0.34, 0.36, 0.38, 0.4, 0.42, 0.44, 0.46, 0.48, 0.5, 0.52, 0.54, 0.56, 0.58,
+          0.6, 0.62, 0.64, 0.66, 0.68, 0.7, 0.72, 0.74, 0.76, 0.78, 0.8, 0.82, 0.84, 0.86, 0.88,
+          0.9, 0.92, 0.94, 0.96, 0.98, 1.0, 1.02, 1.04, 1.06, 1.08, 1.1, 1.12, 1.14, 1.16, 1.18,
+          1.2, 1.22, 1.24, 1.26, 1.28, 1.3, 1.32, 1.34, 1.36, 1.38, 1.4, 1.42, 1.44, 1.46, 1.48,
+          1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.62, 1.64, 1.66, 1.68, 1.7, 1.72, 1.74, 1.76, 1.78,
+          1.8, 1.82, 1.84, 1.86, 1.88, 1.9, 1.92, 1.94, 1.96, 1.98, 2.0, 2.02, 2.04, 2.06, 2.08,
+          2.1, 2.12, 2.14, 2.16, 2.18, 2.2, 2.22, 2.24, 2.26, 2.28, 2.3, 2.32, 2.34, 2.36, 2.38,
+          2.4, 2.42, 2.44, 2.46, 2.48, 2.5, 2.52, 2.54, 2.56, 2.58, 2.6, 2.62, 2.64, 2.66, 2.68,
+          2.7, 2.72, 2.74, 2.76, 2.78, 2.8, 2.82, 2.84, 2.86, 2.88, 2.9, 2.92, 2.94, 2.96, 2.98,
+          3.0, 3.02, 3.04, 3.06, 3.08, 3.1, 3.12, 3.14, 3.16, 3.18, 3.2, 3.22, 3.24, 3.26, 3.28,
+          3.3, 3.32, 3.34, 3.36, 3.38, 3.4, 3.42, 3.44, 3.46, 3.48, 3.5, 3.52, 3.54, 3.56, 3.58,
+          3.6, 3.62, 3.64, 3.66, 3.68, 3.7, 3.72, 3.74, 3.76, 3.78, 3.8, 3.82, 3.84, 3.86, 3.88,
+          3.9, 3.92, 3.94, 3.96, 3.98, 4.0, 4.02, 4.04, 4.06, 4.08, 4.1, 4.12, 4.14, 4.16, 4.18,
+          4.2, 4.22, 4.24, 4.26, 4.28, 4.3, 4.32, 4.34, 4.36, 4.38, 4.4, 4.42, 4.44, 4.46, 4.48,
+          4.5, 4.52, 4.54, 4.56, 4.58, 4.6, 4.62, 4.64, 4.66, 4.68, 4.7, 4.72, 4.74, 4.76, 4.78,
+          4.8, 4.82, 4.84, 4.86, 4.88, 4.9, 4.92, 4.94, 4.96, 4.98, 5.0, 5.02, 5.04, 5.06, 5.08,
+          5.1, 5.12, 5.14, 5.16, 5.18, 5.2, 5.22, 5.24, 5.26, 5.28, 5.3, 5.32, 5.34, 5.36, 5.38,
+          5.4, 5.42, 5.44, 5.46, 5.48, 5.5, 5.52, 5.54, 5.56, 5.58, 5.6, 5.62, 5.64, 5.66, 5.68,
+          5.7, 5.72, 5.74, 5.76, 5.78, 5.8, 5.82, 5.84, 5.86, 5.88, 5.9, 5.92, 5.94, 5.96, 5.98,
+          6.0, 6.02, 6.04, 6.06, 6.08, 6.1, 6.12, 6.14, 6.16, 6.18, 6.2, 6.22, 6.24, 6.26, 6.28,
+          6.3, 6.32, 6.34, 6.36, 6.38, 6.4, 6.42, 6.44, 6.46, 6.48, 6.5, 6.52, 6.54, 6.56, 6.58,
+          6.6, 6.62, 6.64, 6.66, 6.68, 6.7, 6.72, 6.74, 6.76, 6.78, 6.8, 6.82, 6.84, 6.86, 6.88,
+          6.9, 6.92, 6.94, 6.96, 6.98, 7.0, 7.02, 7.04, 7.06, 7.08, 7.1, 7.12, 7.14, 7.16, 7.18,
+          7.2, 7.22, 7.24, 7.26, 7.28, 7.3, 7.32, 7.34, 7.36, 7.38, 7.4, 7.42, 7.44, 7.46, 7.48,
+          7.5, 7.52, 7.54, 7.56, 7.58, 7.6, 7.62, 7.64, 7.66, 7.68, 7.7, 7.72, 7.74, 7.76, 7.78,
+          7.8, 7.82, 7.84, 7.86, 7.88, 7.9, 7.92, 7.94, 7.96, 7.98, 8.0, 8.02, 8.04, 8.06, 8.08,
+          8.1, 8.12, 8.14, 8.16, 8.18, 8.2, 8.22, 8.24, 8.26, 8.28, 8.3, 8.32, 8.34, 8.36, 8.38,
+          8.4, 8.42, 8.44, 8.46, 8.48, 8.5, 8.52, 8.54, 8.56, 8.58, 8.6, 8.62, 8.64, 8.66, 8.68,
+          8.7, 8.72, 8.74, 8.76, 8.78, 8.8, 8.82, 8.84, 8.86, 8.88, 8.9, 8.92, 8.94, 8.96, 8.98,
+          9.0, 9.02, 9.04, 9.06, 9.08, 9.1, 9.12, 9.14, 9.16, 9.18, 9.2, 9.22, 9.24, 9.26, 9.28,
+          9.3, 9.32, 9.34, 9.36, 9.38, 9.4, 9.42, 9.44, 9.46, 9.48, 9.5, 9.52, 9.54, 9.56, 9.58,
+          9.6, 9.62, 9.64, 9.66, 9.68, 9.7, 9.72, 9.74, 9.76, 9.78, 9.8, 9.82, 9.84, 9.86, 9.88,
+          9.9, 9.92, 9.94, 9.96, 9.98, 10.0, 10.02, 10.04, 10.06, 10.08, 10.1, 10.12, 10.14, 10.16,
+          10.18, 10.2, 10.22, 10.24, 10.26, 10.28, 10.3, 10.32, 10.34, 10.36, 10.38, 10.4, 10.42,
+          10.44, 10.46, 10.48, 10.5, 10.52, 10.54, 10.56, 10.58, 10.6, 10.62, 10.64, 10.66, 10.68,
+          10.7, 10.72, 10.74, 10.76, 10.78, 10.8, 10.82, 10.84, 10.86, 10.88, 10.9, 10.92, 10.94,
+          10.96, 10.98, 11.0, 11.02, 11.04, 11.06, 11.08, 11.1, 11.12, 11.14, 11.16, 11.18, 11.2,
+          11.22, 11.24, 11.26, 11.28, 11.3, 11.32, 11.34, 11.36, 11.38, 11.4, 11.42, 11.44, 11.46,
+          11.48, 11.5, 11.52, 11.54, 11.56, 11.58, 11.6, 11.62, 11.64, 11.66, 11.68, 11.7, 11.72,
+          11.74, 11.76, 11.78, 11.8, 11.82, 11.84, 11.86, 11.88, 11.9, 11.92, 11.94, 11.96, 11.98,
+          12.0, 12.02, 12.04, 12.06, 12.08, 12.1, 12.12, 12.14, 12.16, 12.18, 12.2, 12.22, 12.24,
+          12.26, 12.28, 12.3, 12.32, 12.34, 12.36, 12.38, 12.4, 12.42, 12.44, 12.46, 12.48, 12.5,
+          12.52, 12.54, 12.56, 12.58, 12.6, 12.62, 12.64, 12.66, 12.68, 12.7, 12.72, 12.74, 12.76,
+          12.78, 12.8, 12.82, 12.84, 12.86, 12.88, 12.9, 12.92, 12.94, 12.96, 12.98, 13.0, 13.02,
+          13.04, 13.06, 13.08, 13.1, 13.12, 13.14, 13.16, 13.18, 13.2, 13.22, 13.24, 13.26, 13.28,
+          13.3, 13.32, 13.34, 13.36, 13.38, 13.4, 13.42, 13.44, 13.46, 13.48, 13.5, 13.52, 13.54,
+          13.56, 13.58, 13.6, 13.62, 13.64, 13.66, 13.68, 13.7, 13.72, 13.74, 13.76, 13.78, 13.8,
+          13.82, 13.84, 13.86, 13.88, 13.9, 13.92, 13.94, 13.96, 13.98, 14.0, 14.02, 14.04, 14.06,
+          14.08, 14.1, 14.12, 14.14, 14.16, 14.18, 14.2, 14.22, 14.24, 14.26, 14.28, 14.3, 14.32,
+          14.34, 14.36, 14.38, 14.4, 14.42, 14.44, 14.46, 14.48, 14.5, 14.52, 14.54, 14.56, 14.58,
+          14.6, 14.62, 14.64, 14.66, 14.68, 14.7, 14.72, 14.74, 14.76, 14.78, 14.8, 14.82, 14.84,
+          14.86, 14.88, 14.9, 14.92, 14.94, 14.96, 14.98,
+        ],
+        smv: [
+          0.613, 1.051, 0.935, 1.004, 0.941, 0.994, 0.971, 0.978, 0.978, 0.987, 0.988, 0.982, 0.99,
+          0.987, 0.975, 0.984, 0.987, 0.993, 1.002, 0.976, 0.975, 0.981, 0.994, 0.97, 0.923, 0.965,
+          1.011, 1.034, 1.031, 0.998, 0.989, 0.975, 1.025, 1.07, 1.021, 0.966, 0.963, 1.005, 1.011,
+          0.972, 0.957, 0.948, 0.962, 0.968, 0.969, 0.971, 0.973, 0.943, 0.939, 0.979, 0.986, 0.987,
+          1.025, 1.038, 1.016, 0.978, 0.935, 0.931, 0.953, 0.971, 0.977, 0.974, 0.968, 0.977, 0.968,
+          0.976, 0.99, 0.993, 1.006, 1.025, 1.05, 1.075, 1.078, 1.073, 1.103, 1.176, 1.146, 1.046,
+          0.969, 0.914, 0.909, 0.896, 0.924, 0.948, 0.979, 1.008, 1.014, 1.018, 1.016, 0.974, 0.915,
+          0.875, 0.88, 0.916, 0.943, 0.969, 0.969, 0.98, 0.972, 0.946, 0.911, 0.899, 0.943, 0.988,
+          0.994, 0.983, 0.985, 1.034, 1.1, 1.105, 1.11, 1.235, 1.399, 1.283, 1.057, 0.968, 0.892,
+          0.856, 0.913, 1.029, 1.029, 0.975, 0.958, 0.994, 0.986, 0.912, 0.844, 0.821, 0.851, 0.864,
+          0.869, 0.914, 0.937, 0.931, 0.927, 0.957, 0.959, 0.96, 0.963, 1.004, 1.035, 1.078, 1.132,
+          1.135, 1.185, 1.346, 1.383, 1.149, 1.071, 1.0, 0.909, 0.853, 0.917, 1.056, 1.059, 1.029,
+          1.003, 0.96, 0.914, 0.884, 0.879, 0.872, 0.872, 0.866, 0.87, 0.881, 0.891, 0.928, 0.955,
+          0.942, 0.933, 0.991, 1.022, 1.045, 1.101, 1.151, 1.139, 1.115, 1.11, 1.209, 1.295, 1.148,
+          0.971, 0.944, 0.988, 1.022, 1.014, 1.002, 0.959, 0.972, 0.992, 0.974, 0.904, 0.844, 0.804,
+          0.817, 0.86, 0.867, 0.877, 0.912, 0.946, 0.961, 0.957, 0.951, 0.933, 0.971, 1.034, 1.079,
+          1.114, 1.147, 1.185, 1.267, 1.372, 1.224, 1.027, 0.975, 0.963, 0.939, 0.929, 1.015, 1.055,
+          0.997, 0.992, 0.977, 0.893, 0.824, 0.838, 0.866, 0.872, 0.869, 0.874, 0.895, 0.923, 0.953,
+          0.94, 0.904, 0.936, 1.038, 1.168, 1.234, 1.203, 1.148, 1.134, 1.256, 1.25, 1.054, 0.967,
+          1.079, 1.162, 1.057, 0.937, 0.907, 0.939, 0.926, 0.873, 0.831, 0.845, 0.843, 0.853, 0.884,
+          0.896, 0.902, 0.922, 0.96, 0.935, 0.852, 0.882, 1.014, 1.152, 1.213, 1.151, 1.075, 1.116,
+          1.286, 1.309, 1.094, 0.995, 1.031, 1.066, 1.049, 1.056, 1.037, 0.946, 0.879, 0.877, 0.899,
+          0.878, 0.861, 0.86, 0.903, 0.924, 0.896, 0.891, 0.888, 0.891, 0.917, 0.936, 0.95, 1.022,
+          1.076, 1.041, 1.011, 1.054, 1.109, 1.099, 1.061, 1.183, 1.472, 1.401, 0.987, 0.752, 0.839,
+          1.069, 1.161, 1.067, 0.968, 0.968, 1.005, 0.967, 0.855, 0.787, 0.789, 0.825, 0.873, 0.907,
+          0.921, 0.937, 0.932, 0.925, 0.922, 0.913, 0.917, 0.962, 1.023, 1.059, 1.068, 1.102, 1.109,
+          1.108, 1.216, 1.402, 1.32, 1.017, 0.897, 0.968, 1.029, 0.99, 1.013, 1.017, 1.011, 0.97,
+          0.907, 0.854, 0.781, 0.789, 0.843, 0.906, 0.944, 0.944, 0.934, 0.937, 0.955, 0.947, 0.942,
+          0.976, 0.998, 1.009, 1.062, 1.185, 1.286, 1.374, 1.478, 1.486, 1.185, 0.871, 0.77, 0.863,
+          1.1, 1.129, 1.059, 0.954, 0.915, 0.987, 1.037, 0.975, 0.866, 0.82, 0.802, 0.851, 0.89,
+          0.933, 0.93, 0.921, 0.904, 0.88, 0.861, 0.873, 0.92, 0.939, 0.955, 1.007, 1.033, 1.043,
+          1.076, 1.063, 1.038, 1.025, 1.075, 1.116, 1.234, 1.32, 1.329, 1.307, 1.22, 1.022, 0.847,
+          0.835, 0.959, 1.041, 1.029, 0.989, 0.953, 0.923, 0.892, 0.873, 0.866, 0.884, 0.915, 0.901,
+          0.842, 0.835, 0.884, 0.92, 0.949, 0.956, 0.908, 0.893, 0.928, 1.019, 1.06, 1.016, 0.97,
+          0.976, 1.041, 1.163, 1.325, 1.438, 1.316, 1.156, 0.968, 0.776, 0.741, 0.821, 0.901, 0.945,
+          0.933, 0.913, 0.917, 0.883, 0.873, 0.853, 0.824, 0.735, 0.744, 0.876, 0.917, 0.774, 0.66,
+          0.693, 0.743, 0.757, 0.836, 0.953, 0.907, 0.715, 0.531, 0.495, 0.508, 0.565, 0.39, 0.244,
+          0.551, 0.364, 0.279, 0.421, 0.471, 0.689, 0.89, 1.148, 0.679, 1.294, 0.805, 4.322, 2.483,
+          2.212, 4.97, 4.271, 4.536, 1.112, 1.642, 1.487, 1.045, 0.736, 0.611, 0.865, 0.572, 0.409,
+          0.79, 0.961, 0.961, 1.03, 1.01, 0.924, 0.92, 0.759, 0.819, 1.023, 1.181, 1.325, 1.264,
+          1.178, 1.108, 1.028, 0.921, 0.88, 0.888, 0.918, 0.96, 0.982, 1.003, 1.015, 0.987, 1.004,
+          0.986, 0.98, 0.969, 0.977, 0.955, 0.942, 0.961, 0.95, 0.956, 0.975, 0.987, 0.993, 0.953,
+          0.98, 0.975, 0.949, 0.967, 1.013, 0.984, 0.99, 0.993, 0.966, 0.983, 0.956, 0.973, 0.975,
+          0.985, 0.965, 0.971, 0.969, 0.987, 0.998, 0.996, 0.976, 0.97, 0.956, 0.976, 0.977, 0.977,
+          1.009, 0.978, 0.989, 0.965, 0.96, 0.983, 0.986, 0.974, 0.979, 0.982, 0.976, 0.997, 0.974,
+          0.992, 1.006, 0.964, 0.989, 0.986, 0.986, 0.964, 0.974, 0.978, 0.965, 0.962, 0.962, 0.985,
+          0.99, 0.973, 0.971, 0.983, 0.985, 0.975, 0.98, 0.966, 0.982, 0.968, 0.992, 0.975, 0.972,
+          0.992, 0.972, 0.97, 0.985, 0.997, 0.989, 0.979, 0.982, 0.987, 0.984, 0.998, 0.985, 0.978,
+          0.984, 0.99, 0.976, 0.978, 0.969, 1.001, 1.016, 0.966, 0.979, 0.986, 0.978, 0.975, 0.981,
+          0.991, 0.981, 0.982, 0.983, 0.982, 0.976, 0.982, 0.976, 0.978, 0.976, 0.981, 0.962, 0.98,
+          0.985, 0.983, 0.989, 0.976, 0.963, 0.986, 0.97, 0.962, 0.975, 0.983, 0.984, 0.982, 0.979,
+          0.984, 0.986, 0.991, 0.989, 0.986, 0.974, 0.978, 0.984, 0.979, 0.984, 0.995, 0.99, 0.979,
+          0.984, 0.974, 0.984, 0.986, 0.982, 0.972, 0.989, 0.977, 0.984, 0.972, 0.987, 0.975, 0.979,
+          0.964, 0.973, 0.982, 0.974, 0.981, 0.982, 1.006, 0.981, 0.974, 0.99, 0.986, 0.987, 0.984,
+          0.979, 0.979, 0.986, 0.978, 0.982, 0.981, 0.997, 1.004, 0.992, 0.996, 0.969, 0.964, 0.97,
+          0.983, 0.98, 0.977, 0.968, 0.968, 0.979, 0.988, 0.971, 0.97, 0.995, 0.984, 0.969, 0.98,
+          0.982, 1.005, 0.981, 0.967, 0.984, 0.972, 0.984, 0.979, 0.972, 0.982, 0.986, 0.977, 0.981,
+          0.982, 0.988, 0.991, 0.978, 0.983, 0.975, 0.991, 0.959, 0.997,
+        ],
+        tilt: [
+          1.7, 1.5, 1.4, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.4, 1.6, 1.8,
+          2.1, 2.5, 3.0, 3.6, 4.2, 4.8, 5.4, 5.7, 5.8, 5.7, 5.4, 5.0, 4.4, 3.6, 2.7, 1.9, 1.4, 1.6,
+          2.1, 2.8, 3.4, 4.1, 4.8, 5.4, 6.0, 6.7, 7.3, 7.9, 8.4, 8.9, 9.2, 9.4, 9.5, 9.6, 9.7, 9.8,
+          9.8, 9.9, 9.9, 10.0, 10.0, 10.1, 10.1, 9.9, 9.5, 9.0, 8.5, 7.9, 7.5, 7.3, 7.3, 7.4, 7.5,
+          7.6, 7.6, 7.6, 7.6, 7.5, 7.3, 7.2, 7.2, 7.5, 8.1, 8.7, 9.3, 9.6, 9.6, 9.4, 9.0, 8.6, 8.3,
+          8.1, 7.9, 7.9, 7.8, 7.7, 7.4, 7.1, 6.6, 6.0, 5.5, 5.1, 4.9, 5.0, 5.2, 5.5, 5.8, 5.8, 5.7,
+          5.4, 4.8, 4.0, 3.0, 2.2, 2.4, 3.8, 5.7, 7.7, 9.7, 11.3, 12.3, 12.7, 12.5, 11.9, 11.1,
+          10.3, 9.6, 9.1, 8.9, 8.7, 8.5, 8.2, 7.8, 7.3, 6.7, 6.2, 5.8, 5.6, 5.7, 6.0, 6.4, 6.9, 7.4,
+          7.7, 7.9, 7.9, 7.7, 7.5, 7.3, 7.4, 7.8, 8.7, 9.7, 10.5, 10.8, 10.8, 10.7, 10.5, 10.2,
+          10.0, 9.7, 9.2, 8.7, 8.0, 7.2, 6.2, 5.1, 3.8, 2.7, 2.3, 2.9, 3.9, 4.9, 5.8, 6.5, 7.0, 7.4,
+          7.5, 7.3, 6.7, 5.7, 4.4, 3.5, 4.0, 5.7, 7.7, 9.6, 10.9, 11.6, 11.6, 11.3, 10.6, 9.7, 8.8,
+          8.1, 7.5, 7.1, 6.8, 6.6, 6.4, 6.4, 6.4, 6.6, 6.7, 6.9, 6.9, 6.9, 6.9, 6.8, 6.8, 6.8, 6.8,
+          6.6, 6.5, 6.4, 6.5, 6.9, 7.6, 8.3, 9.0, 9.4, 9.5, 9.4, 9.2, 9.0, 8.8, 8.4, 7.9, 7.3, 6.5,
+          5.6, 4.5, 3.5, 2.8, 2.8, 3.6, 4.6, 5.4, 6.1, 6.5, 6.6, 6.4, 5.7, 4.6, 2.9, 1.7, 3.3, 5.8,
+          8.0, 9.7, 10.8, 11.3, 11.1, 10.5, 9.6, 8.5, 7.5, 6.7, 6.3, 6.1, 6.2, 6.3, 6.4, 6.3, 6.2,
+          6.1, 5.9, 5.7, 5.5, 5.3, 5.1, 4.8, 4.5, 4.3, 4.3, 5.0, 6.1, 7.4, 8.7, 9.6, 10.1, 10.2,
+          9.9, 9.6, 9.2, 9.0, 8.7, 8.5, 8.2, 7.7, 7.2, 6.5, 5.6, 4.7, 3.6, 2.7, 2.1, 2.3, 2.9, 3.7,
+          4.2, 4.6, 4.8, 4.7, 4.4, 3.8, 3.1, 2.4, 2.5, 3.6, 5.2, 6.7, 8.1, 9.3, 10.0, 10.4, 10.3,
+          10.0, 9.6, 9.1, 8.6, 8.3, 8.0, 7.9, 7.6, 7.3, 6.9, 6.3, 5.6, 5.0, 4.6, 4.4, 4.6, 4.9, 5.1,
+          5.1, 5.0, 4.7, 4.3, 3.9, 3.7, 4.0, 4.8, 6.0, 7.3, 8.4, 9.2, 9.6, 9.5, 9.2, 8.8, 8.3, 7.9,
+          7.5, 7.3, 7.1, 6.9, 6.5, 5.8, 4.9, 3.9, 2.9, 2.2, 1.9, 1.9, 2.1, 2.2, 2.6, 3.1, 3.7, 4.3,
+          4.7, 4.7, 4.4, 3.8, 3.6, 4.6, 6.7, 9.1, 11.5, 13.5, 14.9, 15.7, 15.9, 15.6, 15.1, 14.4,
+          13.5, 12.4, 11.2, 9.9, 8.6, 7.4, 6.5, 5.8, 5.5, 5.3, 5.3, 5.5, 5.6, 5.8, 6.0, 6.4, 6.9,
+          7.5, 8.3, 9.0, 9.7, 10.2, 10.6, 11.0, 11.6, 12.5, 13.6, 15.0, 16.6, 17.9, 18.9, 19.1,
+          18.7, 17.8, 16.5, 15.0, 13.5, 12.1, 10.7, 9.6, 8.6, 7.9, 7.3, 6.9, 6.4, 6.0, 5.5, 4.9,
+          4.5, 4.1, 4.1, 4.2, 4.3, 4.4, 4.4, 4.3, 4.0, 3.6, 3.5, 3.9, 4.8, 5.8, 7.0, 8.4, 10.2,
+          12.2, 14.4, 16.5, 18.3, 19.8, 20.9, 21.7, 22.2, 22.4, 22.2, 21.6, 20.5, 18.9, 16.8, 14.5,
+          12.3, 10.4, 9.1, 8.3, 7.5, 6.6, 5.7, 4.9, 4.6, 5.0, 5.4, 5.5, 4.9, 4.5, 7.3, 14.9, 26.3,
+          39.7, 52.5, 62.9, 70.9, 77.6, 83.8, 89.7, 94.7, 98.2, 100.2, 101.1, 101.1, 100.7, 100.4,
+          100.3, 100.6, 101.4, 102.8, 105.2, 109.1, 114.4, 121.1, 128.3, 134.7, 139.1, 141.3, 141.6,
+          140.5, 138.7, 136.5, 134.2, 131.9, 129.6, 127.5, 125.6, 123.9, 122.5, 121.2, 120.1, 119.0,
+          117.9, 116.9, 116.0, 115.2, 114.6, 114.2, 114.0, 114.0, 114.2, 114.6, 115.1, 115.6, 116.2,
+          116.8, 117.4, 117.8, 118.2, 118.4, 118.5, 118.4, 118.3, 118.1, 117.8, 117.7, 117.5, 117.4,
+          117.3, 117.3, 117.3, 117.4, 117.5, 117.5, 117.6, 117.7, 117.7, 117.7, 117.7, 117.7, 117.6,
+          117.6, 117.5, 117.5, 117.5, 117.4, 117.5, 117.5, 117.5, 117.6, 117.6, 117.7, 117.8, 117.8,
+          117.9, 117.9, 118.0, 117.9, 117.9, 117.9, 117.9, 117.9, 117.8, 117.8, 117.7, 117.7, 117.6,
+          117.6, 117.7, 117.7, 117.8, 117.8, 117.9, 117.9, 117.9, 117.9, 117.8, 117.8, 117.8, 117.7,
+          117.7, 117.7, 117.7, 117.8, 117.8, 117.9, 117.9, 117.9, 117.9, 117.9, 117.9, 117.8, 117.8,
+          117.8, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7,
+          117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.8, 117.8, 117.8, 117.8, 117.8, 117.8,
+          117.8, 117.8, 117.8, 117.8, 117.8, 117.8, 117.8, 117.7, 117.7, 117.7, 117.7, 117.7, 117.7,
+          117.7, 117.7, 117.7, 117.7, 117.7, 117.7, 117.6, 117.6, 117.6, 117.6, 117.5, 117.5, 117.5,
+          117.5, 117.5, 117.5, 117.5, 117.5, 117.6, 117.6, 117.6, 117.7, 117.7, 117.8, 117.8, 117.8,
+          117.9, 117.9, 117.9, 118.0, 118.0, 118.0, 118.0, 118.1, 118.1, 118.1, 118.1, 118.1, 118.2,
+          118.2, 118.2, 118.2, 118.2, 118.2, 118.1, 118.1, 118.1, 118.0, 118.0, 118.0, 118.0, 118.0,
+          118.0, 117.9, 117.9, 117.9, 117.8, 117.8, 117.8, 117.8, 117.8, 117.8, 117.9, 117.9, 117.9,
+          118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0, 118.0,
+          118.0, 118.1, 118.1, 118.2, 118.3, 118.3, 118.4, 118.5, 118.5, 118.5, 118.5, 118.5, 118.4,
+          118.3, 118.1, 117.8, 117.5, 117.0, 116.4, 115.8,
+        ],
+        gyr: [
+          6.9, 10.8, 8.1, 7.7, 5.6, 4.4, 2.8, 1.9, 1.4, 1.1, 1.1, 1.1, 1.3, 1.7, 1.9, 2.1, 2.2, 2.9,
+          4.1, 5.0, 7.3, 9.9, 11.7, 9.4, 5.1, 8.1, 16.2, 19.3, 16.4, 12.3, 10.4, 11.3, 11.2, 11.1,
+          11.8, 12.6, 11.4, 11.1, 11.0, 12.6, 14.5, 15.6, 15.2, 14.2, 14.7, 17.0, 18.8, 20.8, 23.1,
+          22.3, 16.8, 13.7, 11.1, 10.7, 12.3, 10.1, 5.1, 4.4, 5.9, 4.9, 3.9, 5.3, 7.2, 10.3, 13.2,
+          11.6, 9.7, 10.4, 11.6, 14.0, 17.0, 18.4, 18.1, 17.4, 16.5, 13.5, 7.5, 8.8, 14.9, 21.9,
+          27.7, 28.4, 25.5, 22.4, 18.5, 18.1, 17.5, 14.7, 15.6, 18.6, 21.1, 22.9, 23.5, 24.8, 26.1,
+          23.6, 20.1, 17.1, 15.8, 14.9, 13.7, 12.7, 13.5, 14.7, 17.6, 22.8, 24.4, 23.9, 25.2, 25.5,
+          25.4, 26.3, 25.5, 15.0, 10.3, 11.5, 30.0, 49.8, 57.3, 47.2, 32.0, 22.2, 17.0, 16.7, 16.1,
+          15.3, 14.5, 11.8, 9.9, 8.4, 8.2, 6.3, 3.4, 4.8, 6.4, 6.5, 9.2, 17.1, 22.4, 19.4, 19.3,
+          19.6, 20.2, 21.4, 27.0, 28.6, 19.7, 5.6, 15.1, 12.0, 35.8, 50.8, 50.6, 34.1, 19.1, 15.8,
+          18.9, 21.4, 22.3, 17.4, 12.4, 9.9, 7.9, 7.3, 6.2, 6.1, 7.3, 9.0, 13.1, 17.6, 17.0, 17.4,
+          22.8, 29.0, 32.7, 31.7, 29.4, 25.9, 27.1, 29.9, 28.1, 5.1, 14.3, 2.4, 15.2, 20.7, 21.1,
+          16.3, 10.8, 7.1, 11.8, 14.9, 15.4, 14.8, 14.2, 15.6, 17.3, 16.8, 18.3, 15.3, 12.4, 11.2,
+          11.8, 13.9, 17.5, 17.6, 19.4, 24.4, 23.8, 22.2, 25.8, 33.4, 35.2, 17.0, 9.5, 4.0, 24.3,
+          37.9, 35.3, 22.4, 10.3, 8.1, 11.8, 14.7, 16.6, 11.2, 4.8, 5.0, 5.7, 8.0, 9.5, 11.9, 13.6,
+          16.5, 20.7, 21.1, 20.9, 25.0, 25.0, 23.4, 24.5, 26.7, 31.2, 38.0, 35.7, 13.6, 9.0, 16.0,
+          12.9, 15.0, 15.3, 8.4, 9.3, 16.3, 18.9, 19.9, 19.6, 22.2, 23.9, 24.1, 21.3, 18.2, 17.6,
+          19.1, 20.7, 22.8, 28.6, 31.2, 31.3, 29.4, 31.1, 36.5, 48.2, 55.3, 36.1, 8.5, 7.8, 17.7,
+          39.8, 52.6, 48.3, 27.0, 11.7, 9.5, 13.6, 15.6, 13.6, 9.6, 7.0, 5.9, 5.4, 3.0, 0.9, 2.8,
+          3.7, 6.2, 17.2, 20.3, 18.9, 19.1, 18.3, 19.1, 22.0, 20.8, 15.4, 12.4, 14.8, 19.9, 11.1,
+          28.1, 20.1, 7.2, 17.1, 22.0, 16.2, 10.3, 9.8, 8.0, 11.1, 13.5, 13.2, 15.7, 18.8, 19.7,
+          19.2, 19.0, 20.3, 21.5, 21.0, 20.9, 22.3, 20.7, 18.5, 18.4, 18.9, 18.9, 19.3, 23.2, 28.7,
+          37.2, 38.0, 21.4, 16.7, 14.4, 28.8, 50.8, 52.2, 34.6, 14.0, 4.7, 7.0, 11.9, 13.0, 9.2,
+          8.2, 10.1, 9.9, 6.3, 2.1, 4.8, 5.7, 6.7, 8.8, 11.6, 15.5, 20.6, 24.0, 26.0, 26.0, 17.5,
+          6.1, 20.7, 42.3, 43.6, 21.9, 19.5, 35.5, 31.7, 15.0, 2.9, 9.5, 8.4, 5.6, 11.6, 13.4, 13.4,
+          13.0, 13.3, 17.2, 17.4, 14.5, 12.4, 13.4, 13.1, 10.7, 9.4, 10.3, 10.7, 10.0, 9.5, 11.4,
+          15.2, 22.8, 29.9, 29.0, 22.2, 20.2, 25.8, 31.8, 26.1, 12.9, 23.6, 32.2, 16.7, 25.9, 33.6,
+          32.2, 20.3, 12.1, 14.4, 18.9, 18.6, 15.1, 13.6, 14.3, 14.6, 14.3, 14.7, 13.5, 12.2, 7.1,
+          3.0, 2.8, 4.7, 9.3, 11.5, 9.1, 10.0, 14.8, 15.3, 12.3, 11.8, 11.2, 12.2, 17.9, 19.5, 25.8,
+          34.7, 28.1, 11.0, 10.7, 22.2, 28.2, 32.9, 30.4, 22.7, 23.1, 29.8, 37.0, 40.4, 42.3, 51.9,
+          68.4, 79.5, 74.1, 57.8, 56.8, 61.1, 58.0, 49.0, 45.7, 45.1, 41.3, 31.3, 17.5, 22.6, 44.0,
+          75.3, 94.9, 77.5, 80.5, 112.6, 105.0, 93.3, 115.2, 136.3, 161.5, 165.0, 186.9, 177.8,
+          203.5, 134.4, 258.1, 323.8, 159.4, 239.7, 138.0, 155.0, 147.0, 144.5, 176.9, 138.3, 100.3,
+          123.9, 102.9, 70.5, 56.6, 55.7, 34.1, 24.8, 12.3, 26.2, 27.2, 12.2, 18.0, 42.9, 57.4,
+          67.7, 62.9, 55.4, 49.7, 37.4, 23.5, 15.7, 17.0, 17.6, 14.5, 10.7, 8.4, 7.3, 4.5, 3.7, 3.5,
+          2.9, 4.3, 6.5, 8.6, 9.7, 5.0, 1.6, 3.6, 3.9, 5.7, 7.5, 8.2, 6.9, 6.0, 7.1, 6.4, 5.0, 3.1,
+          2.2, 2.4, 2.0, 1.8, 1.4, 2.8, 4.1, 3.7, 3.6, 2.9, 2.4, 2.0, 1.7, 2.1, 2.2, 2.3, 2.6, 3.0,
+          3.1, 2.7, 2.6, 2.5, 2.6, 2.9, 3.0, 2.9, 3.1, 3.2, 3.3, 3.3, 3.3, 3.0, 3.5, 3.7, 3.6, 3.6,
+          3.6, 3.5, 3.5, 3.4, 3.2, 3.1, 3.0, 3.1, 2.8, 3.1, 3.4, 3.2, 3.0, 3.0, 2.9, 3.0, 2.9, 3.1,
+          3.2, 3.4, 3.4, 3.4, 3.3, 3.5, 3.5, 3.5, 3.4, 3.3, 3.3, 3.3, 3.3, 3.3, 3.3, 3.2, 3.2, 3.2,
+          3.1, 3.1, 3.1, 3.0, 3.1, 3.1, 3.1, 3.2, 3.0, 3.3, 3.5, 3.4, 3.4, 3.4, 3.4, 3.3, 3.3, 3.2,
+          3.2, 3.3, 3.3, 3.1, 3.2, 3.2, 3.1, 3.1, 3.1, 3.1, 3.0, 3.0, 2.9, 2.7, 2.8, 2.8, 2.7, 2.8,
+          2.9, 2.9, 2.9, 3.1, 3.0, 3.0, 3.4, 3.3, 3.3, 3.4, 3.3, 3.4, 3.2, 3.2, 3.3, 3.2, 3.2, 3.2,
+          3.4, 3.3, 3.0, 2.8, 2.7, 2.7, 2.7, 2.8, 2.8, 2.8, 2.9, 3.1, 3.1, 3.0, 2.9, 3.0, 3.1, 3.5,
+          3.5, 3.6, 3.8, 3.6, 3.5, 3.6, 3.5, 3.3, 3.2, 3.3, 3.3, 3.0, 2.8, 2.9, 3.3, 3.3, 3.2, 3.2,
+          3.1, 3.0, 3.2, 3.3, 3.3, 3.3, 3.4, 3.4, 3.3, 3.2, 3.2, 3.3, 3.3, 3.4, 3.2, 3.3, 3.5, 3.1,
+          3.0, 3.1, 3.3, 3.2, 3.0, 2.8, 2.9, 3.2, 3.1, 2.9, 3.4, 3.7, 3.4, 3.0, 2.8, 3.1, 3.3, 3.2,
+          3.2,
+        ],
+      },
+      {
+        file: "D18_SA06_R01.txt",
+        code: "D18",
+        activity: "Stumble while walking",
+        t: [
+          0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22, 0.24, 0.26, 0.28,
+          0.3, 0.32, 0.34, 0.36, 0.38, 0.4, 0.42, 0.44, 0.46, 0.48, 0.5, 0.52, 0.54, 0.56, 0.58,
+          0.6, 0.62, 0.64, 0.66, 0.68, 0.7, 0.72, 0.74, 0.76, 0.78, 0.8, 0.82, 0.84, 0.86, 0.88,
+          0.9, 0.92, 0.94, 0.96, 0.98, 1.0, 1.02, 1.04, 1.06, 1.08, 1.1, 1.12, 1.14, 1.16, 1.18,
+          1.2, 1.22, 1.24, 1.26, 1.28, 1.3, 1.32, 1.34, 1.36, 1.38, 1.4, 1.42, 1.44, 1.46, 1.48,
+          1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.62, 1.64, 1.66, 1.68, 1.7, 1.72, 1.74, 1.76, 1.78,
+          1.8, 1.82, 1.84, 1.86, 1.88, 1.9, 1.92, 1.94, 1.96, 1.98, 2.0, 2.02, 2.04, 2.06, 2.08,
+          2.1, 2.12, 2.14, 2.16, 2.18, 2.2, 2.22, 2.24, 2.26, 2.28, 2.3, 2.32, 2.34, 2.36, 2.38,
+          2.4, 2.42, 2.44, 2.46, 2.48, 2.5, 2.52, 2.54, 2.56, 2.58, 2.6, 2.62, 2.64, 2.66, 2.68,
+          2.7, 2.72, 2.74, 2.76, 2.78, 2.8, 2.82, 2.84, 2.86, 2.88, 2.9, 2.92, 2.94, 2.96, 2.98,
+          3.0, 3.02, 3.04, 3.06, 3.08, 3.1, 3.12, 3.14, 3.16, 3.18, 3.2, 3.22, 3.24, 3.26, 3.28,
+          3.3, 3.32, 3.34, 3.36, 3.38, 3.4, 3.42, 3.44, 3.46, 3.48, 3.5, 3.52, 3.54, 3.56, 3.58,
+          3.6, 3.62, 3.64, 3.66, 3.68, 3.7, 3.72, 3.74, 3.76, 3.78, 3.8, 3.82, 3.84, 3.86, 3.88,
+          3.9, 3.92, 3.94, 3.96, 3.98, 4.0, 4.02, 4.04, 4.06, 4.08, 4.1, 4.12, 4.14, 4.16, 4.18,
+          4.2, 4.22, 4.24, 4.26, 4.28, 4.3, 4.32, 4.34, 4.36, 4.38, 4.4, 4.42, 4.44, 4.46, 4.48,
+          4.5, 4.52, 4.54, 4.56, 4.58, 4.6, 4.62, 4.64, 4.66, 4.68, 4.7, 4.72, 4.74, 4.76, 4.78,
+          4.8, 4.82, 4.84, 4.86, 4.88, 4.9, 4.92, 4.94, 4.96, 4.98, 5.0, 5.02, 5.04, 5.06, 5.08,
+          5.1, 5.12, 5.14, 5.16, 5.18, 5.2, 5.22, 5.24, 5.26, 5.28, 5.3, 5.32, 5.34, 5.36, 5.38,
+          5.4, 5.42, 5.44, 5.46, 5.48, 5.5, 5.52, 5.54, 5.56, 5.58, 5.6, 5.62, 5.64, 5.66, 5.68,
+          5.7, 5.72, 5.74, 5.76, 5.78, 5.8, 5.82, 5.84, 5.86, 5.88, 5.9, 5.92, 5.94, 5.96, 5.98,
+          6.0, 6.02, 6.04, 6.06, 6.08, 6.1, 6.12, 6.14, 6.16, 6.18, 6.2, 6.22, 6.24, 6.26, 6.28,
+          6.3, 6.32, 6.34, 6.36, 6.38, 6.4, 6.42, 6.44, 6.46, 6.48, 6.5, 6.52, 6.54, 6.56, 6.58,
+          6.6, 6.62, 6.64, 6.66, 6.68, 6.7, 6.72, 6.74, 6.76, 6.78, 6.8, 6.82, 6.84, 6.86, 6.88,
+          6.9, 6.92, 6.94, 6.96, 6.98, 7.0, 7.02, 7.04, 7.06, 7.08, 7.1, 7.12, 7.14, 7.16, 7.18,
+          7.2, 7.22, 7.24, 7.26, 7.28, 7.3, 7.32, 7.34, 7.36, 7.38, 7.4, 7.42, 7.44, 7.46, 7.48,
+          7.5, 7.52, 7.54, 7.56, 7.58, 7.6, 7.62, 7.64, 7.66, 7.68, 7.7, 7.72, 7.74, 7.76, 7.78,
+          7.8, 7.82, 7.84, 7.86, 7.88, 7.9, 7.92, 7.94, 7.96, 7.98, 8.0, 8.02, 8.04, 8.06, 8.08,
+          8.1, 8.12, 8.14, 8.16, 8.18, 8.2, 8.22, 8.24, 8.26, 8.28, 8.3, 8.32, 8.34, 8.36, 8.38,
+          8.4, 8.42, 8.44, 8.46, 8.48, 8.5, 8.52, 8.54, 8.56, 8.58, 8.6, 8.62, 8.64, 8.66, 8.68,
+          8.7, 8.72, 8.74, 8.76, 8.78, 8.8, 8.82, 8.84, 8.86, 8.88, 8.9, 8.92, 8.94, 8.96, 8.98,
+          9.0, 9.02, 9.04, 9.06, 9.08, 9.1, 9.12, 9.14, 9.16, 9.18, 9.2, 9.22, 9.24, 9.26, 9.28,
+          9.3, 9.32, 9.34, 9.36, 9.38, 9.4, 9.42, 9.44, 9.46, 9.48, 9.5, 9.52, 9.54, 9.56, 9.58,
+          9.6, 9.62, 9.64, 9.66, 9.68, 9.7, 9.72, 9.74, 9.76, 9.78, 9.8, 9.82, 9.84, 9.86, 9.88,
+          9.9, 9.92, 9.94, 9.96, 9.98, 10.0, 10.02, 10.04, 10.06, 10.08, 10.1, 10.12, 10.14, 10.16,
+          10.18, 10.2, 10.22, 10.24, 10.26, 10.28, 10.3, 10.32, 10.34, 10.36, 10.38, 10.4, 10.42,
+          10.44, 10.46, 10.48, 10.5, 10.52, 10.54, 10.56, 10.58, 10.6, 10.62, 10.64, 10.66, 10.68,
+          10.7, 10.72, 10.74, 10.76, 10.78, 10.8, 10.82, 10.84, 10.86, 10.88, 10.9, 10.92, 10.94,
+          10.96, 10.98, 11.0, 11.02, 11.04, 11.06, 11.08, 11.1, 11.12, 11.14, 11.16, 11.18, 11.2,
+          11.22, 11.24, 11.26, 11.28, 11.3, 11.32, 11.34, 11.36, 11.38, 11.4, 11.42, 11.44, 11.46,
+          11.48, 11.5, 11.52, 11.54, 11.56, 11.58, 11.6, 11.62, 11.64, 11.66, 11.68, 11.7, 11.72,
+          11.74, 11.76, 11.78, 11.8, 11.82, 11.84, 11.86, 11.88, 11.9, 11.92, 11.94, 11.96, 11.98,
+        ],
+        smv: [
+          0.585, 1.002, 0.903, 0.977, 0.957, 0.968, 0.964, 0.988, 0.988, 1.003, 0.988, 0.99, 0.978,
+          0.957, 0.93, 0.911, 0.946, 0.972, 1.01, 1.048, 1.042, 1.041, 1.053, 1.053, 1.096, 1.198,
+          1.295, 1.277, 1.065, 0.934, 0.922, 0.968, 0.965, 0.936, 0.929, 0.946, 0.974, 0.995, 1.004,
+          0.967, 0.923, 0.873, 0.864, 0.886, 0.922, 0.949, 0.948, 0.961, 0.939, 0.928, 0.938, 0.937,
+          0.926, 0.903, 0.899, 0.917, 1.003, 1.093, 1.135, 1.123, 1.083, 1.097, 1.104, 1.105, 1.179,
+          1.25, 1.172, 0.946, 0.826, 0.904, 1.004, 1.059, 1.049, 0.979, 0.945, 0.927, 0.905, 0.904,
+          0.889, 0.906, 0.937, 0.955, 0.96, 0.949, 0.95, 0.935, 0.943, 0.976, 0.949, 0.905, 0.881,
+          0.909, 0.953, 1.008, 1.041, 1.078, 1.069, 1.056, 1.01, 1.043, 1.154, 1.262, 1.256, 1.096,
+          0.948, 0.911, 0.97, 1.002, 1.007, 0.934, 0.902, 0.945, 1.02, 1.037, 0.987, 0.952, 0.894,
+          0.856, 0.857, 0.89, 0.933, 0.967, 0.97, 0.968, 0.971, 0.947, 0.93, 0.902, 0.909, 1.0,
+          1.052, 1.028, 1.024, 1.093, 1.125, 1.082, 1.055, 0.992, 1.007, 1.057, 1.176, 1.288, 1.244,
+          1.101, 0.869, 0.765, 0.794, 0.87, 0.97, 1.037, 1.05, 1.027, 1.007, 0.96, 0.959, 0.962,
+          0.98, 1.0, 0.972, 0.975, 0.987, 0.93, 0.903, 0.943, 0.975, 0.964, 0.896, 0.863, 0.914,
+          0.975, 0.995, 0.954, 0.924, 1.093, 1.278, 1.233, 0.978, 0.806, 0.813, 0.913, 0.98, 0.931,
+          0.853, 0.777, 0.839, 0.926, 0.96, 0.97, 1.04, 0.95, 0.975, 1.044, 1.014, 1.052, 1.186,
+          1.274, 1.307, 1.132, 0.998, 1.076, 1.136, 1.152, 0.65, 0.957, 1.339, 1.498, 1.574, 1.926,
+          2.137, 1.896, 1.52, 1.378, 1.232, 0.926, 0.502, 0.18, 0.044, 0.258, 0.456, 0.746, 0.595,
+          0.145, 1.613, 2.783, 3.158, 3.087, 2.039, 1.704, 1.615, 1.828, 1.65, 1.605, 1.515, 1.06,
+          0.7, 0.584, 0.622, 0.663, 0.632, 0.571, 0.509, 0.406, 0.37, 0.305, 0.942, 1.261, 2.535,
+          2.725, 2.099, 1.722, 1.369, 1.523, 1.367, 1.193, 1.107, 0.75, 0.433, 0.342, 0.331, 0.386,
+          0.483, 0.68, 0.797, 0.81, 0.893, 0.928, 0.971, 1.048, 1.059, 1.032, 1.019, 0.891, 0.868,
+          1.445, 2.095, 2.018, 1.496, 1.209, 1.003, 0.974, 1.051, 1.012, 0.937, 0.908, 0.898, 0.84,
+          0.797, 0.819, 0.837, 0.843, 0.838, 0.852, 0.89, 0.883, 0.859, 0.877, 0.888, 0.9, 1.021,
+          1.075, 1.245, 1.274, 1.064, 1.021, 1.178, 1.257, 1.488, 1.412, 1.256, 1.167, 0.988, 0.996,
+          1.093, 1.128, 1.069, 1.029, 0.951, 0.887, 0.818, 0.791, 0.841, 0.898, 0.936, 0.894, 0.859,
+          0.875, 0.902, 0.894, 0.867, 0.85, 0.911, 0.966, 1.04, 1.148, 1.162, 1.153, 1.073, 1.082,
+          1.237, 1.433, 1.361, 1.089, 1.0, 1.02, 1.063, 1.075, 1.016, 0.923, 0.898, 0.967, 1.016,
+          0.977, 0.908, 0.858, 0.848, 0.833, 0.843, 0.847, 0.874, 0.897, 0.896, 0.88, 0.957, 1.034,
+          0.999, 0.986, 0.982, 1.052, 1.163, 1.094, 1.065, 1.12, 1.229, 1.329, 1.272, 1.06, 0.967,
+          1.006, 1.043, 1.094, 1.103, 1.027, 0.971, 0.893, 0.843, 0.828, 0.854, 0.908, 0.913, 0.915,
+          0.905, 0.915, 0.917, 0.911, 0.894, 0.86, 0.917, 0.942, 0.95, 0.893, 0.936, 1.084, 1.18,
+          1.177, 1.114, 1.04, 0.992, 1.05, 1.219, 1.349, 1.321, 1.136, 0.948, 0.884, 0.922, 0.984,
+          1.012, 1.006, 0.937, 0.878, 0.866, 0.846, 0.839, 0.867, 0.886, 0.895, 0.894, 0.891, 0.905,
+          0.935, 0.924, 0.943, 0.948, 0.944, 0.996, 1.076, 1.126, 1.148, 1.129, 1.085, 1.145, 1.29,
+          1.358, 1.253, 1.125, 0.998, 0.835, 0.875, 0.991, 1.009, 1.018, 0.977, 0.972, 0.933, 0.912,
+          0.896, 0.872, 0.867, 0.869, 0.926, 0.96, 0.947, 0.941, 0.924, 0.902, 0.919, 0.936, 0.918,
+          0.888, 0.966, 1.1, 1.188, 1.189, 1.098, 1.087, 1.167, 1.414, 1.265, 1.017, 0.993, 1.016,
+          1.064, 1.042, 0.955, 0.928, 0.957, 0.98, 0.966, 0.919, 0.865, 0.851, 0.857, 0.862, 0.878,
+          0.905, 0.93, 0.929, 0.905, 0.853, 0.848, 0.901, 0.96, 1.072, 1.19, 1.206, 1.141, 1.028,
+          1.021, 1.107, 1.259, 1.425, 1.344, 1.047, 0.82, 0.856, 1.015, 1.147, 1.178, 1.05, 0.972,
+          0.903, 0.856, 0.808, 0.821, 0.867, 0.901, 0.879, 0.873, 0.907, 0.925, 0.946, 0.92, 0.848,
+          0.834, 0.798, 0.84, 1.044, 1.234, 1.308, 1.261, 1.068, 1.0, 1.147, 1.361, 1.365, 1.138,
+          0.899, 0.885, 1.028, 1.157, 1.148, 1.034, 0.916, 0.844, 0.867, 0.858, 0.842, 0.864, 0.888,
+          0.895, 0.879, 0.886, 0.892, 0.884, 0.884, 0.893, 0.907, 0.94, 0.987, 1.058, 1.148, 1.174,
+          1.095, 1.029, 1.113, 1.247, 1.331, 1.327, 1.192, 0.991, 0.824, 0.826, 0.991, 1.069, 1.096,
+          1.022, 0.974, 0.893, 0.839, 0.811, 0.829, 0.888, 0.912, 0.956, 0.95, 0.934, 0.884, 0.895,
+          0.859, 0.935,
+        ],
+        tilt: [
+          2.5, 3.7, 4.5, 5.2, 5.7, 6.0, 6.3, 6.4, 6.4, 6.4, 6.3, 6.3, 6.4, 6.6, 6.9, 7.3, 7.7, 8.3,
+          8.8, 9.1, 9.2, 9.0, 8.3, 7.2, 5.7, 4.0, 2.2, 1.7, 3.4, 5.5, 7.4, 8.8, 9.7, 10.1, 10.1,
+          9.8, 9.4, 9.1, 8.9, 8.8, 8.9, 9.0, 9.2, 9.2, 9.1, 8.9, 8.6, 8.1, 7.6, 7.1, 6.5, 6.0, 5.7,
+          5.5, 5.6, 5.8, 6.1, 6.4, 6.8, 7.0, 7.1, 6.9, 6.6, 6.5, 6.9, 7.8, 9.0, 10.1, 11.0, 11.5,
+          11.4, 11.0, 10.4, 9.6, 8.9, 8.3, 7.9, 7.6, 7.4, 7.3, 7.2, 6.9, 6.5, 5.9, 5.1, 4.3, 3.6,
+          3.2, 3.3, 3.6, 4.1, 4.5, 4.8, 5.0, 5.1, 5.1, 4.9, 4.6, 3.9, 3.1, 2.2, 2.1, 3.3, 5.0, 6.8,
+          8.4, 9.7, 10.6, 11.1, 11.1, 10.7, 10.1, 9.4, 8.7, 8.2, 8.0, 8.0, 8.3, 8.6, 8.8, 9.0, 9.0,
+          8.8, 8.6, 8.3, 8.1, 7.8, 7.5, 7.2, 6.9, 6.4, 6.0, 5.6, 5.5, 5.5, 5.3, 5.0, 4.4, 4.0, 4.5,
+          6.1, 8.0, 9.9, 11.4, 12.4, 12.8, 12.7, 12.0, 11.2, 10.3, 9.6, 9.2, 9.0, 8.9, 8.8, 8.5,
+          8.1, 7.4, 6.6, 5.7, 4.8, 3.9, 3.3, 3.3, 3.7, 4.2, 4.6, 4.8, 4.7, 4.3, 3.6, 2.6, 1.4, 1.4,
+          2.8, 4.4, 5.9, 7.3, 8.5, 9.6, 10.7, 12.0, 13.6, 15.6, 18.0, 20.6, 23.4, 25.9, 27.8, 28.9,
+          28.9, 27.9, 25.9, 23.2, 20.0, 16.7, 13.5, 10.8, 9.3, 9.3, 10.5, 12.5, 15.0, 17.8, 20.3,
+          22.1, 23.0, 23.2, 22.6, 21.7, 20.4, 18.7, 16.7, 14.5, 12.1, 10.4, 11.3, 17.5, 28.9, 40.2,
+          47.7, 51.1, 51.6, 50.2, 48.0, 45.7, 43.3, 40.6, 37.6, 34.4, 31.0, 27.6, 24.5, 21.7, 19.1,
+          16.6, 14.0, 11.4, 9.4, 10.8, 16.3, 23.1, 28.6, 31.7, 32.7, 32.3, 31.2, 29.9, 28.5, 27.1,
+          25.5, 23.9, 22.3, 20.6, 19.0, 17.6, 16.4, 15.3, 13.9, 11.8, 9.2, 6.5, 4.5, 3.7, 4.0, 4.4,
+          4.5, 4.4, 4.5, 5.2, 6.7, 8.9, 11.2, 13.3, 14.8, 16.0, 16.8, 17.4, 17.8, 18.1, 18.3, 18.5,
+          18.7, 18.8, 18.7, 18.4, 17.8, 16.9, 15.7, 14.2, 12.7, 11.2, 9.8, 8.6, 7.6, 6.6, 5.5, 4.4,
+          3.3, 2.3, 1.4, 0.6, 0.6, 2.2, 4.5, 7.1, 9.6, 11.7, 13.2, 14.1, 14.4, 14.2, 13.6, 12.8,
+          12.1, 11.7, 11.7, 11.8, 11.8, 11.5, 10.7, 9.6, 8.4, 7.1, 5.8, 4.7, 3.9, 3.5, 3.5, 3.9,
+          4.3, 4.8, 5.1, 5.2, 5.0, 4.5, 3.7, 2.8, 2.8, 4.3, 6.4, 8.8, 10.9, 12.5, 13.4, 13.7, 13.5,
+          13.1, 12.4, 11.6, 11.0, 10.5, 10.2, 10.1, 9.9, 9.5, 8.8, 7.9, 6.9, 6.1, 5.8, 5.8, 6.2,
+          6.6, 7.1, 7.6, 8.0, 8.2, 8.1, 7.5, 6.6, 5.5, 4.9, 5.2, 6.3, 7.6, 8.6, 9.1, 9.0, 8.6, 8.0,
+          7.5, 7.3, 7.4, 7.8, 8.1, 8.1, 7.9, 7.3, 6.4, 5.3, 4.2, 3.4, 3.1, 3.5, 4.2, 5.1, 6.0, 6.8,
+          7.7, 8.6, 9.5, 10.3, 10.9, 11.0, 10.5, 9.2, 7.3, 4.9, 2.6, 2.9, 5.2, 7.4, 8.8, 9.3, 9.0,
+          8.2, 7.1, 6.1, 5.5, 5.4, 5.7, 6.1, 6.5, 6.8, 7.0, 7.1, 7.0, 6.7, 6.4, 6.0, 5.6, 5.4, 5.4,
+          5.7, 6.1, 6.6, 7.1, 7.4, 7.5, 7.2, 6.8, 6.4, 6.3, 6.8, 7.9, 9.1, 10.0, 10.5, 10.6, 10.5,
+          10.3, 10.1, 9.9, 9.6, 9.4, 9.0, 8.5, 7.7, 6.6, 5.4, 4.1, 3.0, 2.4, 2.8, 3.7, 4.7, 5.5,
+          6.2, 6.6, 6.7, 6.3, 5.5, 3.9, 1.8, 0.9, 3.8, 6.6, 9.2, 11.2, 12.6, 13.3, 13.4, 13.0, 12.3,
+          11.5, 10.7, 10.2, 9.9, 9.8, 9.7, 9.4, 9.0, 8.4, 7.7, 6.9, 6.2, 5.6, 5.3, 5.3, 5.6, 6.0,
+          6.5, 6.9, 7.1, 6.9, 6.2, 5.4, 4.7, 5.1, 6.5, 8.2, 9.6, 10.7, 11.2, 11.2, 11.0, 10.6, 10.2,
+          9.8, 9.5, 9.1, 8.7, 8.0, 7.2, 6.2, 5.1, 4.0, 3.1, 2.8, 3.1, 3.9, 4.7, 5.5, 6.1, 6.6, 6.9,
+          7.1, 6.9, 6.4, 5.2, 3.4, 0.9, 2.0, 4.9, 7.6, 9.8, 11.4, 12.2, 12.3, 12.0, 11.3, 10.4, 9.6,
+          9.0, 8.8, 8.8, 8.7, 8.5, 8.0, 7.4, 6.8, 6.4, 6.0, 5.7, 5.4, 5.2, 5.1, 5.1, 5.3, 5.5, 5.8,
+          5.7, 5.3, 4.7, 4.1, 4.2, 5.0, 6.4, 7.7, 8.6, 9.0, 8.8, 8.4, 7.7, 7.2, 6.8, 6.9, 7.3, 7.7,
+          7.9, 7.9, 7.7, 7.1, 6.3, 5.4, 4.5, 4.1, 4.9, 6.4,
+        ],
+        gyr: [
+          6.7, 14.0, 14.9, 16.2, 14.9, 11.2, 10.3, 7.6, 6.5, 7.7, 9.1, 9.7, 6.5, 5.1, 6.8, 9.2,
+          11.7, 13.9, 13.6, 12.8, 11.2, 11.0, 12.1, 14.7, 16.8, 17.0, 19.2, 2.3, 19.6, 25.3, 34.1,
+          37.9, 33.1, 25.5, 19.1, 15.0, 9.7, 8.0, 14.9, 19.9, 19.4, 18.8, 18.1, 20.7, 25.4, 28.6,
+          31.3, 32.4, 30.1, 28.7, 26.8, 28.1, 34.6, 39.3, 34.6, 29.5, 37.5, 45.7, 46.9, 38.9, 34.0,
+          41.1, 50.2, 49.5, 44.8, 35.8, 24.2, 21.7, 28.1, 37.6, 37.5, 30.0, 16.2, 17.2, 24.8, 27.5,
+          21.3, 16.4, 13.2, 10.3, 9.4, 6.6, 2.7, 6.3, 8.9, 8.9, 11.5, 15.2, 15.0, 14.9, 14.4, 16.2,
+          22.5, 26.1, 23.5, 25.1, 24.3, 23.4, 24.3, 25.5, 27.5, 27.2, 17.6, 11.6, 10.5, 19.7, 25.9,
+          24.8, 18.8, 11.7, 7.8, 9.9, 13.3, 19.6, 23.3, 23.5, 24.6, 23.3, 21.8, 21.6, 20.0, 16.2,
+          13.2, 12.6, 12.6, 13.0, 12.1, 12.9, 14.8, 14.6, 12.4, 12.1, 20.3, 25.5, 24.7, 25.8, 33.4,
+          40.8, 48.5, 54.4, 60.9, 54.7, 32.3, 23.5, 39.5, 34.3, 38.5, 32.2, 17.5, 14.7, 21.1, 26.2,
+          26.8, 24.6, 19.9, 16.6, 17.8, 17.8, 17.3, 14.7, 12.9, 11.4, 11.6, 14.1, 15.5, 15.6, 12.2,
+          7.0, 13.0, 25.9, 27.8, 28.9, 29.9, 39.4, 53.0, 43.6, 25.4, 11.0, 30.9, 44.6, 44.1, 36.8,
+          30.5, 23.7, 35.2, 45.2, 42.7, 63.6, 99.2, 66.5, 67.1, 78.7, 65.3, 65.5, 59.1, 50.7, 52.1,
+          51.1, 47.8, 45.5, 37.2, 22.5, 29.2, 32.0, 41.4, 49.0, 77.2, 36.3, 62.6, 35.4, 32.7, 34.2,
+          22.8, 21.4, 29.3, 43.5, 61.3, 61.3, 47.4, 69.2, 118.9, 133.0, 114.5, 78.8, 70.6, 107.8,
+          52.4, 136.2, 48.5, 103.4, 58.9, 49.7, 60.1, 73.0, 51.2, 14.4, 8.7, 16.4, 25.5, 29.2, 52.4,
+          90.8, 115.1, 129.9, 127.5, 72.9, 59.7, 70.4, 57.9, 98.7, 39.6, 51.4, 56.8, 27.7, 24.2,
+          30.4, 31.1, 22.1, 22.5, 11.9, 7.2, 17.1, 22.7, 23.1, 26.9, 40.5, 44.2, 39.7, 33.3, 27.7,
+          37.3, 43.7, 58.6, 27.9, 129.3, 54.9, 68.8, 50.3, 45.7, 42.0, 11.3, 38.5, 43.9, 39.9, 36.0,
+          32.6, 28.9, 30.7, 34.3, 37.0, 39.6, 44.2, 47.2, 46.1, 41.8, 38.8, 35.0, 28.1, 33.0, 23.8,
+          15.5, 28.3, 47.1, 53.0, 74.8, 78.7, 56.4, 47.0, 65.6, 84.5, 68.6, 57.9, 38.4, 11.7, 22.3,
+          34.7, 32.5, 25.4, 17.2, 10.3, 10.6, 11.3, 8.5, 6.4, 4.7, 3.9, 6.3, 7.7, 9.9, 14.3, 17.0,
+          17.9, 25.5, 27.5, 16.9, 16.8, 27.2, 31.2, 32.8, 44.0, 30.7, 20.6, 52.6, 71.0, 71.0, 53.2,
+          28.6, 11.9, 12.9, 20.5, 19.8, 17.7, 19.9, 20.7, 15.1, 10.1, 7.7, 6.4, 7.8, 13.7, 16.6,
+          20.8, 26.1, 29.7, 29.5, 28.5, 26.3, 18.1, 20.4, 24.2, 26.6, 36.3, 35.8, 19.2, 27.7, 25.0,
+          35.9, 41.3, 40.1, 24.8, 11.1, 23.4, 34.5, 31.2, 25.2, 17.1, 10.1, 7.9, 7.4, 9.4, 11.3,
+          9.2, 7.8, 7.1, 5.3, 6.9, 11.3, 12.3, 14.0, 15.8, 18.4, 18.6, 13.2, 11.9, 16.8, 20.5, 22.5,
+          19.0, 9.4, 20.5, 31.4, 23.7, 24.1, 27.7, 32.4, 31.2, 19.8, 10.1, 14.7, 18.3, 17.6, 15.8,
+          18.6, 18.2, 17.4, 16.9, 15.8, 13.2, 14.7, 16.4, 16.8, 14.3, 13.3, 17.3, 18.9, 26.9, 33.3,
+          25.9, 20.1, 29.8, 38.7, 41.0, 23.6, 17.4, 11.1, 21.8, 37.7, 37.8, 39.8, 26.7, 11.2, 10.8,
+          17.3, 17.8, 16.8, 15.4, 14.0, 11.1, 12.7, 14.6, 11.3, 8.2, 11.9, 14.9, 16.4, 21.3, 23.7,
+          23.2, 25.0, 29.9, 27.6, 8.4, 7.5, 14.2, 26.7, 48.7, 61.8, 21.4, 34.8, 63.3, 62.6, 51.3,
+          39.0, 22.1, 12.3, 13.9, 17.7, 15.9, 12.9, 11.0, 9.2, 8.6, 9.1, 10.0, 11.5, 14.4, 15.8,
+          15.4, 19.5, 26.5, 33.8, 36.6, 35.3, 40.0, 37.5, 32.6, 34.1, 37.8, 48.9, 60.3, 47.4, 32.5,
+          44.3, 63.7, 55.1, 52.8, 32.8, 8.8, 22.6, 35.8, 31.2, 23.6, 17.9, 18.5, 21.0, 21.4, 20.1,
+          17.5, 18.2, 18.5, 19.0, 22.7, 27.4, 26.9, 20.9, 26.3, 38.1, 28.9, 17.9, 20.7, 30.5, 31.4,
+          41.0, 52.0, 38.0, 34.8, 43.1, 55.5, 46.0, 30.2, 14.0, 16.5, 24.5, 34.5, 34.6, 30.5, 25.7,
+          20.5, 16.1, 14.3, 14.7, 16.0, 14.6, 12.8, 10.3, 9.1, 9.7, 16.1, 32.1, 40.8, 34.8, 26.0,
+          20.8, 24.5, 37.9, 45.6, 31.7, 20.5, 21.0, 48.9, 59.5, 59.4, 55.7, 34.6, 10.9, 18.9, 28.9,
+          25.8, 18.3, 14.0, 12.7, 14.9, 12.4, 11.8, 7.3, 4.1, 4.9, 7.2, 9.7, 13.1,
+        ],
+      },
+      {
+        file: "D19_SA06_R01.txt",
+        code: "D19",
+        activity: "Gentle jump (reach high object)",
+        t: [
+          0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22, 0.24, 0.26, 0.28,
+          0.3, 0.32, 0.34, 0.36, 0.38, 0.4, 0.42, 0.44, 0.46, 0.48, 0.5, 0.52, 0.54, 0.56, 0.58,
+          0.6, 0.62, 0.64, 0.66, 0.68, 0.7, 0.72, 0.74, 0.76, 0.78, 0.8, 0.82, 0.84, 0.86, 0.88,
+          0.9, 0.92, 0.94, 0.96, 0.98, 1.0, 1.02, 1.04, 1.06, 1.08, 1.1, 1.12, 1.14, 1.16, 1.18,
+          1.2, 1.22, 1.24, 1.26, 1.28, 1.3, 1.32, 1.34, 1.36, 1.38, 1.4, 1.42, 1.44, 1.46, 1.48,
+          1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.62, 1.64, 1.66, 1.68, 1.7, 1.72, 1.74, 1.76, 1.78,
+          1.8, 1.82, 1.84, 1.86, 1.88, 1.9, 1.92, 1.94, 1.96, 1.98, 2.0, 2.02, 2.04, 2.06, 2.08,
+          2.1, 2.12, 2.14, 2.16, 2.18, 2.2, 2.22, 2.24, 2.26, 2.28, 2.3, 2.32, 2.34, 2.36, 2.38,
+          2.4, 2.42, 2.44, 2.46, 2.48, 2.5, 2.52, 2.54, 2.56, 2.58, 2.6, 2.62, 2.64, 2.66, 2.68,
+          2.7, 2.72, 2.74, 2.76, 2.78, 2.8, 2.82, 2.84, 2.86, 2.88, 2.9, 2.92, 2.94, 2.96, 2.98,
+          3.0, 3.02, 3.04, 3.06, 3.08, 3.1, 3.12, 3.14, 3.16, 3.18, 3.2, 3.22, 3.24, 3.26, 3.28,
+          3.3, 3.32, 3.34, 3.36, 3.38, 3.4, 3.42, 3.44, 3.46, 3.48, 3.5, 3.52, 3.54, 3.56, 3.58,
+          3.6, 3.62, 3.64, 3.66, 3.68, 3.7, 3.72, 3.74, 3.76, 3.78, 3.8, 3.82, 3.84, 3.86, 3.88,
+          3.9, 3.92, 3.94, 3.96, 3.98, 4.0, 4.02, 4.04, 4.06, 4.08, 4.1, 4.12, 4.14, 4.16, 4.18,
+          4.2, 4.22, 4.24, 4.26, 4.28, 4.3, 4.32, 4.34, 4.36, 4.38, 4.4, 4.42, 4.44, 4.46, 4.48,
+          4.5, 4.52, 4.54, 4.56, 4.58, 4.6, 4.62, 4.64, 4.66, 4.68, 4.7, 4.72, 4.74, 4.76, 4.78,
+          4.8, 4.82, 4.84, 4.86, 4.88, 4.9, 4.92, 4.94, 4.96, 4.98, 5.0, 5.02, 5.04, 5.06, 5.08,
+          5.1, 5.12, 5.14, 5.16, 5.18, 5.2, 5.22, 5.24, 5.26, 5.28, 5.3, 5.32, 5.34, 5.36, 5.38,
+          5.4, 5.42, 5.44, 5.46, 5.48, 5.5, 5.52, 5.54, 5.56, 5.58, 5.6, 5.62, 5.64, 5.66, 5.68,
+          5.7, 5.72, 5.74, 5.76, 5.78, 5.8, 5.82, 5.84, 5.86, 5.88, 5.9, 5.92, 5.94, 5.96, 5.98,
+          6.0, 6.02, 6.04, 6.06, 6.08, 6.1, 6.12, 6.14, 6.16, 6.18, 6.2, 6.22, 6.24, 6.26, 6.28,
+          6.3, 6.32, 6.34, 6.36, 6.38, 6.4, 6.42, 6.44, 6.46, 6.48, 6.5, 6.52, 6.54, 6.56, 6.58,
+          6.6, 6.62, 6.64, 6.66, 6.68, 6.7, 6.72, 6.74, 6.76, 6.78, 6.8, 6.82, 6.84, 6.86, 6.88,
+          6.9, 6.92, 6.94, 6.96, 6.98, 7.0, 7.02, 7.04, 7.06, 7.08, 7.1, 7.12, 7.14, 7.16, 7.18,
+          7.2, 7.22, 7.24, 7.26, 7.28, 7.3, 7.32, 7.34, 7.36, 7.38, 7.4, 7.42, 7.44, 7.46, 7.48,
+          7.5, 7.52, 7.54, 7.56, 7.58, 7.6, 7.62, 7.64, 7.66, 7.68, 7.7, 7.72, 7.74, 7.76, 7.78,
+          7.8, 7.82, 7.84, 7.86, 7.88, 7.9, 7.92, 7.94, 7.96, 7.98, 8.0, 8.02, 8.04, 8.06, 8.08,
+          8.1, 8.12, 8.14, 8.16, 8.18, 8.2, 8.22, 8.24, 8.26, 8.28, 8.3, 8.32, 8.34, 8.36, 8.38,
+          8.4, 8.42, 8.44, 8.46, 8.48, 8.5, 8.52, 8.54, 8.56, 8.58, 8.6, 8.62, 8.64, 8.66, 8.68,
+          8.7, 8.72, 8.74, 8.76, 8.78, 8.8, 8.82, 8.84, 8.86, 8.88, 8.9, 8.92, 8.94, 8.96, 8.98,
+          9.0, 9.02, 9.04, 9.06, 9.08, 9.1, 9.12, 9.14, 9.16, 9.18, 9.2, 9.22, 9.24, 9.26, 9.28,
+          9.3, 9.32, 9.34, 9.36, 9.38, 9.4, 9.42, 9.44, 9.46, 9.48, 9.5, 9.52, 9.54, 9.56, 9.58,
+          9.6, 9.62, 9.64, 9.66, 9.68, 9.7, 9.72, 9.74, 9.76, 9.78, 9.8, 9.82, 9.84, 9.86, 9.88,
+          9.9, 9.92, 9.94, 9.96, 9.98, 10.0, 10.02, 10.04, 10.06, 10.08, 10.1, 10.12, 10.14, 10.16,
+          10.18, 10.2, 10.22, 10.24, 10.26, 10.28, 10.3, 10.32, 10.34, 10.36, 10.38, 10.4, 10.42,
+          10.44, 10.46, 10.48, 10.5, 10.52, 10.54, 10.56, 10.58, 10.6, 10.62, 10.64, 10.66, 10.68,
+          10.7, 10.72, 10.74, 10.76, 10.78, 10.8, 10.82, 10.84, 10.86, 10.88, 10.9, 10.92, 10.94,
+          10.96, 10.98, 11.0, 11.02, 11.04, 11.06, 11.08, 11.1, 11.12, 11.14, 11.16, 11.18, 11.2,
+          11.22, 11.24, 11.26, 11.28, 11.3, 11.32, 11.34, 11.36, 11.38, 11.4, 11.42, 11.44, 11.46,
+          11.48, 11.5, 11.52, 11.54, 11.56, 11.58, 11.6, 11.62, 11.64, 11.66, 11.68, 11.7, 11.72,
+          11.74, 11.76, 11.78, 11.8, 11.82, 11.84, 11.86, 11.88, 11.9, 11.92, 11.94, 11.96, 11.98,
+        ],
+        smv: [
+          0.606, 1.062, 0.967, 1.026, 0.966, 1.01, 1.012, 1.035, 1.02, 0.986, 0.958, 0.963, 0.981,
+          0.997, 0.98, 0.96, 0.975, 0.972, 0.987, 0.997, 1.012, 1.014, 1.009, 0.985, 1.004, 0.999,
+          1.003, 0.999, 0.972, 0.976, 0.984, 0.994, 0.993, 0.987, 0.994, 0.998, 0.992, 0.988, 0.99,
+          0.991, 0.991, 0.991, 0.994, 1.001, 1.0, 0.994, 0.988, 0.988, 1.002, 0.993, 0.992, 0.996,
+          0.993, 0.992, 0.986, 0.994, 0.989, 0.995, 1.001, 1.001, 0.997, 1.006, 0.991, 0.991, 0.988,
+          0.983, 0.982, 0.98, 0.992, 0.985, 0.988, 0.988, 0.982, 0.989, 0.997, 0.992, 0.987, 0.979,
+          0.996, 0.993, 1.0, 0.987, 0.993, 1.006, 0.996, 0.999, 0.991, 0.999, 0.994, 0.987, 0.986,
+          0.979, 0.978, 0.957, 0.975, 0.993, 1.007, 1.0, 0.991, 0.987, 0.998, 0.997, 0.983, 0.978,
+          0.936, 0.903, 0.839, 0.777, 0.728, 0.651, 0.513, 0.458, 0.561, 0.705, 0.949, 1.209, 1.393,
+          1.436, 1.366, 1.366, 2.019, 3.131, 4.312, 4.482, 3.375, 2.228, 1.147, 0.638, 0.963, 1.276,
+          1.274, 0.494, 0.751, 0.591, 0.424, 0.295, 0.202, 0.278, 0.249, 0.186, 0.185, 0.126, 0.148,
+          0.179, 0.179, 0.281, 0.433, 0.494, 1.407, 2.655, 4.348, 4.451, 3.08, 1.963, 1.263, 0.769,
+          0.774, 1.241, 1.21, 0.847, 0.794, 0.725, 0.643, 0.642, 0.86, 1.044, 1.163, 1.164, 1.073,
+          0.974, 0.889, 0.888, 0.91, 0.959, 0.96, 0.969, 0.976, 0.981, 0.995, 0.983, 0.954, 0.923,
+          0.939, 0.995, 1.024, 1.019, 0.994, 0.966, 0.959, 0.981, 1.006, 1.006, 0.995, 1.003, 1.012,
+          1.007, 1.0, 1.008, 1.006, 0.992, 0.996, 0.987, 0.984, 0.97, 0.973, 0.994, 1.011, 1.015,
+          1.012, 0.987, 0.971, 0.992, 0.998, 0.992, 0.984, 0.99, 1.0, 1.004, 0.997, 0.993, 1.01,
+          1.004, 1.0, 0.995, 0.987, 0.992, 0.992, 0.99, 0.995, 0.998, 0.99, 0.99, 0.995, 0.997,
+          0.985, 0.995, 1.008, 0.997, 1.004, 0.999, 0.971, 0.993, 0.976, 0.97, 0.989, 0.993, 0.996,
+          0.987, 1.001, 0.997, 0.998, 0.992, 1.0, 0.997, 1.001, 1.008, 1.012, 1.003, 0.997, 0.997,
+          0.989, 0.966, 0.958, 0.981, 0.964, 0.973, 0.965, 0.94, 0.927, 0.91, 0.871, 0.811, 0.719,
+          0.558, 0.334, 0.245, 0.493, 1.001, 1.648, 1.998, 2.698, 3.612, 4.662, 4.568, 3.03, 1.865,
+          0.992, 1.203, 2.128, 1.69, 0.901, 1.121, 0.588, 0.347, 0.195, 0.506, 0.528, 0.22, 0.265,
+          0.215, 0.105, 0.119, 0.113, 0.206, 0.282, 0.45, 0.325, 1.496, 3.045, 4.938, 4.851, 3.129,
+          1.747, 1.031, 0.444, 0.372, 0.62, 0.86, 0.968, 0.957, 0.893, 0.731, 0.703, 0.802, 1.011,
+          1.339, 1.375, 1.068, 0.84, 0.752, 0.819, 0.937, 1.012, 1.013, 1.004, 0.974, 0.964, 0.976,
+          0.936, 0.931, 0.948, 0.986, 1.001, 1.03, 1.072, 1.113, 1.115, 1.029, 0.95, 0.916, 0.919,
+          0.906, 0.963, 1.009, 1.014, 1.023, 1.019, 1.019, 1.009, 0.978, 0.967, 0.947, 0.967, 0.988,
+          0.993, 0.993, 1.009, 0.998, 1.002, 0.986, 0.98, 0.992, 0.978, 0.963, 0.987, 0.994, 1.001,
+          0.99, 0.984, 0.988, 0.987, 0.979, 0.993, 0.986, 0.982, 0.986, 1.007, 0.993, 0.975, 0.985,
+          0.987, 0.992, 0.984, 0.983, 0.985, 0.997, 0.998, 0.985, 0.991, 0.983, 0.987, 0.995, 0.984,
+          0.981, 0.988, 0.982, 0.987, 0.987, 0.994, 0.992, 0.998, 0.993, 0.99, 0.988, 0.99, 0.986,
+          0.985, 0.987, 0.994, 1.006, 0.995, 0.99, 0.991, 0.991, 0.993, 0.991, 0.996, 0.995, 0.989,
+          0.993, 0.996, 0.996, 0.994, 0.996, 0.994, 0.989, 0.987, 1.006, 1.0, 0.997, 0.989, 0.99,
+          1.001, 0.995, 0.996, 0.987, 0.977, 0.996, 1.005, 0.995, 0.996, 0.999, 1.02, 0.987, 0.991,
+          0.991, 1.003, 0.989, 0.985, 0.993, 0.992, 0.999, 0.981, 0.978, 0.986, 0.992, 0.996, 0.992,
+          0.996, 0.996, 0.994, 0.992, 0.988, 0.988, 0.995, 0.99, 0.993, 0.996, 0.988, 0.987, 0.988,
+          0.992, 0.982, 0.997, 0.985, 0.982, 0.992, 0.985, 0.991, 0.994, 0.992, 0.983, 0.996, 0.994,
+          0.994, 0.991, 0.984, 0.988, 0.989, 0.996, 0.989, 0.984, 0.989, 0.983, 0.988, 0.995, 0.988,
+          0.992, 0.988, 0.992, 0.985, 0.994, 0.993, 0.983, 0.989, 0.984, 0.987, 0.989, 0.996, 1.001,
+          0.994, 0.988, 0.991, 0.984, 0.995, 0.988, 0.985, 0.998, 0.995, 1.0, 0.991, 0.99, 0.999,
+          0.995, 0.994, 1.0, 0.968, 0.983, 1.029, 1.032, 0.987, 1.043, 1.021, 0.987, 1.02, 0.988,
+          0.975, 0.955, 0.935, 0.961, 0.966, 0.962, 0.934, 0.937, 0.958, 0.97, 0.986, 0.975, 0.958,
+          0.955, 0.96, 0.971, 0.967, 0.965, 0.983, 0.994, 0.996, 0.973, 0.952, 0.966, 0.984, 0.972,
+          0.981, 0.973, 0.976, 0.981, 0.98, 0.966, 0.971, 0.973, 0.971, 0.97, 0.98, 0.977, 0.974,
+          0.97, 0.969, 0.98, 0.975, 0.981, 0.964, 0.961, 0.97, 0.982, 0.976, 0.979, 0.948, 0.984,
+          0.97, 0.977,
+        ],
+        tilt: [
+          0.6, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.0, 0.8, 0.6, 0.6, 0.7, 0.8, 0.8, 0.8, 0.7, 0.5, 0.4,
+          0.2, 0.1, 0.2, 0.4, 0.5, 0.6, 0.7, 0.7, 0.7, 0.6, 0.4, 0.2, 0.2, 0.4, 0.5, 0.7, 0.8, 0.8,
+          0.9, 0.9, 0.8, 0.7, 0.6, 0.4, 0.2, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3, 0.4, 0.4, 0.5, 0.5, 0.5,
+          0.5, 0.5, 0.5, 0.4, 0.3, 0.2, 0.1, 0.3, 0.4, 0.5, 0.5, 0.6, 0.5, 0.5, 0.4, 0.3, 0.1, 0.0,
+          0.1, 0.2, 0.3, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.5, 0.5, 0.5, 0.4, 0.4, 0.3,
+          0.3, 0.4, 0.4, 0.4, 0.6, 1.0, 1.6, 2.3, 3.2, 4.2, 5.4, 6.6, 7.9, 9.2, 10.6, 12.0, 13.4,
+          14.6, 15.7, 16.1, 15.5, 13.8, 11.2, 8.3, 5.4, 2.9, 1.5, 2.3, 3.4, 4.2, 4.6, 4.6, 4.2, 3.6,
+          3.4, 5.2, 9.7, 17.6, 30.0, 48.2, 70.3, 92.4, 113.3, 132.5, 145.8, 150.2, 149.0, 145.4,
+          140.2, 133.1, 122.7, 105.4, 78.3, 49.2, 29.3, 17.6, 10.5, 5.8, 2.8, 1.7, 3.1, 5.0, 6.7,
+          8.1, 8.9, 9.2, 8.8, 7.7, 6.2, 4.4, 2.7, 1.4, 1.0, 1.9, 3.1, 4.0, 4.7, 5.2, 5.4, 5.3, 4.9,
+          4.4, 3.7, 3.2, 2.8, 2.5, 2.3, 2.1, 1.9, 1.6, 1.2, 0.9, 0.6, 0.3, 0.2, 0.2, 0.4, 0.6, 0.9,
+          1.2, 1.4, 1.5, 1.5, 1.5, 1.4, 1.2, 1.1, 0.9, 0.8, 0.7, 0.8, 0.9, 1.1, 1.3, 1.6, 1.8, 1.9,
+          2.0, 2.0, 1.9, 1.9, 1.8, 1.7, 1.6, 1.5, 1.4, 1.4, 1.4, 1.5, 1.5, 1.5, 1.6, 1.5, 1.5, 1.5,
+          1.4, 1.4, 1.4, 1.4, 1.4, 1.5, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.0, 2.1, 2.1, 2.1, 2.1, 2.1,
+          2.1, 2.0, 2.0, 1.9, 1.8, 1.7, 1.7, 1.6, 1.5, 1.3, 1.1, 0.9, 0.7, 0.6, 0.6, 0.7, 0.8, 0.8,
+          0.7, 0.5, 0.8, 1.8, 3.3, 5.3, 7.8, 10.7, 13.7, 16.4, 17.9, 17.1, 13.5, 8.1, 3.2, 3.1, 5.1,
+          6.3, 6.8, 6.7, 6.1, 5.1, 3.9, 3.5, 6.3, 12.5, 22.1, 36.0, 54.0, 75.9, 101.6, 126.1, 141.7,
+          148.4, 149.7, 148.4, 145.1, 139.1, 127.8, 106.1, 70.3, 39.1, 22.2, 13.0, 7.5, 3.8, 1.4,
+          1.5, 3.2, 4.8, 6.4, 7.6, 8.2, 8.1, 7.0, 5.2, 4.0, 4.6, 5.6, 5.8, 5.2, 4.1, 2.8, 1.6, 0.5,
+          0.6, 1.2, 1.8, 2.3, 2.6, 2.7, 2.7, 2.6, 2.3, 2.0, 1.8, 1.5, 1.2, 0.9, 0.5, 0.0, 0.4, 0.7,
+          0.9, 0.9, 0.7, 0.5, 0.5, 0.7, 0.9, 1.0, 1.1, 1.0, 1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0,
+          2.1, 2.2, 2.2, 2.1, 2.0, 1.9, 1.8, 1.8, 1.7, 1.7, 1.7, 1.6, 1.6, 1.5, 1.5, 1.6, 1.7, 1.8,
+          1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.3, 2.2,
+          2.2, 2.1, 2.0, 1.9, 1.8, 1.8, 1.7, 1.7, 1.6, 1.6, 1.5, 1.5, 1.5, 1.4, 1.4, 1.4, 1.3, 1.3,
+          1.3, 1.2, 1.2, 1.1, 1.0, 1.0, 0.9, 0.8, 0.7, 0.7, 0.7, 0.6, 0.6, 0.6, 0.6, 0.5, 0.4, 0.4,
+          0.3, 0.3, 0.3, 0.4, 0.5, 0.5, 0.6, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.8, 0.8,
+          0.9, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9, 0.9, 0.8, 0.7, 0.6, 0.6, 0.6, 0.6, 0.6, 0.7, 0.8,
+          0.8, 0.9, 1.0, 1.1, 1.1, 1.2, 1.2, 1.2, 1.2, 1.2, 1.2, 1.2, 1.2, 1.2, 1.3, 1.4, 1.5, 1.6,
+          1.6, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.6, 1.6, 1.6, 1.6, 1.5, 1.5, 1.5, 1.5, 1.4, 1.4, 1.4,
+          1.5, 1.5, 1.5, 1.5, 1.6, 1.6, 1.6, 1.6, 1.6, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7,
+          1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.6, 1.6, 1.5, 1.5, 1.6, 1.6, 1.7, 1.9, 2.1, 2.3, 2.6, 3.0,
+          3.4, 3.9, 4.4, 4.9, 5.6, 6.3, 6.9, 7.6, 8.1, 8.6, 9.0, 9.3, 9.6, 9.9, 10.1, 10.3, 10.5,
+          10.6, 10.6, 10.6, 10.5, 10.5, 10.4, 10.3, 10.3, 10.3, 10.3, 10.3, 10.3, 10.3, 10.3, 10.3,
+          10.3, 10.3, 10.3, 10.3, 10.3, 10.3, 10.4, 10.4, 10.4, 10.4, 10.4, 10.4, 10.4, 10.3, 10.3,
+          10.3, 10.2, 10.1, 10.1, 10.0, 9.9, 9.9, 9.8, 9.8, 9.8, 9.8,
+        ],
+        gyr: [
+          6.2, 10.0, 8.7, 6.8, 6.1, 7.6, 5.6, 3.2, 5.1, 7.6, 6.6, 3.9, 2.3, 1.6, 0.8, 2.6, 2.5, 2.6,
+          4.9, 4.9, 4.6, 6.2, 7.2, 7.2, 7.6, 9.0, 11.3, 14.0, 15.1, 15.4, 15.3, 14.8, 13.1, 11.9,
+          10.7, 9.6, 8.0, 6.4, 5.6, 4.8, 3.8, 2.9, 2.6, 2.8, 2.9, 2.9, 3.1, 3.3, 3.4, 3.9, 4.0, 4.0,
+          4.2, 4.5, 4.6, 4.6, 4.7, 4.9, 5.0, 5.1, 4.9, 4.7, 4.5, 4.1, 4.1, 3.4, 2.9, 2.5, 1.8, 2.0,
+          2.2, 1.7, 1.8, 2.4, 2.4, 2.4, 3.1, 4.3, 4.3, 4.9, 5.8, 4.9, 5.2, 4.2, 3.4, 3.7, 3.0, 3.9,
+          4.5, 4.4, 5.3, 5.5, 4.3, 5.7, 8.6, 11.0, 11.5, 12.0, 11.6, 11.6, 13.4, 16.6, 19.1, 19.8,
+          23.2, 27.0, 29.8, 30.0, 26.5, 27.5, 42.5, 49.1, 37.8, 35.3, 42.7, 34.3, 18.5, 75.6, 83.1,
+          73.1, 58.4, 49.5, 30.5, 48.9, 71.2, 56.7, 69.3, 95.1, 85.4, 45.3, 26.8, 49.5, 64.8, 27.5,
+          31.3, 10.0, 13.0, 11.3, 7.1, 6.3, 10.4, 9.5, 7.0, 5.5, 4.5, 7.1, 10.4, 14.1, 44.0, 45.6,
+          89.0, 42.6, 145.2, 100.6, 53.6, 14.3, 57.2, 114.2, 76.8, 37.8, 27.1, 23.1, 42.2, 35.4,
+          34.1, 30.8, 17.1, 22.5, 29.7, 25.5, 13.2, 11.8, 15.9, 18.6, 13.3, 15.3, 17.2, 16.5, 16.5,
+          15.7, 15.7, 17.1, 18.6, 20.1, 18.5, 16.2, 11.6, 9.4, 11.3, 12.2, 9.3, 5.5, 7.7, 8.3, 8.7,
+          8.0, 8.1, 7.5, 4.4, 2.2, 2.1, 3.7, 5.0, 6.0, 5.1, 6.4, 5.6, 3.5, 2.2, 3.0, 5.0, 6.6, 6.8,
+          6.7, 7.1, 7.5, 7.0, 5.6, 3.7, 3.2, 4.2, 4.8, 5.0, 5.3, 5.1, 5.4, 5.9, 5.5, 4.6, 3.6, 3.3,
+          2.5, 2.5, 2.5, 1.9, 2.4, 3.0, 3.5, 3.8, 4.1, 4.7, 4.5, 4.7, 5.1, 5.3, 5.1, 4.9, 5.2, 5.8,
+          6.4, 6.4, 6.8, 8.0, 8.6, 8.5, 8.6, 7.3, 5.9, 6.4, 7.8, 8.5, 9.0, 10.2, 12.1, 11.9, 13.1,
+          14.3, 11.3, 12.7, 17.2, 23.0, 31.6, 44.9, 59.8, 60.2, 40.0, 24.3, 6.4, 22.9, 69.2, 116.1,
+          103.0, 86.1, 33.6, 50.1, 80.7, 114.1, 124.7, 91.8, 20.5, 112.9, 53.0, 49.5, 34.8, 47.3,
+          26.0, 32.4, 30.4, 22.1, 9.0, 6.6, 13.8, 19.1, 14.5, 5.7, 11.5, 15.3, 47.1, 77.2, 127.9,
+          40.3, 189.5, 101.2, 67.0, 33.9, 50.9, 73.3, 72.4, 39.0, 22.0, 11.8, 24.7, 20.7, 17.6,
+          21.1, 24.7, 7.1, 22.4, 24.3, 13.1, 11.6, 17.0, 15.0, 13.4, 14.4, 13.5, 11.1, 8.5, 5.6,
+          5.6, 3.0, 3.4, 1.8, 3.3, 7.3, 10.3, 10.7, 8.8, 9.3, 8.3, 6.8, 5.8, 7.3, 6.4, 4.3, 2.1,
+          2.2, 0.8, 2.8, 3.9, 4.8, 4.4, 1.9, 3.2, 3.8, 4.6, 5.7, 6.1, 6.2, 6.7, 6.6, 6.4, 5.8, 4.9,
+          4.6, 4.6, 4.5, 4.4, 4.1, 3.6, 3.6, 4.3, 4.9, 4.3, 3.3, 2.8, 2.5, 1.0, 1.0, 2.5, 2.1, 1.1,
+          1.3, 3.0, 4.1, 3.9, 4.0, 5.0, 5.7, 5.8, 5.9, 6.1, 6.1, 5.9, 5.6, 5.2, 5.6, 5.8, 5.3, 5.2,
+          5.0, 5.0, 4.9, 4.7, 4.8, 4.3, 4.6, 5.2, 5.5, 5.8, 4.4, 3.9, 3.8, 3.8, 4.3, 4.4, 4.6, 4.6,
+          4.4, 4.2, 4.1, 3.9, 3.9, 3.7, 3.3, 2.8, 2.8, 2.9, 2.9, 2.2, 1.5, 1.7, 2.1, 2.2, 1.8, 1.7,
+          1.8, 2.5, 2.6, 2.4, 2.2, 2.2, 2.7, 3.4, 3.3, 3.1, 3.1, 3.3, 3.7, 4.0, 4.9, 5.8, 5.9, 5.6,
+          5.8, 5.8, 5.1, 4.7, 4.2, 3.9, 3.8, 3.7, 3.8, 3.9, 4.0, 4.0, 3.5, 3.1, 3.0, 2.8, 2.5, 2.8,
+          2.7, 2.4, 2.7, 3.6, 3.8, 3.7, 3.9, 4.1, 4.0, 3.8, 3.4, 3.4, 3.3, 3.3, 3.1, 3.1, 3.1, 3.0,
+          2.9, 2.9, 2.9, 3.3, 3.3, 3.0, 3.0, 3.2, 3.2, 3.4, 3.6, 3.8, 3.8, 3.7, 3.6, 4.1, 4.3, 4.6,
+          4.9, 4.5, 5.1, 5.5, 5.0, 4.4, 4.1, 3.8, 3.4, 3.8, 4.2, 4.6, 5.2, 6.4, 7.1, 7.8, 7.7, 7.9,
+          8.8, 7.3, 8.0, 12.9, 17.1, 15.8, 24.7, 29.5, 28.8, 31.7, 29.7, 26.2, 24.6, 18.9, 17.6,
+          17.3, 15.1, 10.7, 9.7, 10.0, 8.9, 9.4, 8.7, 7.0, 7.1, 6.8, 5.5, 5.5, 6.1, 6.2, 5.4, 4.6,
+          4.2, 4.4, 4.3, 5.0, 5.9, 5.8, 5.3, 5.9, 6.9, 6.4, 5.9, 6.1, 5.8, 5.0, 4.5, 4.7, 4.9, 4.6,
+          4.8, 4.7, 4.9, 5.0, 4.8, 4.6, 4.4, 4.6, 4.7, 4.8, 4.2, 3.9, 3.8, 4.1,
+        ],
+      },
+      {
+        file: "D11_SA06_R01.txt",
+        code: "D11",
+        activity: "Try to get up, collapse into chair",
+        t: [
+          0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22, 0.24, 0.26, 0.28,
+          0.3, 0.32, 0.34, 0.36, 0.38, 0.4, 0.42, 0.44, 0.46, 0.48, 0.5, 0.52, 0.54, 0.56, 0.58,
+          0.6, 0.62, 0.64, 0.66, 0.68, 0.7, 0.72, 0.74, 0.76, 0.78, 0.8, 0.82, 0.84, 0.86, 0.88,
+          0.9, 0.92, 0.94, 0.96, 0.98, 1.0, 1.02, 1.04, 1.06, 1.08, 1.1, 1.12, 1.14, 1.16, 1.18,
+          1.2, 1.22, 1.24, 1.26, 1.28, 1.3, 1.32, 1.34, 1.36, 1.38, 1.4, 1.42, 1.44, 1.46, 1.48,
+          1.5, 1.52, 1.54, 1.56, 1.58, 1.6, 1.62, 1.64, 1.66, 1.68, 1.7, 1.72, 1.74, 1.76, 1.78,
+          1.8, 1.82, 1.84, 1.86, 1.88, 1.9, 1.92, 1.94, 1.96, 1.98, 2.0, 2.02, 2.04, 2.06, 2.08,
+          2.1, 2.12, 2.14, 2.16, 2.18, 2.2, 2.22, 2.24, 2.26, 2.28, 2.3, 2.32, 2.34, 2.36, 2.38,
+          2.4, 2.42, 2.44, 2.46, 2.48, 2.5, 2.52, 2.54, 2.56, 2.58, 2.6, 2.62, 2.64, 2.66, 2.68,
+          2.7, 2.72, 2.74, 2.76, 2.78, 2.8, 2.82, 2.84, 2.86, 2.88, 2.9, 2.92, 2.94, 2.96, 2.98,
+          3.0, 3.02, 3.04, 3.06, 3.08, 3.1, 3.12, 3.14, 3.16, 3.18, 3.2, 3.22, 3.24, 3.26, 3.28,
+          3.3, 3.32, 3.34, 3.36, 3.38, 3.4, 3.42, 3.44, 3.46, 3.48, 3.5, 3.52, 3.54, 3.56, 3.58,
+          3.6, 3.62, 3.64, 3.66, 3.68, 3.7, 3.72, 3.74, 3.76, 3.78, 3.8, 3.82, 3.84, 3.86, 3.88,
+          3.9, 3.92, 3.94, 3.96, 3.98, 4.0, 4.02, 4.04, 4.06, 4.08, 4.1, 4.12, 4.14, 4.16, 4.18,
+          4.2, 4.22, 4.24, 4.26, 4.28, 4.3, 4.32, 4.34, 4.36, 4.38, 4.4, 4.42, 4.44, 4.46, 4.48,
+          4.5, 4.52, 4.54, 4.56, 4.58, 4.6, 4.62, 4.64, 4.66, 4.68, 4.7, 4.72, 4.74, 4.76, 4.78,
+          4.8, 4.82, 4.84, 4.86, 4.88, 4.9, 4.92, 4.94, 4.96, 4.98, 5.0, 5.02, 5.04, 5.06, 5.08,
+          5.1, 5.12, 5.14, 5.16, 5.18, 5.2, 5.22, 5.24, 5.26, 5.28, 5.3, 5.32, 5.34, 5.36, 5.38,
+          5.4, 5.42, 5.44, 5.46, 5.48, 5.5, 5.52, 5.54, 5.56, 5.58, 5.6, 5.62, 5.64, 5.66, 5.68,
+          5.7, 5.72, 5.74, 5.76, 5.78, 5.8, 5.82, 5.84, 5.86, 5.88, 5.9, 5.92, 5.94, 5.96, 5.98,
+          6.0, 6.02, 6.04, 6.06, 6.08, 6.1, 6.12, 6.14, 6.16, 6.18, 6.2, 6.22, 6.24, 6.26, 6.28,
+          6.3, 6.32, 6.34, 6.36, 6.38, 6.4, 6.42, 6.44, 6.46, 6.48, 6.5, 6.52, 6.54, 6.56, 6.58,
+          6.6, 6.62, 6.64, 6.66, 6.68, 6.7, 6.72, 6.74, 6.76, 6.78, 6.8, 6.82, 6.84, 6.86, 6.88,
+          6.9, 6.92, 6.94, 6.96, 6.98, 7.0, 7.02, 7.04, 7.06, 7.08, 7.1, 7.12, 7.14, 7.16, 7.18,
+          7.2, 7.22, 7.24, 7.26, 7.28, 7.3, 7.32, 7.34, 7.36, 7.38, 7.4, 7.42, 7.44, 7.46, 7.48,
+          7.5, 7.52, 7.54, 7.56, 7.58, 7.6, 7.62, 7.64, 7.66, 7.68, 7.7, 7.72, 7.74, 7.76, 7.78,
+          7.8, 7.82, 7.84, 7.86, 7.88, 7.9, 7.92, 7.94, 7.96, 7.98, 8.0, 8.02, 8.04, 8.06, 8.08,
+          8.1, 8.12, 8.14, 8.16, 8.18, 8.2, 8.22, 8.24, 8.26, 8.28, 8.3, 8.32, 8.34, 8.36, 8.38,
+          8.4, 8.42, 8.44, 8.46, 8.48, 8.5, 8.52, 8.54, 8.56, 8.58, 8.6, 8.62, 8.64, 8.66, 8.68,
+          8.7, 8.72, 8.74, 8.76, 8.78, 8.8, 8.82, 8.84, 8.86, 8.88, 8.9, 8.92, 8.94, 8.96, 8.98,
+          9.0, 9.02, 9.04, 9.06, 9.08, 9.1, 9.12, 9.14, 9.16, 9.18, 9.2, 9.22, 9.24, 9.26, 9.28,
+          9.3, 9.32, 9.34, 9.36, 9.38, 9.4, 9.42, 9.44, 9.46, 9.48, 9.5, 9.52, 9.54, 9.56, 9.58,
+          9.6, 9.62, 9.64, 9.66, 9.68, 9.7, 9.72, 9.74, 9.76, 9.78, 9.8, 9.82, 9.84, 9.86, 9.88,
+          9.9, 9.92, 9.94, 9.96, 9.98, 10.0, 10.02, 10.04, 10.06, 10.08, 10.1, 10.12, 10.14, 10.16,
+          10.18, 10.2, 10.22, 10.24, 10.26, 10.28, 10.3, 10.32, 10.34, 10.36, 10.38, 10.4, 10.42,
+          10.44, 10.46, 10.48, 10.5, 10.52, 10.54, 10.56, 10.58, 10.6, 10.62, 10.64, 10.66, 10.68,
+          10.7, 10.72, 10.74, 10.76, 10.78, 10.8, 10.82, 10.84, 10.86, 10.88, 10.9, 10.92, 10.94,
+          10.96, 10.98, 11.0, 11.02, 11.04, 11.06, 11.08, 11.1, 11.12, 11.14, 11.16, 11.18, 11.2,
+          11.22, 11.24, 11.26, 11.28, 11.3, 11.32, 11.34, 11.36, 11.38, 11.4, 11.42, 11.44, 11.46,
+          11.48, 11.5, 11.52, 11.54, 11.56, 11.58, 11.6, 11.62, 11.64, 11.66, 11.68, 11.7, 11.72,
+          11.74, 11.76, 11.78, 11.8, 11.82, 11.84, 11.86, 11.88, 11.9, 11.92, 11.94, 11.96, 11.98,
+        ],
+        smv: [
+          0.604, 1.047, 0.93, 0.998, 0.923, 0.984, 0.97, 0.981, 0.967, 0.983, 0.981, 0.968, 0.972,
+          0.981, 0.98, 0.979, 0.985, 0.981, 0.974, 0.976, 0.973, 0.979, 0.983, 0.981, 0.978, 0.989,
+          0.986, 0.972, 0.976, 0.983, 0.98, 0.984, 0.977, 0.981, 0.973, 0.978, 0.973, 0.978, 0.987,
+          0.983, 0.978, 0.98, 0.981, 0.981, 0.984, 0.967, 0.97, 0.966, 0.971, 0.986, 0.988, 0.983,
+          0.973, 0.971, 0.99, 0.976, 0.971, 0.975, 0.971, 0.98, 0.985, 0.99, 0.976, 0.976, 0.98,
+          0.976, 0.977, 0.979, 0.973, 0.975, 0.976, 0.974, 0.976, 0.975, 0.977, 0.976, 0.971, 0.971,
+          0.969, 0.98, 0.966, 0.97, 0.971, 0.961, 0.976, 0.977, 0.976, 0.977, 0.975, 0.978, 0.957,
+          0.98, 0.976, 0.98, 0.979, 0.968, 0.976, 0.973, 0.974, 0.979, 0.969, 0.969, 0.955, 0.968,
+          0.971, 0.962, 0.963, 0.962, 0.97, 0.97, 0.964, 0.981, 0.966, 0.95, 0.97, 0.951, 0.968,
+          0.975, 0.981, 0.979, 0.956, 0.961, 0.97, 0.983, 0.976, 0.964, 0.963, 0.967, 0.967, 0.961,
+          0.97, 0.961, 0.953, 0.964, 0.973, 0.977, 0.981, 0.975, 0.974, 0.979, 0.974, 0.981, 0.973,
+          0.958, 0.98, 0.97, 0.966, 0.968, 0.991, 0.985, 0.973, 0.978, 0.968, 0.974, 0.981, 0.977,
+          0.97, 0.972, 0.973, 0.971, 0.992, 1.01, 1.001, 0.953, 0.929, 0.949, 0.977, 0.989, 0.985,
+          0.968, 0.968, 0.971, 0.985, 0.977, 0.972, 0.954, 0.965, 0.967, 0.98, 0.982, 0.969, 0.982,
+          0.961, 0.975, 0.991, 0.981, 0.97, 0.968, 0.977, 0.976, 0.985, 0.974, 0.973, 0.974, 0.976,
+          0.976, 0.984, 0.978, 0.974, 0.977, 0.981, 0.974, 0.981, 0.98, 0.983, 0.981, 0.973, 0.969,
+          0.971, 0.99, 0.983, 0.978, 0.967, 0.963, 0.978, 0.98, 0.978, 0.975, 0.965, 0.971, 0.972,
+          0.981, 0.974, 0.967, 0.967, 0.971, 0.973, 0.971, 0.976, 0.974, 0.966, 0.976, 0.98, 0.97,
+          0.975, 0.966, 0.97, 0.97, 0.957, 0.982, 0.982, 0.976, 0.973, 0.956, 0.967, 0.977, 0.967,
+          0.964, 0.969, 0.969, 0.971, 0.983, 0.989, 0.966, 0.978, 0.973, 0.969, 0.97, 0.967, 0.97,
+          0.968, 0.972, 0.97, 0.966, 0.974, 0.958, 0.962, 0.975, 0.968, 0.965, 0.973, 0.974, 0.976,
+          0.958, 0.95, 0.966, 0.955, 0.957, 0.964, 0.967, 0.951, 0.932, 0.948, 0.974, 0.985, 0.962,
+          0.931, 0.942, 0.966, 0.99, 0.995, 0.938, 0.855, 0.856, 0.955, 1.033, 1.041, 1.089, 1.33,
+          1.481, 1.385, 1.332, 1.291, 1.279, 1.273, 1.197, 1.105, 1.029, 1.002, 1.017, 0.984, 0.945,
+          0.913, 0.904, 0.906, 0.934, 0.942, 0.932, 0.927, 0.916, 0.885, 0.837, 0.827, 0.847, 0.846,
+          0.851, 0.854, 0.868, 0.876, 0.878, 0.866, 0.904, 0.987, 1.031, 1.015, 0.94, 0.897, 0.893,
+          0.908, 0.88, 0.799, 0.732, 0.738, 0.817, 0.902, 0.988, 1.063, 1.185, 1.897, 2.868, 2.413,
+          1.871, 0.71, 0.8, 0.164, 1.256, 1.614, 1.284, 0.746, 0.652, 0.813, 0.992, 1.065, 0.959,
+          0.833, 0.865, 0.939, 0.961, 0.979, 0.941, 0.898, 0.904, 0.934, 0.94, 0.934, 0.928, 0.939,
+          0.949, 0.966, 0.967, 0.934, 0.908, 0.878, 0.917, 0.974, 0.987, 0.967, 0.96, 0.953, 0.944,
+          0.963, 0.961, 0.966, 0.971, 0.962, 0.962, 0.971, 0.962, 0.948, 0.949, 0.949, 0.957, 0.969,
+          0.96, 0.969, 0.978, 0.973, 0.969, 0.96, 0.969, 0.97, 0.965, 0.967, 0.969, 0.974, 0.979,
+          0.972, 0.978, 0.98, 0.98, 0.981, 0.962, 0.969, 0.979, 0.978, 0.972, 0.981, 0.991, 0.978,
+          0.978, 0.976, 0.977, 0.979, 0.982, 0.98, 0.968, 0.983, 0.984, 0.983, 0.973, 0.982, 0.972,
+          0.974, 0.978, 0.977, 0.985, 0.976, 0.977, 0.981, 0.978, 0.972, 0.979, 0.982, 0.98, 0.982,
+          0.982, 0.971, 0.984, 0.992, 0.983, 0.977, 0.976, 0.977, 0.976, 0.973, 0.972, 0.964, 0.976,
+          0.981, 0.982, 0.979, 0.968, 0.965, 0.973, 0.981, 0.973, 0.977, 0.977, 0.968, 0.98, 0.972,
+          0.984, 0.98, 0.972, 0.984, 0.97, 0.968, 0.976, 0.989, 0.98, 0.97, 0.973, 0.977, 0.978,
+          0.974, 0.975, 0.969, 0.971, 0.978, 0.964, 0.978, 0.979, 0.976, 0.973, 0.967, 0.974, 0.977,
+          0.97, 0.978, 0.978, 0.974, 0.977, 0.974, 0.97, 0.976, 0.963, 0.984, 0.968, 0.972, 0.976,
+          0.989, 0.983, 0.969, 0.95, 0.961, 0.981, 0.964, 0.974, 0.973, 0.963, 0.967, 0.976, 0.971,
+          0.976, 0.961, 0.964, 0.975, 0.981, 0.967, 0.962, 0.971, 0.978, 0.972, 0.973, 0.975, 0.973,
+          0.971, 0.976, 0.958, 0.977, 0.977, 0.966, 0.962, 0.982, 0.985, 0.978, 0.952, 0.964, 0.985,
+          0.971, 0.971, 0.969, 0.965, 0.979, 0.972, 0.978, 0.968, 0.982, 0.974, 0.973, 0.966, 0.979,
+          0.976, 0.973, 0.964, 0.979, 0.982, 0.974, 0.974, 0.968, 0.968, 0.976, 0.966, 0.978, 0.977,
+          0.964, 0.968, 0.977, 0.976, 0.979, 0.966, 0.964, 0.979, 0.98, 0.964, 0.979, 0.959, 0.992,
+          0.933, 1.049,
+        ],
+        tilt: [
+          1.5, 1.5, 1.5, 1.4, 1.3, 1.2, 1.1, 0.9, 0.8, 0.7, 0.6, 0.6, 0.6, 0.5, 0.5, 0.5, 0.4, 0.4,
+          0.3, 0.2, 0.2, 0.2, 0.2, 0.3, 0.4, 0.5, 0.5, 0.6, 0.6, 0.6, 0.7, 0.7, 0.7, 0.7, 0.8, 0.8,
+          0.8, 0.8, 0.8, 0.7, 0.7, 0.7, 0.6, 0.5, 0.5, 0.4, 0.4, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3,
+          0.4, 0.4, 0.5, 0.5, 0.6, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9,
+          1.9, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8,
+          2.8, 2.9, 3.0, 3.0, 3.1, 3.1, 3.1, 3.1, 3.1, 3.1, 3.1, 3.0, 3.0, 3.0, 3.0, 3.0, 3.1, 3.2,
+          3.3, 3.3, 3.4, 3.5, 3.5, 3.6, 3.6, 3.6, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.7, 3.8, 3.8,
+          3.8, 3.8, 3.8, 3.8, 3.8, 3.7, 3.7, 3.7, 3.6, 3.4, 3.3, 3.1, 3.0, 2.8, 2.7, 2.5, 2.4, 2.3,
+          2.3, 2.2, 2.2, 2.1, 2.1, 2.0, 1.9, 1.8, 1.7, 1.5, 1.3, 1.2, 1.1, 1.0, 0.9, 0.9, 1.0, 1.1,
+          1.2, 1.3, 1.4, 1.4, 1.3, 1.3, 1.2, 1.1, 1.0, 1.0, 0.9, 0.9, 0.9, 0.9, 0.9, 1.0, 1.0, 1.0,
+          1.0, 1.0, 0.9, 0.9, 0.8, 0.7, 0.7, 0.6, 0.6, 0.6, 0.6, 0.7, 0.7, 0.8, 0.8, 0.8, 0.9, 0.9,
+          0.9, 1.0, 1.0, 1.1, 1.1, 1.2, 1.4, 1.5, 1.6, 1.7, 1.7, 1.8, 1.8, 1.8, 1.8, 1.9, 1.9, 2.0,
+          2.0, 2.1, 2.1, 2.2, 2.2, 2.3, 2.4, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 3.0, 3.0, 3.0, 3.0, 3.0,
+          3.0, 3.0, 3.0, 3.1, 3.1, 3.1, 3.1, 3.1, 3.2, 3.2, 3.2, 3.2, 3.2, 3.3, 3.4, 3.5, 3.6, 3.6,
+          3.7, 3.7, 3.6, 3.6, 3.5, 3.4, 3.3, 3.3, 3.2, 3.2, 3.3, 3.3, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8,
+          3.9, 3.9, 4.0, 4.1, 4.1, 4.1, 4.1, 4.0, 3.8, 3.6, 3.3, 3.0, 2.6, 2.2, 1.8, 1.5, 1.4, 1.4,
+          1.4, 1.3, 1.0, 0.5, 0.1, 0.4, 0.5, 0.6, 1.8, 3.8, 6.2, 9.0, 11.8, 14.5, 17.0, 19.2, 21.2,
+          22.9, 24.4, 25.8, 27.1, 28.3, 29.5, 30.6, 31.6, 32.5, 33.3, 34.1, 34.7, 35.3, 35.9, 36.4,
+          36.8, 37.3, 37.6, 37.8, 37.8, 37.7, 37.4, 37.0, 36.5, 35.9, 35.2, 34.5, 33.9, 33.3, 32.9,
+          32.6, 32.4, 32.0, 31.3, 30.1, 28.3, 25.6, 22.0, 17.8, 13.4, 8.9, 4.9, 1.5, 1.4, 3.6, 5.4,
+          7.1, 8.8, 10.4, 11.7, 12.8, 14.1, 15.4, 17.0, 18.5, 19.7, 20.6, 21.2, 21.6, 22.0, 22.3,
+          22.5, 22.7, 22.8, 22.9, 22.8, 22.6, 22.3, 21.8, 21.1, 20.4, 19.6, 18.8, 17.9, 16.9, 15.8,
+          14.6, 13.4, 12.3, 11.4, 10.9, 10.8, 10.9, 11.3, 11.8, 12.2, 12.5, 12.6, 12.5, 12.2, 11.7,
+          11.0, 10.2, 9.5, 8.8, 8.3, 7.8, 7.5, 7.2, 7.0, 6.8, 6.7, 6.7, 6.6, 6.5, 6.4, 6.2, 6.0,
+          5.8, 5.6, 5.3, 5.0, 4.7, 4.3, 4.0, 3.7, 3.3, 3.0, 2.6, 2.3, 2.0, 1.8, 1.6, 1.5, 1.4, 1.3,
+          1.2, 1.2, 1.1, 1.0, 1.0, 0.9, 0.8, 0.7, 0.6, 0.6, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.4, 0.4,
+          0.3, 0.3, 0.3, 0.3, 0.4, 0.4, 0.5, 0.6, 0.6, 0.6, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7,
+          0.7, 0.8, 0.8, 0.8, 0.8, 0.8, 0.9, 0.9, 0.8, 0.8, 0.7, 0.7, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6,
+          0.7, 0.8, 0.8, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.1, 1.1, 1.2, 1.3, 1.3,
+          1.4, 1.5, 1.5, 1.5, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.7, 1.6,
+          1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.6, 1.7, 1.7, 1.8, 1.8, 1.9, 1.9, 2.0, 2.0,
+          2.0, 2.1, 2.1, 2.1, 2.1, 2.2, 2.2, 2.3, 2.3, 2.4, 2.4, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5,
+          2.5, 2.5, 2.5, 2.5, 2.5, 2.6, 2.6, 2.6, 2.6, 2.7, 2.7, 2.7, 2.7, 2.7, 2.7, 2.7, 2.6, 2.6,
+          2.6, 2.6, 2.6, 2.6, 2.7, 2.7, 2.7, 2.8, 2.8, 2.9, 2.9, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+          2.9, 2.9, 2.8, 2.8, 2.8, 2.8, 2.8,
+        ],
+        gyr: [
+          3.2, 6.2, 5.6, 5.4, 5.4, 6.3, 6.3, 5.8, 5.1, 5.3, 6.0, 6.4, 7.1, 7.9, 7.7, 6.7, 6.1, 6.5,
+          6.2, 6.7, 7.4, 6.6, 5.0, 4.6, 5.1, 5.0, 3.9, 3.3, 3.0, 2.9, 3.0, 3.6, 4.0, 3.9, 3.5, 3.5,
+          3.9, 4.1, 4.1, 3.9, 3.6, 3.5, 3.7, 3.9, 4.2, 4.5, 4.0, 3.7, 3.6, 4.1, 4.0, 3.7, 3.3, 3.0,
+          3.5, 4.7, 6.3, 5.9, 5.5, 5.8, 6.4, 7.0, 6.4, 5.5, 5.7, 5.8, 5.1, 5.1, 4.8, 4.5, 4.6, 4.4,
+          4.2, 3.9, 3.6, 3.4, 3.7, 3.8, 3.7, 3.6, 3.9, 4.2, 3.7, 3.5, 3.6, 3.2, 3.4, 3.2, 3.9, 3.9,
+          3.9, 4.2, 3.9, 3.6, 3.3, 3.3, 3.2, 3.4, 3.4, 3.5, 3.4, 3.2, 3.3, 3.7, 4.2, 4.0, 3.7, 3.7,
+          3.3, 2.6, 2.6, 2.8, 2.8, 2.4, 1.7, 2.0, 2.4, 2.9, 3.3, 3.5, 3.6, 3.7, 4.7, 5.4, 5.7, 5.4,
+          5.1, 5.0, 5.3, 5.6, 5.3, 4.9, 5.7, 7.3, 8.0, 7.8, 6.9, 6.2, 5.8, 5.5, 5.5, 5.5, 5.4, 5.5,
+          5.1, 4.9, 5.2, 5.1, 5.6, 6.4, 5.8, 4.2, 4.2, 5.0, 5.1, 4.8, 4.4, 3.9, 3.8, 4.0, 3.8, 1.5,
+          4.1, 6.0, 3.9, 3.3, 4.7, 4.2, 2.9, 2.9, 3.0, 3.7, 3.8, 3.2, 2.7, 2.8, 3.2, 3.4, 3.6, 3.8,
+          3.2, 3.1, 2.8, 3.5, 3.8, 3.7, 3.5, 3.6, 3.7, 3.9, 4.2, 4.1, 3.9, 3.9, 3.9, 3.9, 3.8, 3.8,
+          3.8, 3.7, 3.9, 3.8, 3.5, 4.1, 4.8, 5.3, 5.0, 5.2, 5.1, 4.7, 5.3, 6.5, 5.8, 4.6, 4.5, 4.8,
+          4.9, 4.5, 4.3, 4.1, 3.8, 3.9, 4.0, 3.9, 3.9, 3.9, 3.9, 4.0, 4.3, 4.4, 4.3, 4.1, 3.9, 4.0,
+          4.2, 4.1, 3.8, 3.7, 3.5, 3.4, 3.7, 3.7, 4.1, 3.7, 3.9, 4.2, 4.2, 3.7, 3.5, 3.2, 3.4, 3.5,
+          3.3, 3.3, 3.3, 3.5, 3.6, 3.6, 3.4, 3.4, 3.5, 3.7, 4.0, 4.0, 3.8, 3.7, 3.8, 3.8, 3.9, 3.6,
+          2.9, 3.1, 3.6, 3.5, 2.5, 5.2, 6.5, 7.1, 9.7, 10.8, 9.7, 10.8, 14.7, 18.5, 19.7, 18.6,
+          22.6, 29.4, 35.7, 41.1, 42.7, 36.2, 33.7, 46.8, 61.8, 66.8, 69.5, 88.3, 115.0, 110.7,
+          86.3, 64.1, 47.7, 48.8, 51.5, 38.0, 22.5, 16.2, 20.4, 25.1, 15.8, 3.9, 5.1, 8.8, 6.9, 4.4,
+          1.8, 1.9, 5.4, 7.7, 10.0, 11.0, 7.6, 6.1, 6.7, 7.8, 8.9, 8.7, 12.2, 14.6, 12.7, 9.2, 11.3,
+          18.9, 29.1, 37.9, 37.5, 33.6, 35.5, 45.8, 56.6, 61.4, 59.1, 54.9, 56.2, 72.2, 95.3, 100.6,
+          107.3, 109.9, 41.1, 83.1, 173.3, 87.0, 29.8, 33.5, 36.0, 78.4, 86.5, 57.2, 38.3, 22.6,
+          19.7, 22.9, 18.7, 11.4, 7.5, 8.7, 11.6, 14.8, 15.0, 10.1, 5.3, 4.9, 7.0, 9.3, 9.4, 7.7,
+          6.2, 6.7, 8.6, 14.0, 18.9, 24.8, 26.7, 20.7, 17.2, 16.3, 16.2, 15.5, 14.0, 13.6, 12.6,
+          12.2, 12.1, 12.0, 12.6, 13.3, 13.3, 14.2, 16.5, 18.3, 18.4, 18.8, 19.2, 18.1, 15.3, 12.6,
+          12.1, 13.0, 12.9, 12.1, 13.3, 14.5, 13.6, 13.4, 12.8, 12.7, 12.4, 10.9, 9.9, 9.8, 10.1,
+          10.3, 10.4, 9.1, 9.3, 9.0, 6.4, 5.6, 7.0, 7.4, 7.1, 7.3, 7.3, 7.9, 7.7, 6.4, 5.4, 4.9,
+          4.8, 5.2, 5.8, 5.6, 5.4, 4.7, 4.2, 4.5, 4.5, 4.0, 3.4, 3.2, 3.2, 3.7, 3.5, 3.6, 3.9, 4.1,
+          3.8, 3.4, 4.0, 4.3, 4.5, 4.2, 3.6, 3.3, 3.5, 3.6, 3.7, 3.7, 3.3, 2.9, 3.2, 3.5, 3.8, 3.6,
+          3.3, 3.2, 3.4, 3.4, 3.4, 3.5, 3.6, 3.8, 3.7, 3.9, 3.9, 3.7, 3.7, 3.3, 3.6, 3.1, 3.5, 4.3,
+          4.6, 4.0, 3.6, 3.8, 4.4, 4.4, 4.1, 3.7, 3.7, 3.7, 3.7, 3.9, 4.0, 3.6, 3.7, 3.8, 3.8, 3.8,
+          3.6, 3.4, 3.4, 3.5, 3.5, 3.7, 3.6, 3.6, 4.3, 3.6, 4.1, 3.3, 3.7, 3.7, 3.6, 3.2, 3.0, 3.2,
+          3.4, 3.6, 3.6, 3.5, 3.5, 3.4, 3.6, 3.7, 3.9, 3.7, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6, 3.5, 3.4,
+          3.5, 3.4, 3.5, 3.6, 3.3, 3.6, 3.9, 4.1, 3.7, 3.5, 3.7, 3.9, 3.5, 3.4, 3.4, 3.5, 3.3, 3.5,
+          3.8, 3.4, 3.3, 3.6, 3.8, 3.8, 3.4, 3.5, 3.6, 3.7, 3.6, 3.5, 3.6, 3.4, 3.4, 3.4, 3.4, 3.4,
+          3.4, 3.6, 3.4, 3.5, 4.0, 3.6, 3.7, 3.4, 3.7, 3.8, 3.6, 3.5, 3.4, 3.8, 3.5, 4.0,
+        ],
+      },
+    ],
+    posture_hist: {
+      edges: [
+        0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110,
+        115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 165, 170, 175, 180,
+      ],
+      adl: [
+        1705, 652, 193, 67, 28, 24, 11, 13, 8, 4, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ],
+      fall: [
+        0, 0, 1, 2, 0, 1, 0, 2, 1, 1, 1, 2, 12, 18, 37, 79, 161, 338, 461, 340, 162, 90, 31, 26, 17,
+        9, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+      ],
+    },
+    activity_box: [
+      {
+        code: "F01",
+        activity: "Fwd fall walking (slip)",
+        is_fall: true,
+        n: 119,
+        p5: 3.87,
+        p25: 5.99,
+        p50: 10.03,
+        p75: 15.21,
+        p95: 22.22,
+        mx: 24.8,
+        tilt: 95.5,
+        gyr: 510.0,
+      },
+      {
+        code: "F05",
+        activity: "Fwd fall jogging (trip)",
+        is_fall: true,
+        n: 120,
+        p5: 4.79,
+        p25: 7.4,
+        p50: 9.87,
+        p75: 14.23,
+        p95: 19.69,
+        mx: 26.38,
+        tilt: 91.5,
+        gyr: 520.0,
+      },
+      {
+        code: "F04",
+        activity: "Fwd fall walking (trip)",
+        is_fall: true,
+        n: 120,
+        p5: 4.2,
+        p25: 6.18,
+        p50: 8.67,
+        p75: 12.74,
+        p95: 18.1,
+        mx: 23.24,
+        tilt: 91.9,
+        gyr: 485.0,
+      },
+      {
+        code: "F02",
+        activity: "Bwd fall walking (slip)",
+        is_fall: true,
+        n: 120,
+        p5: 4.31,
+        p25: 5.73,
+        p50: 8.26,
+        p75: 11.1,
+        p95: 15.13,
+        mx: 19.63,
+        tilt: 93.6,
+        gyr: 364.0,
+      },
+      {
+        code: "F03",
+        activity: "Lateral fall walking (slip)",
+        is_fall: true,
+        n: 120,
+        p5: 3.44,
+        p25: 5.31,
+        p50: 8.19,
+        p75: 11.91,
+        p95: 18.3,
+        mx: 21.63,
+        tilt: 93.0,
+        gyr: 414.0,
+      },
+      {
+        code: "F09",
+        activity: "Lateral fall getting up",
+        is_fall: true,
+        n: 120,
+        p5: 3.16,
+        p25: 4.37,
+        p50: 6.07,
+        p75: 8.22,
+        p95: 12.82,
+        mx: 16.77,
+        tilt: 93.6,
+        gyr: 408.0,
+      },
+      {
+        code: "F06",
+        activity: "Vertical fall walking (faint)",
+        is_fall: true,
+        n: 120,
+        p5: 3.22,
+        p25: 4.68,
+        p50: 6.04,
+        p75: 8.42,
+        p95: 12.96,
+        mx: 20.31,
+        tilt: 92.6,
+        gyr: 387.0,
+      },
+      {
+        code: "F12",
+        activity: "Lateral fall sitting down",
+        is_fall: true,
+        n: 120,
+        p5: 3.06,
+        p25: 4.64,
+        p50: 5.81,
+        p75: 7.11,
+        p95: 12.85,
+        mx: 18.98,
+        tilt: 92.9,
+        gyr: 372.0,
+      },
+      {
+        code: "F10",
+        activity: "Fwd fall sitting down",
+        is_fall: true,
+        n: 119,
+        p5: 2.57,
+        p25: 4.1,
+        p50: 5.74,
+        p75: 8.18,
+        p95: 11.27,
+        mx: 21.53,
+        tilt: 91.7,
+        gyr: 366.0,
+      },
+      {
+        code: "F14",
+        activity: "Bwd fall while sitting (faint)",
+        is_fall: true,
+        n: 120,
+        p5: 2.94,
+        p25: 4.29,
+        p50: 5.68,
+        p75: 7.52,
+        p95: 9.18,
+        mx: 13.31,
+        tilt: 90.0,
+        gyr: 216.0,
+      },
+      {
+        code: "F07",
+        activity: "Fall walking, hands on table (faint)",
+        is_fall: true,
+        n: 120,
+        p5: 2.63,
+        p25: 4.08,
+        p50: 5.6,
+        p75: 7.34,
+        p95: 11.75,
+        mx: 17.46,
+        tilt: 91.7,
+        gyr: 382.0,
+      },
+      {
+        code: "F08",
+        activity: "Fwd fall getting up",
+        is_fall: true,
+        n: 120,
+        p5: 2.86,
+        p25: 4.0,
+        p50: 5.58,
+        p75: 7.43,
+        p95: 12.07,
+        mx: 21.96,
+        tilt: 96.1,
+        gyr: 382.0,
+      },
+      {
+        code: "F11",
+        activity: "Bwd fall sitting down",
+        is_fall: true,
+        n: 120,
+        p5: 2.94,
+        p25: 4.21,
+        p50: 5.41,
+        p75: 7.38,
+        p95: 11.67,
+        mx: 15.06,
+        tilt: 93.5,
+        gyr: 408.0,
+      },
+      {
+        code: "D04",
+        activity: "Jogging quickly",
+        is_fall: false,
+        n: 36,
+        p5: 4.55,
+        p25: 4.76,
+        p50: 5.17,
+        p75: 6.31,
+        p95: 9.33,
+        mx: 10.83,
+        tilt: 34.2,
+        gyr: 369.0,
+      },
+      {
+        code: "D06",
+        activity: "Stairs up/down quickly",
+        is_fall: false,
+        n: 118,
+        p5: 3.24,
+        p25: 3.9,
+        p50: 4.62,
+        p75: 5.75,
+        p95: 8.5,
+        mx: 11.74,
+        tilt: 3.1,
+        gyr: 284.0,
+      },
+      {
+        code: "F15",
+        activity: "Lateral fall while sitting (faint)",
+        is_fall: true,
+        n: 120,
+        p5: 2.66,
+        p25: 3.81,
+        p50: 4.6,
+        p75: 6.9,
+        p95: 10.5,
+        mx: 22.49,
+        tilt: 93.3,
+        gyr: 286.0,
+      },
+      {
+        code: "D19",
+        activity: "Gentle jump (reach high object)",
+        is_fall: false,
+        n: 120,
+        p5: 3.09,
+        p25: 3.94,
+        p50: 4.49,
+        p75: 5.21,
+        p95: 6.96,
+        mx: 8.74,
+        tilt: 2.7,
+        gyr: 194.0,
+      },
+      {
+        code: "D18",
+        activity: "Stumble while walking",
+        is_fall: false,
+        n: 120,
+        p5: 3.07,
+        p25: 3.68,
+        p50: 4.25,
+        p75: 4.97,
+        p95: 6.39,
+        mx: 13.45,
+        tilt: 8.3,
+        gyr: 256.0,
+      },
+      {
+        code: "D03",
+        activity: "Jogging slowly",
+        is_fall: false,
+        n: 38,
+        p5: 2.94,
+        p25: 3.6,
+        p50: 4.02,
+        p75: 4.79,
+        p95: 6.73,
+        mx: 8.33,
+        tilt: 21.3,
+        gyr: 271.0,
+      },
+      {
+        code: "F13",
+        activity: "Fwd fall while sitting (faint)",
+        is_fall: true,
+        n: 120,
+        p5: 2.14,
+        p25: 3.02,
+        p50: 3.99,
+        p75: 4.93,
+        p95: 7.16,
+        mx: 13.98,
+        tilt: 93.9,
+        gyr: 317.0,
+      },
+      {
+        code: "D11",
+        activity: "Try to get up, collapse into chair",
+        is_fall: false,
+        n: 190,
+        p5: 1.83,
+        p25: 2.76,
+        p50: 3.46,
+        p75: 4.39,
+        p95: 6.17,
+        mx: 9.83,
+        tilt: 2.8,
+        gyr: 247.0,
+      },
+      {
+        code: "D08",
+        activity: "Sit half-height chair quick",
+        is_fall: false,
+        n: 190,
+        p5: 1.59,
+        p25: 1.88,
+        p50: 2.28,
+        p75: 2.88,
+        p95: 3.98,
+        mx: 6.63,
+        tilt: 1.9,
+        gyr: 173.0,
+      },
+      {
+        code: "D02",
+        activity: "Walking quickly",
+        is_fall: false,
+        n: 38,
+        p5: 1.75,
+        p25: 2.0,
+        p50: 2.15,
+        p75: 2.55,
+        p95: 2.81,
+        mx: 2.85,
+        tilt: 12.0,
+        gyr: 151.0,
+      },
+      {
+        code: "D10",
+        activity: "Sit low chair quick",
+        is_fall: false,
+        n: 185,
+        p5: 1.66,
+        p25: 1.85,
+        p50: 2.09,
+        p75: 2.53,
+        p95: 3.95,
+        mx: 6.16,
+        tilt: 2.4,
+        gyr: 162.0,
+      },
+      {
+        code: "D05",
+        activity: "Stairs up/down slowly",
+        is_fall: false,
+        n: 190,
+        p5: 1.63,
+        p25: 1.82,
+        p50: 1.95,
+        p75: 2.3,
+        p95: 3.21,
+        mx: 3.72,
+        tilt: 4.8,
+        gyr: 138.0,
+      },
+      {
+        code: "D01",
+        activity: "Walking slowly",
+        is_fall: false,
+        n: 38,
+        p5: 1.5,
+        p25: 1.65,
+        p50: 1.8,
+        p75: 1.91,
+        p95: 2.27,
+        mx: 4.6,
+        tilt: 8.9,
+        gyr: 110.0,
+      },
+      {
+        code: "D14",
+        activity: "Back -> lateral -> back",
+        is_fall: false,
+        n: 190,
+        p5: 1.12,
+        p25: 1.32,
+        p50: 1.58,
+        p75: 1.97,
+        p95: 2.85,
+        mx: 4.65,
+        tilt: 4.3,
+        gyr: 149.0,
+      },
+      {
+        code: "D09",
+        activity: "Sit low chair slow",
+        is_fall: false,
+        n: 185,
+        p5: 1.23,
+        p25: 1.36,
+        p50: 1.57,
+        p75: 1.91,
+        p95: 2.62,
+        mx: 3.33,
+        tilt: 3.5,
+        gyr: 99.0,
+      },
+      {
+        code: "D13",
+        activity: "Sit -> lie quickly -> sit",
+        is_fall: false,
+        n: 120,
+        p5: 1.23,
+        p25: 1.36,
+        p50: 1.55,
+        p75: 1.88,
+        p95: 2.46,
+        mx: 5.35,
+        tilt: 4.6,
+        gyr: 146.0,
+      },
+      {
+        code: "D17",
+        activity: "Get into/out of a car",
+        is_fall: false,
+        n: 189,
+        p5: 1.21,
+        p25: 1.31,
+        p50: 1.4,
+        p75: 1.52,
+        p95: 1.84,
+        mx: 2.14,
+        tilt: 2.9,
+        gyr: 121.0,
+      },
+      {
+        code: "D07",
+        activity: "Sit half-height chair slow",
+        is_fall: false,
+        n: 190,
+        p5: 1.12,
+        p25: 1.21,
+        p50: 1.27,
+        p75: 1.37,
+        p95: 1.52,
+        mx: 1.96,
+        tilt: 2.6,
+        gyr: 81.0,
+      },
+      {
+        code: "D15",
+        activity: "Bend at knees and get up",
+        is_fall: false,
+        n: 190,
+        p5: 1.13,
+        p25: 1.19,
+        p50: 1.25,
+        p75: 1.34,
+        p95: 1.49,
+        mx: 1.88,
+        tilt: 2.5,
+        gyr: 61.0,
+      },
+      {
+        code: "D12",
+        activity: "Sit -> lie slowly -> sit",
+        is_fall: false,
+        n: 190,
+        p5: 1.08,
+        p25: 1.13,
+        p50: 1.18,
+        p75: 1.25,
+        p95: 1.53,
+        mx: 2.61,
+        tilt: 6.5,
+        gyr: 75.0,
+      },
+      {
+        code: "D16",
+        activity: "Bend without bending knees",
+        is_fall: false,
+        n: 190,
+        p5: 1.06,
+        p25: 1.11,
+        p50: 1.14,
+        p75: 1.21,
+        p95: 1.3,
+        mx: 1.48,
+        tilt: 2.1,
+        gyr: 72.0,
+      },
+    ],
+    op_curve: [
+      { thr: 0.001, se: 0.9989, fa_h: 14.277, fa: 207 },
+      { thr: 0.005, se: 0.9978, fa_h: 7.242, fa: 105 },
+      { thr: 0.01, se: 0.9961, fa_h: 5.725, fa: 83 },
+      { thr: 0.02, se: 0.9956, fa_h: 4.483, fa: 65 },
+      { thr: 0.05, se: 0.9956, fa_h: 3.449, fa: 50 },
+      { thr: 0.1, se: 0.9944, fa_h: 2.966, fa: 43 },
+      { thr: 0.2, se: 0.9933, fa_h: 2.897, fa: 42 },
+      { thr: 0.3, se: 0.9928, fa_h: 2.483, fa: 36 },
+      { thr: 0.5, se: 0.9917, fa_h: 2.0, fa: 29 },
+      { thr: 0.7, se: 0.9894, fa_h: 1.931, fa: 28 },
+      { thr: 0.9, se: 0.9855, fa_h: 1.517, fa: 22 },
+      { thr: 0.95, se: 0.9816, fa_h: 1.31, fa: 19 },
+      { thr: 0.99, se: 0.9716, fa_h: 0.897, fa: 13 },
+      { thr: 0.995, se: 0.9644, fa_h: 0.759, fa: 11 },
+      { thr: 0.999, se: 0.9349, fa_h: 0.552, fa: 8 },
+      { thr: 0.9999, se: 0.3949, fa_h: 0.138, fa: 2 },
+    ],
+    op_hours: 14.5,
+    op_cohort: {
+      SA: [
+        { thr: 0.1, fa_h: 2.728 },
+        { thr: 0.5, fa_h: 1.574 },
+        { thr: 0.9, fa_h: 1.259 },
+        { thr: 0.99, fa_h: 0.63 },
+      ],
+      SE: [
+        { thr: 0.1, fa_h: 3.397 },
+        { thr: 0.5, fa_h: 2.798 },
+        { thr: 0.9, fa_h: 1.999 },
+        { thr: 0.99, fa_h: 1.399 },
+      ],
+    },
+    fa_by_activity: [
+      { code: "D14", activity: "Back -> lateral -> back", fa_h: 17.37 },
+      { code: "D13", activity: "Sit -> lie quickly -> sit", fa_h: 10.0 },
+      { code: "D18", activity: "Stumble while walking", fa_h: 5.0 },
+      { code: "D19", activity: "Gentle jump (reach high object)", fa_h: 5.0 },
+      { code: "D06", activity: "Stairs up/down quickly", fa_h: 2.44 },
+      { code: "D11", activity: "Try to get up, collapse into chair", fa_h: 1.58 },
+    ],
+    devices: [
+      { subject: "SA01", gx: -2.61, gy: 1.11, gz: -0.28, dev: 4 },
+      { subject: "SA02", gx: 2.64, gy: 1.05, gz: -0.59, dev: 1 },
+      { subject: "SA03", gx: -2.8, gy: 0.91, gz: -0.31, dev: 4 },
+      { subject: "SA04", gx: -2.67, gy: 0.97, gz: -0.29, dev: 4 },
+      { subject: "SA05", gx: 3.18, gy: 0.7, gz: -0.62, dev: 1 },
+      { subject: "SA06", gx: 1.48, gy: 1.98, gz: -0.46, dev: 2 },
+      { subject: "SA07", gx: -1.88, gy: 2.04, gz: -0.28, dev: 4 },
+      { subject: "SA08", gx: -2.7, gy: 1.07, gz: -0.26, dev: 4 },
+      { subject: "SA09", gx: 3.0, gy: 0.72, gz: -0.62, dev: 1 },
+      { subject: "SA10", gx: -2.57, gy: 0.97, gz: -0.25, dev: 4 },
+      { subject: "SA11", gx: 2.88, gy: 0.74, gz: -0.61, dev: 1 },
+      { subject: "SA12", gx: 3.0, gy: 0.75, gz: -0.61, dev: 1 },
+      { subject: "SA13", gx: -2.66, gy: 0.91, gz: -0.27, dev: 4 },
+      { subject: "SA14", gx: -0.78, gy: 3.59, gz: -0.13, dev: 3 },
+      { subject: "SA15", gx: -0.59, gy: 4.14, gz: -0.18, dev: 3 },
+      { subject: "SA16", gx: -0.68, gy: 4.07, gz: -0.18, dev: 3 },
+      { subject: "SA17", gx: -1.1, gy: 3.34, gz: -0.2, dev: 3 },
+      { subject: "SA18", gx: -0.74, gy: 4.08, gz: -0.15, dev: 3 },
+      { subject: "SA19", gx: -0.21, gy: 3.15, gz: -0.17, dev: 3 },
+      { subject: "SA20", gx: -0.78, gy: 3.71, gz: -0.17, dev: 3 },
+      { subject: "SA21", gx: -0.62, gy: 4.18, gz: -0.21, dev: 3 },
+      { subject: "SA22", gx: -0.83, gy: 3.69, gz: -0.23, dev: 3 },
+      { subject: "SA23", gx: -0.81, gy: 4.15, gz: -0.19, dev: 3 },
+      { subject: "SE01", gx: -1.08, gy: 0.95, gz: -0.37, dev: 4 },
+      { subject: "SE02", gx: 3.27, gy: 0.68, gz: -0.69, dev: 1 },
+      { subject: "SE03", gx: -2.61, gy: 0.9, gz: -0.3, dev: 4 },
+      { subject: "SE04", gx: 3.42, gy: 0.59, gz: -0.67, dev: 1 },
+      { subject: "SE05", gx: -2.58, gy: 0.97, gz: -0.42, dev: 4 },
+      { subject: "SE06", gx: 3.2, gy: 0.71, gz: -0.67, dev: 1 },
+      { subject: "SE07", gx: -1.07, gy: 3.57, gz: -0.25, dev: 3 },
+      { subject: "SE08", gx: -0.8, gy: 3.73, gz: -0.28, dev: 3 },
+      { subject: "SE09", gx: -0.86, gy: 3.62, gz: -0.23, dev: 3 },
+      { subject: "SE10", gx: -0.56, gy: 4.07, gz: -0.16, dev: 3 },
+      { subject: "SE11", gx: -0.71, gy: 3.98, gz: -0.19, dev: 3 },
+      { subject: "SE12", gx: -0.76, gy: 3.66, gz: -0.12, dev: 3 },
+      { subject: "SE13", gx: -0.68, gy: 4.19, gz: -0.17, dev: 3 },
+      { subject: "SE14", gx: -0.61, gy: 3.7, gz: -0.16, dev: 3 },
+      { subject: "SE15", gx: -0.83, gy: 4.11, gz: -0.22, dev: 3 },
+    ],
+    noise: {
+      adxl_static_rms_mg: 7.98,
+      mma_static_rms_mg: 4.2,
+      adxl_quant_mg: 1.128,
+      mma_quant_mg: 0.282,
+      adxl_psd_lo: 9.158e-7,
+      adxl_psd_hi: 5.042e-7,
+      mma_psd_lo: 4.568e-7,
+      mma_psd_hi: 6.748e-8,
+      act_psd_lo: 0.004092,
+      act_psd_hi: 1.845e-6,
+      acf1_adxl: 0.228,
+      acf1_itg: 0.903,
+      acf1_mma: 0.491,
+    },
+    f95_energy: [
+      { code: "D01", f95: 9.4, energy: 0.178, is_fall: false, activity: "Walking slowly" },
+      { code: "D02", f95: 9.9, energy: 0.3558, is_fall: false, activity: "Walking quickly" },
+      { code: "D03", f95: 11.1, energy: 0.743, is_fall: false, activity: "Jogging slowly" },
+      { code: "D04", f95: 14.5, energy: 0.9398, is_fall: false, activity: "Jogging quickly" },
+      { code: "D05", f95: 8.1, energy: 0.1748, is_fall: false, activity: "Stairs up/down slowly" },
+      {
+        code: "D06",
+        f95: 11.9,
+        energy: 0.4526,
+        is_fall: false,
+        activity: "Stairs up/down quickly",
+      },
+      {
+        code: "D07",
+        f95: 9.2,
+        energy: 0.0443,
+        is_fall: false,
+        activity: "Sit half-height chair slow",
+      },
+      {
+        code: "D08",
+        f95: 8.1,
+        energy: 0.1483,
+        is_fall: false,
+        activity: "Sit half-height chair quick",
+      },
+      { code: "D09", f95: 10.6, energy: 0.0694, is_fall: false, activity: "Sit low chair slow" },
+      { code: "D10", f95: 9.5, energy: 0.1556, is_fall: false, activity: "Sit low chair quick" },
+      {
+        code: "D11",
+        f95: 14.3,
+        energy: 0.1537,
+        is_fall: false,
+        activity: "Try to get up, collapse into chair",
+      },
+      {
+        code: "D12",
+        f95: 26.1,
+        energy: 0.0304,
+        is_fall: false,
+        activity: "Sit -> lie slowly -> sit",
+      },
+      {
+        code: "D13",
+        f95: 14.8,
+        energy: 0.061,
+        is_fall: false,
+        activity: "Sit -> lie quickly -> sit",
+      },
+      {
+        code: "D14",
+        f95: 10.8,
+        energy: 0.0869,
+        is_fall: false,
+        activity: "Back -> lateral -> back",
+      },
+      {
+        code: "D15",
+        f95: 7.1,
+        energy: 0.0505,
+        is_fall: false,
+        activity: "Bend at knees and get up",
+      },
+      {
+        code: "D16",
+        f95: 46.4,
+        energy: 0.0261,
+        is_fall: false,
+        activity: "Bend without bending knees",
+      },
+      { code: "D17", f95: 11.5, energy: 0.0579, is_fall: false, activity: "Get into/out of a car" },
+      { code: "D18", f95: 11.1, energy: 0.3166, is_fall: false, activity: "Stumble while walking" },
+      {
+        code: "D19",
+        f95: 8.4,
+        energy: 0.4313,
+        is_fall: false,
+        activity: "Gentle jump (reach high object)",
+      },
+      { code: "F01", f95: 24.6, energy: 0.362, is_fall: true, activity: "Fwd fall walking (slip)" },
+      {
+        code: "F02",
+        f95: 13.2,
+        energy: 0.3868,
+        is_fall: true,
+        activity: "Bwd fall walking (slip)",
+      },
+      {
+        code: "F03",
+        f95: 14.1,
+        energy: 0.3548,
+        is_fall: true,
+        activity: "Lateral fall walking (slip)",
+      },
+      {
+        code: "F04",
+        f95: 16.5,
+        energy: 0.4147,
+        is_fall: true,
+        activity: "Fwd fall walking (trip)",
+      },
+      {
+        code: "F05",
+        f95: 23.6,
+        energy: 0.5887,
+        is_fall: true,
+        activity: "Fwd fall jogging (trip)",
+      },
+      {
+        code: "F06",
+        f95: 11.6,
+        energy: 0.304,
+        is_fall: true,
+        activity: "Vertical fall walking (faint)",
+      },
+      {
+        code: "F07",
+        f95: 12.6,
+        energy: 0.2735,
+        is_fall: true,
+        activity: "Fall walking, hands on table (faint)",
+      },
+      { code: "F08", f95: 14.7, energy: 0.2433, is_fall: true, activity: "Fwd fall getting up" },
+      {
+        code: "F09",
+        f95: 14.1,
+        energy: 0.2558,
+        is_fall: true,
+        activity: "Lateral fall getting up",
+      },
+      { code: "F10", f95: 18.4, energy: 0.2484, is_fall: true, activity: "Fwd fall sitting down" },
+      { code: "F11", f95: 12.7, energy: 0.2475, is_fall: true, activity: "Bwd fall sitting down" },
+      {
+        code: "F12",
+        f95: 14.0,
+        energy: 0.2348,
+        is_fall: true,
+        activity: "Lateral fall sitting down",
+      },
+      {
+        code: "F13",
+        f95: 12.6,
+        energy: 0.1777,
+        is_fall: true,
+        activity: "Fwd fall while sitting (faint)",
+      },
+      {
+        code: "F14",
+        f95: 13.8,
+        energy: 0.2527,
+        is_fall: true,
+        activity: "Bwd fall while sitting (faint)",
+      },
+      {
+        code: "F15",
+        f95: 12.3,
+        energy: 0.2044,
+        is_fall: true,
+        activity: "Lateral fall while sitting (faint)",
+      },
+    ],
+    clip: {
+      ADXL_x: { files: 9, samples: 11 },
+      ADXL_y: { files: 1, samples: 1 },
+      ADXL_z: { files: 1, samples: 1 },
+      ITG_x: { files: 2, samples: 9 },
+      ITG_y: { files: 0, samples: 0 },
+      ITG_z: { files: 0, samples: 0 },
+      MMA_x: { files: 266, samples: 589 },
+      MMA_y: { files: 172, samples: 367 },
+      MMA_z: { files: 153, samples: 266 },
+    },
+    clip_by_class: {
+      mma_fall: 0.2325,
+      mma_adl: 0.0048,
+      adxl_fall: 0.0061,
+      adxl_adl: 0.0,
+      total_samples: 15858929,
+    },
+    summary: {
+      files: 4505,
+      samples: 15858929,
+      hours: 22.03,
+      subjects: 38,
+      fall_files: 1798,
+      adl_files: 2707,
+      fall_hours: 7.49,
+      adl_hours: 14.54,
+      bad_rows: 0,
+      load_errors: 0,
+      dup_rows: 9,
+      const_ch: 0,
+      dur_mismatch: 47,
+      gsd: 0.0512,
+      gmean: 0.9973,
+      static_windows: 21562,
+    },
+    calib: {
+      ADXL345: {
+        offset_mg: [11.2, 19.1, -57.8],
+        gain_pct: [1.69, 2.04, -0.6],
+        norm_mean: 0.9973,
+        norm_sd: 0.0512,
+        norm_sd_after: 0.0395,
+      },
+      MMA8451Q: {
+        offset_mg: [-6.7, 34.6, -3.7],
+        gain_pct: [-0.22, 1.39, 0.01],
+        norm_mean: 0.9875,
+        norm_sd: 0.025,
+        norm_sd_after: 0.0221,
+      },
+    },
+  };
+</script>
+<script>
+  /* ---------- tiny svg helpers ---------- */
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const el = (n, a = {}, p) => {
+    const e = document.createElementNS(SVGNS, n);
+    for (const k in a) e.setAttribute(k, a[k]);
+    if (p) p.appendChild(e);
+    return e;
+  };
+  const svg = (host, w, h) => {
+    const s = el(
+      "svg",
+      { viewBox: `0 0 ${w} ${h}`, width: w, height: h, role: "img" },
+      document.getElementById(host),
+    );
+    return s;
+  };
+  const V = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const fmt = (v, d = 2) => v.toFixed(d).replace(/\.?0+$/, (m) => (m.includes(".") ? "" : m));
+
+  const tip = document.getElementById("tip");
+  function hover(node, html) {
+    const show = (e) => {
+      tip.innerHTML = html;
+      tip.style.opacity = 1;
+      const r = tip.getBoundingClientRect();
+      let x = e.clientX + 14,
+        y = e.clientY - r.height - 10;
+      if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+      if (y < 8) y = e.clientY + 18;
+      tip.style.left = x + "px";
+      tip.style.top = y + "px";
+    };
+    node.addEventListener("pointerenter", show);
+    node.addEventListener("pointermove", show);
+    node.addEventListener("pointerleave", () => (tip.style.opacity = 0));
+    node.style.cursor = "crosshair";
+  }
+  function label(s, x, y, t, o = {}) {
+    const e = el("text", Object.assign({ x, y, "font-size": 10.5 }, o), s);
+    e.textContent = t;
+    return e;
+  }
+
+  /* ---------- 0. stat strip ---------- */
+  (function () {
+    const S = D.summary;
+    const items = [
+      ["4,505", "recordings parsed", "of 4,510 claimed"],
+      ["15.86<small>M</small>", "samples", "9 channels @ 200 Hz"],
+      ["22.0<small>h</small>", "total duration", "14.5 h ADL / 7.5 h falls"],
+      ["38", "subjects", "23 adults / 15 elderly"],
+      ["0", "malformed rows", "integrity is clean"],
+      ["0.9999", "AUC from one scalar", "the posture shortcut"],
+    ];
+    document.getElementById("stats").innerHTML = items
+      .map(
+        ([v, k, s]) =>
+          `<div class="stat"><span class="v">${v}</span><span class="k">${k}</span></div>`,
+      )
+      .join("");
+  })();
+
+  /* ---------- 1. f95 vs energy ---------- */
+  (function () {
+    const d = D.f95_energy,
+      W = 640,
+      H = 300,
+      M = { t: 12, r: 108, b: 42, l: 46 };
+    const s = svg("c-f95", W, H);
+    const xs = (v) =>
+      M.l +
+      ((Math.log10(v) - Math.log10(0.02)) / (Math.log10(1.2) - Math.log10(0.02))) * (W - M.l - M.r);
+    const ys = (v) => H - M.b - ((v - 5) / 45) * (H - M.t - M.b);
+    const g = el("g", { class: "grid" }, s);
+    [10, 20, 30, 40, 50].forEach((v) => {
+      el("line", { x1: M.l, x2: W - M.r, y1: ys(v), y2: ys(v) }, g);
+      s.appendChild(label(s, M.l - 8, ys(v) + 3.5, v, { "text-anchor": "end" }));
+    });
+    [0.025, 0.05, 0.1, 0.25, 0.5, 1].forEach((v) => {
+      el("line", { x1: xs(v), x2: xs(v), y1: M.t, y2: H - M.b }, g);
+      s.appendChild(label(s, xs(v), H - M.b + 15, v, { "text-anchor": "middle" }));
+    });
+    el("line", { x1: M.l, x2: W - M.r, y1: H - M.b, y2: H - M.b, stroke: V("--rule-2") }, s);
+    s.appendChild(
+      label(s, (M.l + W - M.r) / 2, H - 8, "median signal energy  (s.d. of |a|, g)", {
+        "text-anchor": "middle",
+        "font-size": 11,
+      }),
+    );
+    s.appendChild(label(s, 8, ys(28), "f95", { "font-size": 11 }));
+    s.appendChild(label(s, 8, ys(28) + 13, "Hz", { "font-size": 11 }));
+    d.forEach((p) => {
+      const c = p.is_fall ? V("--s2") : V("--s1");
+      const n = el(
+        "circle",
+        {
+          cx: xs(p.energy),
+          cy: ys(p.f95),
+          r: 5,
+          fill: c,
+          stroke: V("--surface"),
+          "stroke-width": 2,
+          opacity: 0.92,
+        },
+        s,
+      );
+      hover(
+        n,
+        `<b>${p.code}</b> ${p.activity}<br><span class="r">f95</span> <b>${p.f95} Hz</b> · <span class="r">energy</span> <b>${p.energy} g</b>`,
+      );
+    });
+    [
+      ["D16", 9, 4],
+      ["D05", 9, 4],
+      ["D04", 9, 4],
+      ["F01", -9, 4],
+      ["F05", 9, 4],
+    ].forEach(([c, dx, dy]) => {
+      const p = d.find((x) => x.code === c);
+      if (!p) return;
+      s.appendChild(
+        label(s, xs(p.energy) + dx, ys(p.f95) + dy, c, {
+          fill: V("--ink-2"),
+          "font-size": 10,
+          "text-anchor": dx < 0 ? "end" : "start",
+        }),
+      );
+    });
+    const lg = el("g", {}, s);
+    [
+      ["ADL", V("--s1")],
+      ["Fall", V("--s2")],
+    ].forEach(([t, c], i) => {
+      el("circle", { cx: W - M.r + 16, cy: M.t + 12 + i * 19, r: 5, fill: c }, lg);
+      lg.appendChild(
+        label(s, W - M.r + 27, M.t + 16 + i * 19, t, { fill: V("--ink-2"), "font-size": 11.5 }),
+      );
+    });
+  })();
+
+  /* ---------- 2. device fingerprint ---------- */
+  (function () {
+    const d = D.devices,
+      W = 640,
+      H = 340,
+      M = { t: 14, r: 132, b: 44, l: 52 };
+    const s = svg("c-dev", W, H);
+    const xs = (v) => M.l + ((v + 4) / 8.5) * (W - M.l - M.r);
+    const ys = (v) => H - M.b - ((v + 0.5) / 5.5) * (H - M.t - M.b);
+    const g = el("g", { class: "grid" }, s);
+    [-3, -2, -1, 0, 1, 2, 3, 4].forEach((v) => {
+      el("line", { x1: xs(v), x2: xs(v), y1: M.t, y2: H - M.b }, g);
+      s.appendChild(label(s, xs(v), H - M.b + 15, v, { "text-anchor": "middle" }));
+    });
+    [0, 1, 2, 3, 4, 5].forEach((v) => {
+      el("line", { x1: M.l, x2: W - M.r, y1: ys(v), y2: ys(v) }, g);
+      s.appendChild(label(s, M.l - 8, ys(v) + 3.5, v, { "text-anchor": "end" }));
+    });
+    s.appendChild(
+      label(s, (M.l + W - M.r) / 2, H - 8, "gyro x-axis zero-rate offset  (°/s)", {
+        "text-anchor": "middle",
+        "font-size": 11,
+      }),
+    );
+    s.appendChild(label(s, 8, ys(3.2), "gyro y", { "font-size": 11 }));
+    s.appendChild(label(s, 8, ys(3.2) + 13, "°/s", { "font-size": 11 }));
+    const NAME = { 1: "B", 3: "C", 4: "A", 2: "—" };
+    const COL = { 4: V("--s1"), 1: V("--s2"), 3: V("--s3"), 2: V("--ink-3") };
+    d.forEach((p) => {
+      const n = el(
+        "circle",
+        {
+          cx: xs(p.gx),
+          cy: ys(p.gy),
+          r: 5.5,
+          fill: COL[p.dev],
+          stroke: V("--surface"),
+          "stroke-width": 2,
+          opacity: 0.93,
+        },
+        s,
+      );
+      hover(
+        n,
+        `<b>${p.subject}</b> · unit ${NAME[p.dev]}<br><span class="r">bias</span> x <b>${p.gx}</b> · y <b>${p.gy}</b> · z <b>${p.gz}</b> °/s`,
+      );
+    });
+    const lg = el("g", {}, s);
+    [
+      ["Unit A", "SA01–13, SE01–05", 4, 10],
+      ["Unit B", "SA02–12, SE02–06", 1, 8],
+      ["Unit C", "SA14–23, SE07–15", 3, 19],
+      ["SA06", "alone", 2, 1],
+    ].forEach(([t, sub, k, n], i) => {
+      const y = M.t + 12 + i * 34;
+      el("rect", { x: W - M.r + 10, y: y - 9, width: 11, height: 11, rx: 2.5, fill: COL[k] }, lg);
+      lg.appendChild(
+        label(s, W - M.r + 27, y, `${t}  n=${n}`, {
+          fill: V("--ink"),
+          "font-size": 11.5,
+          "font-weight": 600,
+        }),
+      );
+      lg.appendChild(label(s, W - M.r + 10, y + 13, sub, { fill: V("--ink-3"), "font-size": 9.5 }));
+    });
+  })();
+
+  /* ---------- 3. posture histogram ---------- */
+  (function () {
+    const P = D.posture_hist,
+      W = 700,
+      H = 300,
+      M = { t: 16, r: 20, b: 46, l: 52 };
+    const s = svg("c-post", W, H);
+    const nb = P.adl.length,
+      bw = (W - M.l - M.r) / nb;
+    const mx = Math.max(...P.adl, ...P.fall);
+    const ys = (v) => H - M.b - (v / mx) * (H - M.t - M.b);
+    const g = el("g", { class: "grid" }, s);
+    [0, 250, 500, 750, 1000, 1250].forEach((v) => {
+      if (v > mx) return;
+      el("line", { x1: M.l, x2: W - M.r, y1: ys(v), y2: ys(v) }, g);
+      s.appendChild(label(s, M.l - 8, ys(v) + 3.5, v.toLocaleString(), { "text-anchor": "end" }));
+    });
+    for (let i = 0; i < nb; i++) {
+      const x0 = M.l + i * bw;
+      [
+        ["adl", V("--s1"), 0],
+        ["fall", V("--s2"), 1],
+      ].forEach(([k, c, j]) => {
+        const v = P[k][i];
+        if (!v) return;
+        const w = bw / 2 - 1;
+        const n = el(
+          "rect",
+          {
+            x: x0 + j * (bw / 2) + 0.5,
+            y: ys(v),
+            width: Math.max(w, 1),
+            height: H - M.b - ys(v),
+            fill: c,
+            rx: Math.min(2.5, w / 2),
+          },
+          s,
+        );
+        hover(
+          n,
+          `<b>${P.edges[i]}–${P.edges[i + 1]}°</b><br>${k === "adl" ? "ADL" : "Fall"} trials: <b>${v.toLocaleString()}</b>`,
+        );
+      });
+    }
+    el("line", { x1: M.l, x2: W - M.r, y1: H - M.b, y2: H - M.b, stroke: V("--rule-2") }, s);
+    [0, 30, 60, 90, 120, 150, 180].forEach((v) => {
+      const x = M.l + (v / 5) * bw;
+      s.appendChild(label(s, x, H - M.b + 16, v + "°", { "text-anchor": "middle" }));
+    });
+    const tx = M.l + (56 / 5) * bw;
+    el(
+      "line",
+      {
+        x1: tx,
+        x2: tx,
+        y1: M.t,
+        y2: H - M.b,
+        stroke: V("--ink-3"),
+        "stroke-width": 1.5,
+        "stroke-dasharray": "5 4",
+      },
+      s,
+    );
+    s.appendChild(
+      label(s, tx + 7, M.t + 12, "56° threshold", { fill: V("--ink-2"), "font-size": 10.5 }),
+    );
+    s.appendChild(
+      label(s, tx + 7, M.t + 25, "0 false positives · 9 missed falls", {
+        fill: V("--ink-3"),
+        "font-size": 9.5,
+      }),
+    );
+    s.appendChild(
+      label(
+        s,
+        (M.l + W - M.r) / 2,
+        H - 8,
+        "tilt over final 2 s, relative to the trial's own start  (degrees)",
+        { "text-anchor": "middle", "font-size": 11 },
+      ),
+    );
+    s.appendChild(label(s, 14, M.t + 4, "trials", { "font-size": 11 }));
+  })();
+
+  /* ---------- 4. traces ---------- */
+  (function () {
+    const T = D.traces,
+      cols = T.length;
+    const PW = 176,
+      PH = 108,
+      GX = 16,
+      GY = 34,
+      M = { t: 20, l: 46, b: 34 };
+    const W = M.l + cols * (PW + GX),
+      H = M.t + 2 * PH + GY + M.b + 14;
+    const s = svg("c-trace", W, H);
+    const smvMax = Math.ceil(Math.max(...T.flatMap((t) => t.smv)) / 2) * 2;
+    const rows = [
+      { key: "smv", max: smvMax, ticks: [0, smvMax / 2, smvMax], unit: "|a|  (g)", y0: M.t },
+      { key: "tilt", max: 180, ticks: [0, 90, 180], unit: "tilt  (°)", y0: M.t + PH + GY },
+    ];
+    rows.forEach((r) => {
+      s.appendChild(
+        label(s, 6, r.y0 + PH / 2 - 6, r.unit.split("  ")[0], {
+          "font-size": 11,
+          fill: V("--ink-2"),
+        }),
+      );
+      s.appendChild(label(s, 6, r.y0 + PH / 2 + 7, r.unit.split("  ")[1], { "font-size": 10 }));
+    });
+    T.forEach((tr, ci) => {
+      const x0 = M.l + ci * (PW + GX);
+      const tmax = tr.t[tr.t.length - 1];
+      const xs = (v) => x0 + (v / tmax) * PW;
+      const isF = tr.code[0] === "F";
+      const col = isF ? V("--s2") : V("--s1");
+      s.appendChild(
+        label(s, x0, M.t - 8, tr.code, { "font-size": 11.5, fill: col, "font-weight": 600 }),
+      );
+      s.appendChild(
+        label(s, x0 + 30, M.t - 8, tr.activity.replace(/ \(.*\)/, ""), {
+          "font-size": 9.5,
+          fill: V("--ink-3"),
+        }),
+      );
+      rows.forEach((r) => {
+        const ys = (v) => r.y0 + PH - (Math.min(v, r.max) / r.max) * PH;
+        const g = el("g", { class: "grid" }, s);
+        r.ticks.forEach((v) => {
+          el("line", { x1: x0, x2: x0 + PW, y1: ys(v), y2: ys(v) }, g);
+          if (ci === 0)
+            s.appendChild(
+              label(s, x0 - 6, ys(v) + 3.5, v, { "text-anchor": "end", "font-size": 9.5 }),
+            );
+        });
+        el("rect", { x: x0, y: r.y0, width: PW, height: PH, fill: "none", stroke: V("--rule") }, s);
+        const d = [];
+        const step = Math.max(1, Math.floor(tr.t.length / (PW * 1.6)));
+        for (let i = 0; i < tr.t.length; i += step) {
+          let v = tr[r.key][i];
+          for (let k = i; k < Math.min(i + step, tr.t.length); k++)
+            if (
+              Math.abs(tr[r.key][k] - (r.key === "smv" ? 1 : 0)) >
+              Math.abs(v - (r.key === "smv" ? 1 : 0))
+            )
+              v = tr[r.key][k];
+          d.push(`${d.length ? "L" : "M"}${xs(tr.t[i]).toFixed(1)},${ys(v).toFixed(1)}`);
+        }
+        el(
+          "path",
+          {
+            d: d.join(""),
+            fill: "none",
+            stroke: col,
+            "stroke-width": 1.4,
+            "stroke-linejoin": "round",
+            opacity: 0.95,
+          },
+          s,
+        );
+        if (r.key === "tilt") {
+          el(
+            "line",
+            {
+              x1: x0,
+              x2: x0 + PW,
+              y1: ys(60),
+              y2: ys(60),
+              stroke: V("--ink-3"),
+              "stroke-dasharray": "4 3",
+              "stroke-width": 1,
+            },
+            s,
+          );
+        }
+        const pk = Math.max(...tr[r.key]);
+        if (r.key === "smv")
+          s.appendChild(
+            label(s, x0 + PW - 3, r.y0 + 12, fmt(pk, 1) + " g", {
+              "text-anchor": "end",
+              "font-size": 10,
+              fill: V("--ink-2"),
+              "font-weight": 600,
+            }),
+          );
+        if (r.key === "tilt")
+          s.appendChild(
+            label(
+              s,
+              x0 + PW - 3,
+              r.y0 + 12,
+              "ends " + Math.round(tr.tilt[tr.tilt.length - 1]) + "°",
+              { "text-anchor": "end", "font-size": 10, fill: V("--ink-2"), "font-weight": 600 },
+            ),
+          );
+        const hit = el("rect", { x: x0, y: r.y0, width: PW, height: PH, fill: "transparent" }, s);
+        hover(
+          hit,
+          `<b>${tr.code}</b> ${tr.activity}<br><span class="r">peak |a|</span> <b>${fmt(Math.max(...tr.smv), 1)} g</b><br><span class="r">final tilt</span> <b>${Math.round(tr.tilt[tr.tilt.length - 1])}°</b>`,
+        );
+      });
+      s.appendChild(
+        label(s, x0 + PW / 2, H - 16, "0 – " + Math.round(tmax) + " s", {
+          "text-anchor": "middle",
+          "font-size": 9.5,
+        }),
+      );
+    });
+  })();
+
+  /* ---------- 5. per-activity peak range ---------- */
+  (function () {
+    const d = D.activity_box,
+      RH = 16.5,
+      W = 792,
+      M = { t: 26, r: 196, b: 34, l: 46 };
+    const H = M.t + d.length * RH + M.b;
+    const s = svg("c-box", W, H);
+    const xmax = 24;
+    const xs = (v) => M.l + (Math.min(v, xmax) / xmax) * (W - M.l - M.r);
+    const g = el("g", { class: "grid" }, s);
+    [0, 4, 8, 12, 16, 20, 24].forEach((v) => {
+      el("line", { x1: xs(v), x2: xs(v), y1: M.t - 4, y2: H - M.b + 2 }, g);
+      s.appendChild(label(s, xs(v), H - M.b + 15, v, { "text-anchor": "middle" }));
+    });
+    const tx = xs(3.036);
+    el(
+      "line",
+      {
+        x1: tx,
+        x2: tx,
+        y1: M.t - 4,
+        y2: H - M.b + 2,
+        stroke: V("--ink-3"),
+        "stroke-width": 1.5,
+        "stroke-dasharray": "5 4",
+      },
+      s,
+    );
+    s.appendChild(
+      label(s, tx + 6, M.t - 9, "3.04 g threshold", { fill: V("--ink-2"), "font-size": 10 }),
+    );
+    d.forEach((p, i) => {
+      const y = M.t + i * RH + RH / 2,
+        c = p.is_fall ? V("--s2") : V("--s1");
+      el(
+        "line",
+        { x1: xs(p.p5), x2: xs(p.p95), y1: y, y2: y, stroke: c, "stroke-width": 1.5, opacity: 0.5 },
+        s,
+      );
+      el(
+        "rect",
+        {
+          x: xs(p.p25),
+          y: y - 4,
+          width: Math.max(xs(p.p75) - xs(p.p25), 2),
+          height: 8,
+          fill: c,
+          rx: 2.5,
+          opacity: 0.34,
+        },
+        s,
+      );
+      el(
+        "circle",
+        { cx: xs(p.p50), cy: y, r: 4, fill: c, stroke: V("--surface"), "stroke-width": 1.6 },
+        s,
+      );
+      s.appendChild(
+        label(s, M.l - 8, y + 3.5, p.code, {
+          "text-anchor": "end",
+          "font-size": 10,
+          fill: c,
+          "font-weight": 600,
+        }),
+      );
+      const nm = p.activity.replace(/->/g, "→").replace(/ \((slip|trip|faint)\)/, "");
+      s.appendChild(
+        label(s, W - M.r + 12, y + 3.5, nm.length > 30 ? nm.slice(0, 29) + "…" : nm, {
+          "font-size": 9.5,
+          fill: V("--ink-3"),
+        }),
+      );
+      const hit = el(
+        "rect",
+        { x: M.l, y: y - RH / 2, width: W - M.l - M.r, height: RH, fill: "transparent" },
+        s,
+      );
+      hover(
+        hit,
+        `<b>${p.code}</b> ${p.activity}<br><span class="r">median peak</span> <b>${p.p50} g</b> · <span class="r">p5–p95</span> <b>${p.p5}–${p.p95} g</b><br><span class="r">max</span> <b>${p.mx} g</b> · <span class="r">n</span> ${p.n} trials`,
+      );
+    });
+    s.appendChild(
+      label(s, (M.l + W - M.r) / 2, H - 6, "peak acceleration magnitude  (g)", {
+        "text-anchor": "middle",
+        "font-size": 11,
+      }),
+    );
+  })();
+
+  /* ---------- 6. operating curve ---------- */
+  (function () {
+    /* keep the plotted domain: the thr=0.9999 point collapses to 39% sensitivity
+     and is reported in prose instead of squashing the axis */
+    const d = D.op_curve
+      .filter((p) => p.fa_h >= 0.4 && p.se >= 0.92)
+      .sort((a, b) => a.fa_h - b.fa_h);
+    const W = 726,
+      H = 326,
+      M = { t: 18, r: 158, b: 46, l: 56 };
+    const s = svg("c-roc", W, H);
+    const lo = 0.4,
+      hi = 16;
+    const xs = (v) =>
+      M.l +
+      ((Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))) * (W - M.l - M.r);
+    const ys = (v) => H - M.b - ((v - 0.92) / 0.08) * (H - M.t - M.b);
+    const g = el("g", { class: "grid" }, s);
+    [0.93, 0.95, 0.97, 0.99].forEach((v) => {
+      el("line", { x1: M.l, x2: W - M.r, y1: ys(v), y2: ys(v) }, g);
+      s.appendChild(
+        label(s, M.l - 8, ys(v) + 3.5, (v * 100).toFixed(0) + "%", { "text-anchor": "end" }),
+      );
+    });
+    [0.5, 1, 2, 4, 8, 16].forEach((v) => {
+      el("line", { x1: xs(v), x2: xs(v), y1: M.t, y2: H - M.b }, g);
+      s.appendChild(label(s, xs(v), H - M.b + 16, v, { "text-anchor": "middle" }));
+    });
+    el("line", { x1: M.l, x2: W - M.r, y1: H - M.b, y2: H - M.b, stroke: V("--rule-2") }, s);
+    el(
+      "path",
+      {
+        d: d
+          .map((p, i) => `${i ? "L" : "M"}${xs(p.fa_h).toFixed(1)},${ys(p.se).toFixed(1)}`)
+          .join(""),
+        fill: "none",
+        stroke: V("--s1"),
+        "stroke-width": 2.5,
+        "stroke-linejoin": "round",
+      },
+      s,
+    );
+    d.forEach((p) => {
+      const n = el(
+        "circle",
+        {
+          cx: xs(p.fa_h),
+          cy: ys(p.se),
+          r: 4.5,
+          fill: V("--s1"),
+          stroke: V("--surface"),
+          "stroke-width": 2,
+        },
+        s,
+      );
+      hover(
+        n,
+        `<span class="r">threshold</span> <b>${p.thr}</b><br><span class="r">trial sensitivity</span> <b>${(p.se * 100).toFixed(2)}%</b><br><span class="r">false alarms</span> <b>${p.fa_h}/h</b> (${p.fa} events)`,
+      );
+    });
+    const mark = d.find((p) => p.thr === 0.9);
+    if (mark) {
+      el(
+        "circle",
+        {
+          cx: xs(mark.fa_h),
+          cy: ys(mark.se),
+          r: 8,
+          fill: "none",
+          stroke: V("--s1"),
+          "stroke-width": 1.5,
+          opacity: 0.5,
+        },
+        s,
+      );
+      s.appendChild(
+        label(s, xs(mark.fa_h) - 10, ys(mark.se) - 14, "thr 0.9 · 98.6% @ 1.52/h", {
+          "text-anchor": "end",
+          "font-size": 10.5,
+          fill: V("--ink"),
+          "font-weight": 600,
+        }),
+      );
+    }
+    const CO = D.op_cohort;
+    [
+      ["SA", V("--s3"), "adults"],
+      ["SE", V("--s2"), "elderly"],
+    ].forEach(([k, c, nm], j) => {
+      const p = CO[k].find((x) => x.thr === 0.9);
+      const n = el(
+        "rect",
+        {
+          x: xs(p.fa_h) - 4,
+          y: ys(mark.se) - 4,
+          width: 8,
+          height: 8,
+          rx: 1.5,
+          fill: c,
+          stroke: V("--surface"),
+          "stroke-width": 1.5,
+          transform: `rotate(45 ${xs(p.fa_h)} ${ys(mark.se)})`,
+        },
+        s,
+      );
+      hover(
+        n,
+        `<b>${nm}</b> at threshold 0.9<br><span class="r">false alarms</span> <b>${p.fa_h}/h</b>`,
+      );
+    });
+    const lg = el("g", {}, s);
+    [
+      ["all subjects", V("--s1"), "line"],
+      ["adults", V("--s3"), "d"],
+      ["elderly", V("--s2"), "d"],
+    ].forEach(([t, c, kind], i) => {
+      const y = M.t + 14 + i * 21;
+      if (kind === "line")
+        el(
+          "line",
+          {
+            x1: W - M.r + 12,
+            x2: W - M.r + 27,
+            y1: y - 4,
+            y2: y - 4,
+            stroke: c,
+            "stroke-width": 2.5,
+          },
+          lg,
+        );
+      else
+        el(
+          "rect",
+          {
+            x: W - M.r + 16,
+            y: y - 8,
+            width: 8,
+            height: 8,
+            rx: 1.5,
+            fill: c,
+            transform: `rotate(45 ${W - M.r + 20} ${y - 4})`,
+          },
+          lg,
+        );
+      lg.appendChild(label(s, W - M.r + 34, y, t, { fill: V("--ink-2"), "font-size": 11.5 }));
+    });
+    ["diamonds mark the same", "threshold (0.9), split", "by cohort"].forEach((t, i) =>
+      s.appendChild(
+        label(s, W - M.r + 12, M.t + 92 + i * 12, t, { fill: V("--ink-3"), "font-size": 9.5 }),
+      ),
+    );
+    s.appendChild(
+      label(s, (M.l + W - M.r) / 2, H - 8, "false-alarm events per hour of ADL  (log scale)", {
+        "text-anchor": "middle",
+        "font-size": 11,
+      }),
+    );
+    s.appendChild(
+      label(s, 0, 0, "fall trials detected", {
+        "font-size": 11,
+        "text-anchor": "middle",
+        transform: `translate(14 ${(M.t + H - M.b) / 2}) rotate(-90)`,
+      }),
+    );
+  })();
+
+  /* ---------- rail scroll-spy ---------- */
+  (function () {
+    const links = [...document.querySelectorAll(".rail a")];
+    const secs = links.map((a) => document.querySelector(a.getAttribute("href")));
+    const io = new IntersectionObserver(
+      (es) => {
+        es.forEach((e) => {
+          if (!e.isIntersecting) return;
+          links.forEach((l) => l.classList.remove("on"));
+          const i = secs.indexOf(e.target);
+          if (i >= 0) links[i].classList.add("on");
+        });
+      },
+      { rootMargin: "-10% 0px -75% 0px" },
+    );
+    secs.forEach((s) => s && io.observe(s));
+  })();
+</script>

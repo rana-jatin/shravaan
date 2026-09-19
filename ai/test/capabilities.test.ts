@@ -221,6 +221,8 @@ describe("the shipped capabilities", () => {
       "get_appointments",
       "raise_alarm",
       "recall_mood",
+      "get_panchang",
+      "find_festival",
     ]) {
       assert.ok(!names.includes(external), `${external} must not be offered unconfigured`);
     }

@@ -13,12 +13,20 @@
  */
 
 import type { Config } from "@sp-i/shared/config/env.ts";
-import type { JsonContext, LanguageCode, Profile } from "@sp-i/shared/domain/types.ts";
+import type {
+  AgentPreferencesPatch,
+  JsonContext,
+  LanguageCode,
+  Profile,
+} from "@sp-i/shared/domain/types.ts";
+import type { HealthSnapshot } from "../domain/vitals.ts";
+import type { SaveOutcome } from "../providers/elderguard.ts";
 import type { SessionStore } from "../store/session-store.ts";
 import type { MemWriteStream } from "../memory/stream.ts";
 import type { LongTermStore } from "../memory/long-term-store.ts";
 import type { HoldingAudio } from "../audio/holding-audio.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
+import type { VoiceIdStatus } from "../tools/types.ts";
 import type { EmergencyAlerter } from "../tools/emergency.ts";
 import type { AsrFactory, LlmFactory, TtsFactory } from "../providers/factories.ts";
 
@@ -28,10 +36,33 @@ export type DeviceLink = {
   close(reason: string): void;
 };
 
+/**
+ * Whether the device streams all day or holds its microphone until woken.
+ *
+ * `"always"` is every device this server has ever had: audio from the moment
+ * of `hello`, and an ASR socket open for the life of the session.
+ *
+ * `"on_wake"` is a device that sends nothing until somebody wakes it — a wake
+ * word, a button, a key — so nothing leaves the house until it is spoken to.
+ * The SESSION still opens at `hello`, because the scheduler and the sweep can
+ * only speak into a live one: a device that connected per wake would turn
+ * every reminder into `no_session` and an email to the family. What waits for
+ * the wake is the ASR socket, which is the thing Sarvam counts.
+ */
+export type ListenMode = "always" | "on_wake";
+
 export type SessionDeps = {
   cfg: Config;
   device: DeviceLink;
   uid: string;
+  /** What the device said in `hello`. Omit for `"always"`, which is today. */
+  listen?: ListenMode | undefined;
+  /**
+   * `hello.voice_id`: the device verifies voices, and whether one is enrolled
+   * (ADR 0015 §8). Honoured only with `listen: "on_wake"`: verification runs
+   * on the wake clip, and a device that streams all day has none.
+   */
+  voiceId?: VoiceIdStatus | null | undefined;
   /** Resume an existing session within its idle window. Omit to start fresh. */
   sid?: string | undefined;
   store?: SessionStore | undefined;
@@ -49,6 +80,24 @@ export type SessionDeps = {
   longTerm?: LongTermStore | undefined;
   /** Fetches JSON context from our backend. Read-only to the agent. */
   fetchContext?: ((uid: string) => Promise<JsonContext | null>) | undefined;
+  /**
+   * The newest readings and the newest fall, rendered into the prompt as
+   * reference. Present only where the deployment opted in — see
+   * `SessionContributions.fetchHealthSnapshot`. Fetched in the background,
+   * never awaited by a turn.
+   */
+  fetchHealthSnapshot?: ((uid: string) => Promise<HealthSnapshot>) | undefined;
+  /**
+   * Writes down a setting the user asked for. The ONE part of JSON context the
+   * agent may change, and only ever from a tool the user triggered.
+   *
+   * Omit and the settings still take effect for the conversation in progress —
+   * a pace change is a live TTS parameter and works with no backend at all —
+   * but nothing is written down. The tool says which of the two happened rather
+   * than promising forever and delivering until the socket closes.
+   */
+  savePreferences?:
+    ((uid: string, patch: AgentPreferencesPatch) => Promise<SaveOutcome>) | undefined;
   /**
    * Pre-rendered apology audio for a TTS outage — the one message that cannot be
    * synthesised, because synthesis is what broke (slice 8).
@@ -109,6 +158,49 @@ export const LLM_FILLER_AFTER_MS = 600;
 
 /** Consecutive ASR socket failures before we stop reconnecting and admit it. */
 export const MAX_ASR_REOPENS = 4;
+
+/**
+ * Audio held while an ASR socket that a wake just asked for is still
+ * connecting, newest kept.
+ *
+ * THE FIRST WORD IS THE ONE THAT MATTERS. A socket opened on demand is not
+ * open when the person starts talking, and `sendAudio` on a socket that is not
+ * open drops the frame without a word (providers/sarvam-asr.ts). Without this,
+ * "bachao" as the first thing somebody says after a wake reaches nobody.
+ *
+ * Three seconds is a bound on staleness, not a measurement of Sarvam's connect
+ * time, which nobody here has measured (W-0). Held audio is replayed late by
+ * however long the connect took; older than this and a reply to it would
+ * answer something the person has moved past.
+ */
+export const ASR_CONNECT_BUFFER_MS = 3000;
+
+/**
+ * How long an utterance may go with the ASR saying nothing more about it
+ * before the session concludes no turn is coming for it, and returns to a gap
+ * (D14).
+ *
+ * Every way it is reached is real. A cough on Sarvam ends in an empty final,
+ * which `#onFinal` ignores. The same cough on Deepgram ends in `EndOfTurn`
+ * with NO final at all (providers/deepgram-asr.ts). "Help", "band karo" and a
+ * volume change are answered on the spot, never become a model turn, and so
+ * never move the phase on either. Before this, each of them held the phase in
+ * `user_speaking` until the person next spoke — and refused every reminder in
+ * between as `busy`.
+ *
+ * ONE DEADLINE, NOT A RULE PER CASE, on purpose. Skipping the moment an empty
+ * final arrived would be faster, and would be wrong if Saaras sends more than
+ * one final per utterance — which nobody has measured (D7). A real final
+ * arriving after the skip would run its turn from `listening`. Every event
+ * pushes this back instead, a final included, so it fires only once the ASR
+ * has truly finished with the utterance.
+ *
+ * Longer than any endpointer it could be racing: Deepgram forces its own
+ * end-of-turn after 5 s of silence by default (`eot_timeout_ms`, ADR 0007);
+ * Sarvam publishes no figure (docs/05 Q6). A person still talking sends
+ * partials, and never reaches it.
+ */
+export const UTTERANCE_TIMEOUT_MS = 8000;
 
 /**
  * Consecutive turns that produce nothing before we stop claiming to be a

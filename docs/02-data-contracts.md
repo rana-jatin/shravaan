@@ -12,8 +12,8 @@ Times are RFC 3339 UTC. Durations are seconds unless the field name says `_ms`.
 ## 1. JSON context — read-only, from our backend
 
 The authoritative record of who the user is and what they are entitled to. **The agent
-never writes this.** A tool mutates it through the backend, and the cache is then
-invalidated.
+never writes this**, with exactly one exception named in §1.1 below. A tool mutates it
+through the backend, and the cache is then invalidated.
 
 Fetched once at session open. Refreshed only when a tool reports a mutation.
 
@@ -84,7 +84,9 @@ Fetched once at session open. Refreshed only when a tool reports a mutation.
           "summary":     { "type": "string" }
         }
       }
-    }
+    },
+
+    "preferences": { "$ref": "#/AgentPreferences" }
   }
 }
 ```
@@ -93,6 +95,65 @@ Fetched once at session open. Refreshed only when a tool reports a mutation.
 Long-term memory is what the *conversation* established. They disagree sometimes, and when
 they do the backend wins on fact and memory wins on what the user believes. Merging them
 destroys that distinction.
+
+---
+
+### 1.1 `AgentPreferences` — what the person chose
+
+The one part of JSON context the agent may write, and only ever from a tool the user
+triggered. Detection, the distiller and every other inference stop at long-term memory.
+
+```jsonc
+{
+  "title": "AgentPreferences",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "preferred_name":     { "type": "string", "maxLength": 80,
+                            "description": "What they asked to be called. May not be a name." },
+    "pronouns":           { "type": "string", "maxLength": 32 },
+    "preferred_language": { "type": "string",
+                            "description": "BCP-47. A SEED and a TTS voice, never a standing instruction." },
+    "timezone":           { "type": "string", "description": "IANA tz" },
+    "speech_pace":        { "type": "number", "minimum": 0.6, "maximum": 1.4 },
+    "response_length":    { "type": "string", "enum": ["brief", "normal"] },
+    "memory_enabled":     { "type": "boolean", "default": true },
+    "updated_at":         { "type": "string", "format": "date-time" }
+  }
+}
+```
+
+**Precedence: explicit beats learned beats detected.** Three things can decide the language a
+session opens in, and they rank in that order:
+
+| Source | `language_source` | Where it comes from |
+|---|---|---|
+| `preferences.preferred_language` | `user_stated` | The person asked, on the device or the dashboard |
+| `Profile.preferred_language` | `profile` | The distiller — "the language of the most recent event that had one" |
+| `identity.locale_hint` | `context` | The device's `hello` frame |
+| `DEFAULT_SEED_LANGUAGE` | `default` | The deployment |
+
+The second is a guess about one turn, which is why it must not outrank the first: somebody
+who asked for Tamil and then had a noisy Hindi turn has not changed their mind.
+
+An unspeakable stored language is **not** silently dropped. It seeds the session and meets
+gate 1 like any other, so the person hears the reviewed refusal instead of silence
+([docs/06](06-speakability-gate.md)).
+
+**`memory_enabled: false` governs both directions.** No profile is rendered into the prompt
+*and* no `mem:writes` event is emitted (§3). One without the other would leave the system
+either still reciting yesterday or still collecting from somebody who asked it to stop — and
+only the first of those is visible to them.
+
+**Durability differs from everything else on this page.** Preferences are rows in Postgres on
+the safety service and survive a restart. Facts and episodes (§4) are in-process and do not,
+until [ADR 0004](adr/0004-vector-store.md) lands. Two halves of one feature with two
+different lifetimes is worth knowing before it surprises somebody.
+
+**Invalidation.** A preference write patches the session's own copy and invalidates
+`user:{uid}:ctx`. It deliberately does **not** set `context_mutated` (§5): that flag triggers
+a full refetch inside a turn already over its latency budget, and the write already returned
+the merged object.
 
 ---
 

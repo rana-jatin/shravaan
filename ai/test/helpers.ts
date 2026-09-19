@@ -39,6 +39,25 @@ export function fakeHost(over: Partial<SessionToolHost> = {}): SessionToolHost {
     requestLanguage: (code) => ({ switched: true, language: code }),
     pace: () => 1.0,
     setPace: (p) => p,
+    // Configured by default, so a tool asserting `remembered: true` is asserting
+    // its own logic rather than the fake's shape. Override with
+    // `{ remembers: () => false }` to exercise the no-backend path.
+    remembers: () => true,
+    savePreference: async (patch) => ({
+      saved: true,
+      // The service answers with the MERGED row, in which a cleared field is
+      // absent rather than null. Mirroring that here stops a test passing
+      // against a shape the real backend never sends.
+      preferences: Object.fromEntries(
+        Object.entries(patch).filter(([, v]) => v !== null && v !== undefined),
+      ),
+    }),
+    // A device that does not verify — every device before ADR 0015 §8, and the
+    // answer that withholds nothing. Override to exercise the gates.
+    speaker: () => "unknown",
+    voiceId: () => null,
+    enrolVoice: () => ({ started: false, reason: "device_cannot_verify" }),
+    forgetVoice: () => Promise.reject(new Error("this device does not verify voices")),
     requestEnd: () => {},
     rememberFact: () => {},
     forgetFacts: async () => ({ forgotten: 0, texts: [] }),

@@ -1,0 +1,27 @@
+# W-0 measurement tooling (docs/w0-help-detection.md) — not the device package.
+# Kept out of pi/pyproject.toml on purpose: nothing here ships to a Pi, and the
+# detector W-2 builds will declare its own, smaller runtime needs.
+#
+# ONE ENVIRONMENT FOR THE REPO: the .venv at the root, the same one pi/README.md
+# installs the device client into. So this installs beside pi[fall], and the
+# two must agree. Together, from the repo root:
+#
+#   python -m venv .venv
+#   .venv\Scripts\python -m pip install -e "pi[fall,test]" -r pi\w0\requirements.txt   (Windows)
+#   .venv/bin/python -m pip install -e "pi[fall,test]" -r pi/w0/requirements.txt       (Linux, the Pi)
+#
+# openWakeWord is pinned because the feature models it downloads, and the shape
+# of their output, are what every trained head depends on.
+openwakeword==0.6.0
+# PINNED TO pi[fall]'s VERSION, not bounded. The fall detector's artifact is a
+# pickle that refuses any other scikit-learn, and so is every head train.py
+# writes. `>=1.4` here once pulled 1.9.1 into the shared .venv, where the next
+# `pip install -e pi[fall]` would have moved it back under W-0's models. Move
+# both pins together, in pi/pyproject.toml and here.
+scikit-learn==1.8.0
+scipy>=1.11
+numpy>=1.26
+joblib>=1.3
+# voice_eval.py (W-0 item 6) runs the device's own speaker check, so it needs
+# the device's feature library at the device's version: pi[voice] pins the same.
+kaldi-native-fbank==1.22.3

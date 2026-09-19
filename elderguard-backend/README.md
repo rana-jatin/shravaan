@@ -37,6 +37,7 @@ variable, rather than falling open.
 |---|---|
 | `POST /companion/vitals/{uid}` | A reading the person said out loud. Stored as `source="self_reported"`. |
 | `GET /companion/vitals/{uid}` | The last few readings, newest first, across their devices. |
+| `GET /companion/snapshot/{uid}` | The newest reading of each kind and the newest fall, within `max_age_hours` (≤ 72). Numbers and times only — rendered into the prompt by a companion that opted in. See `docs/adr/0014-health-snapshot-in-prompt.md`. |
 | `GET /companion/alerts/{uid}` | Alerts nobody has dealt with, oldest first. |
 | `POST /companion/alerts/{uid}/{alert_id}/ack` | Settle one, once the companion has asked. |
 | `GET /companion/context/{uid}` | Who the device is talking to. Carries no health data. |

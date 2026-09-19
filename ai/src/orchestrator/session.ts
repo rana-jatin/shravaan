@@ -36,7 +36,15 @@ import { standbyFor } from "../domain/asr-failover.ts";
 import { moodTrend } from "../domain/care-signals.ts";
 import { ASR_STABLE_MS, reopenDecision } from "../domain/asr-reopen.ts";
 import { GameController } from "../domain/games/controller.ts";
+import type { HealthSnapshot } from "../domain/vitals.ts";
+import {
+  attributionOf,
+  type Attribution,
+  type EnrolmentReport,
+  type VoiceVerdict,
+} from "../domain/attribution.ts";
 import type {
+  AgentPreferencesPatch,
   FactKind,
   GateDecision,
   JsonContext,
@@ -48,6 +56,7 @@ import type {
   Turn,
   TurnPhase,
 } from "@sp-i/shared/domain/types.ts";
+import type { SaveOutcome } from "../providers/elderguard.ts";
 import type { AsrClient } from "../providers/asr-client.ts";
 import { createAsr, createLlm, createTts, type AsrSpec } from "../providers/factories.ts";
 import {
@@ -69,13 +78,25 @@ import {
 } from "../copy/emergency-intent.ts";
 import { ToolExecutor } from "../tools/executor.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
-import type { SessionToolHost, ToolResult } from "../tools/types.ts";
+import type {
+  DeviceFeature,
+  EnrolStart,
+  PreferenceWrite,
+  SessionToolHost,
+  ToolResult,
+  VoiceIdStatus,
+} from "../tools/types.ts";
+import { FORGET_MS } from "../tools/voice.ts";
+import { VOICE_COPY } from "../copy/voice.ts";
+import { t } from "../i18n/resolve.ts";
 import {
+  ASR_CONNECT_BUFFER_MS,
   GOODBYE_DRAIN_MS,
   LLM_FILLER_AFTER_MS,
   MAX_ASR_REOPENS,
   MAX_LLM_TURN_FAILURES,
   MAX_TOOL_ROUNDS,
+  UTTERANCE_TIMEOUT_MS,
   type SessionDeps,
 } from "./session-deps.ts";
 import { buildMessages } from "./prompt.ts";
@@ -87,7 +108,21 @@ import { MediaController } from "./media-controller.ts";
 // the module they have always come from. Splitting the file is not a reason to
 // break every caller.
 export { SYSTEM_PROMPT } from "./session-deps.ts";
-export type { DeviceLink, SessionDeps } from "./session-deps.ts";
+export type { DeviceLink, ListenMode, SessionDeps } from "./session-deps.ts";
+
+/** Features a device that verifies voices has. Shared, never mutated. */
+const VOICE_ID_FEATURES: ReadonlySet<DeviceFeature> = new Set(["voice_id"]);
+const NO_DEVICE_FEATURES: ReadonlySet<DeviceFeature> = new Set();
+/** A reply that never reaches a gap does not leave an enrolment hanging. */
+const ENROL_START_MS = 30_000;
+/** The device gives up at 60 s; this is the backstop for one that went quiet. */
+const ENROL_COLLECT_MS = 90_000;
+/**
+ * Enrolments that ended because the person did something else: called for
+ * help, the conversation took the microphone back, or they asked to forget.
+ * Apologising for "not hearing clearly" would be wrong about all three.
+ */
+const QUIET_ENROLMENT_ENDINGS: ReadonlySet<string> = new Set(["help", "interrupted", "forgotten"]);
 
 export class Session {
   readonly sid: string;
@@ -108,6 +143,15 @@ export class Session {
   readonly #executor: ToolExecutor | null;
   /** Read-only backend data. NOT memory — see docs/01-architecture.md section 1. */
   #jsonContext: JsonContext | null = null;
+  /**
+   * The newest readings and fall, where the deployment opted in (ADR 0014).
+   * Refreshed in the background, started by turns; a turn renders whatever is
+   * here and never waits for a fetch. See #refreshHealthSnapshot.
+   */
+  #healthSnapshot: HealthSnapshot | null = null;
+  /** When the last fetch was STARTED — a failing service is asked once per interval, not per turn. */
+  #snapshotAttemptAt = Number.NEGATIVE_INFINITY;
+  #snapshotInFlight = false;
   #fillerIndex = 0;
   /**
    * Has anything already been said in the current tool round — either by the
@@ -157,11 +201,84 @@ export class Session {
   /** Set once a mute-severity failure has been announced, so we say it once. */
   #terminating = false;
 
+  // --- a device that waits to be woken ---------------------------------------
+  // All inert for `listen: "always"`, which is every device before this one.
+  // See `wake` for the lifecycle, and ListenMode in session-deps.ts for why the
+  // session opens at hello even though the ASR does not.
+  readonly #onWake: boolean;
+  /** The current ASR socket has said `open`. Until then its sendAudio drops. */
+  #asrReady = false;
+  /** Audio that arrived while a woken socket was still connecting. */
+  #heldAudio: Buffer[] = [];
+  #heldBytes = 0;
+  /** A wake that arrived before `start()` had opened the session. */
+  #wakeRequested = false;
+  #sleepTimer: NodeJS.Timeout | null = null;
+  /**
+   * Sockets closed on purpose because nobody was talking. Their `close` is the
+   * one we asked for, and feeding it to #onAsrDown would walk the reopen ladder
+   * — and, three idle spells in, relocate somebody's voice to Deepgram over a
+   * quiet afternoon.
+   */
+  readonly #asleep = new WeakSet<AsrClient>();
+  /**
+   * Whose voice the current stretch of listening belongs to (ADR 0015 §8). Set
+   * by each wake the device sends, back to `unknown` when the ASR sleeps, and
+   * never touched by a reminder's own wake: speaking a reminder is not a claim
+   * about who answers it. See domain/attribution.ts.
+   */
+  #attribution: Attribution = "unknown";
+  /**
+   * What the device said about verifying voices, or null when it does not
+   * (ADR 0015 W-3b). The voiceprint is on the device; this is only whether
+   * there is one, so the model can say "I'll replace the voice I know".
+   */
+  #voiceId: VoiceIdStatus | null = null;
+  /**
+   * Enrolment, from the tool call to the device's report. `pending` waits for
+   * the reply that gave the instructions to finish playing; `collecting` is the
+   * device listening for the takes with the ASR asleep. See #beginEnrolment.
+   */
+  #enrolment:
+    { state: "idle" } | { state: "pending" | "collecting"; takes: number; timer: NodeJS.Timeout } =
+    {
+      state: "idle",
+    };
+  /** `forget_my_voice` calls waiting for the device to say it is done. */
+  #forgetWaiters: Array<{
+    resolve: (r: { existed: boolean }) => void;
+    reject: (e: Error) => void;
+    timer: NodeJS.Timeout;
+  }> = [];
+
+  /**
+   * Somebody is talking, and this is when we stop waiting for the ASR to say
+   * how it ended. Set only while the phase is `user_speaking` or `interrupted`.
+   * See UTTERANCE_TIMEOUT_MS and #skipTurn (D14).
+   */
+  #utteranceDeadline: NodeJS.Timeout | null = null;
+
+  /**
+   * When the device will have finished playing everything we have sent it, as
+   * far as the server can tell: the reply's audio, laid end to end from the
+   * moment its first chunk left. A lower bound — the device's own buffering
+   * adds to it, and that is not measured.
+   */
+  #playoutEndsAt = 0;
+  /** Waits out the gap between Bulbul's `done` and the device's last sample. */
+  #drainTimer: NodeJS.Timeout | null = null;
+  /** Bumped by every clause handed to Bulbul and every chunk it sends back. */
+  #ttsActivity = 0;
+
   readonly #d: SessionDeps;
 
   constructor(deps: SessionDeps) {
     this.#d = deps;
     this.sid = deps.sid ?? randomUUID();
+    this.#onWake = deps.listen === "on_wake";
+    // Verification runs on the wake clip, so only a device that waits for a
+    // wake has anything to verify.
+    this.#voiceId = this.#onWake ? (deps.voiceId ?? null) : null;
     this.#llm = (deps.makeLlm ?? createLlm)(deps.cfg);
     this.#echo = new EchoGuard(deps.cfg.echoGuard);
     this.#store = deps.store ?? new NullSessionStore();
@@ -262,6 +379,10 @@ export class Session {
   get phase(): TurnPhase {
     return this.#phase;
   }
+  /** Whose voice the current stretch of listening is attributed to. See `wake`. */
+  get speaker(): Attribution {
+    return this.#attribution;
+  }
 
   /** Whose conversation this is. The registry indexes on it. */
   get uid(): string {
@@ -328,17 +449,16 @@ export class Session {
       },
 
       pace: () => this.#pace,
-      setPace: (next: number) => {
-        // Bulbul's own range is undocumented; these bounds are about
-        // intelligibility rather than the API. Below 0.6 the voice drags enough
-        // to sound broken, above 1.4 it stops being restful, which is the point
-        // of the product.
-        const clamped = Math.min(1.4, Math.max(0.6, Math.round(next * 100) / 100));
-        this.#pace = clamped;
-        this.#tts?.reconfigure({ pace: clamped });
-        this.#log("info", "speaking pace changed", { pace: clamped });
-        return clamped;
-      },
+      setPace: (next: number) => this.#setPace(next),
+
+      remembers: () =>
+        this.#d.savePreferences !== undefined && this.#attribution !== "someone_else",
+      savePreference: (patch) => this.#savePreference(patch),
+      speaker: () => this.#attribution,
+
+      voiceId: () => (this.#voiceId ? { ...this.#voiceId } : null),
+      enrolVoice: (takes: number) => this.#enrolVoice(takes),
+      forgetVoice: () => this.#forgetVoice(),
 
       requestEnd: (reason: string) => {
         this.#endRequested = reason;
@@ -468,6 +588,13 @@ export class Session {
       return { spoken: false, reason: "busy" };
     }
 
+    // A device that waits to be woken is almost always asleep when a reminder
+    // is due — and the answer, "haan, le liya", comes without a wake word. So we
+    // open its microphone ourselves, now rather than after the sentence ends:
+    // talking over a reminder you have already acted on is allowed, and is
+    // barge-in like any other. A no-op for a device that streams all day.
+    this.#wake("proactive");
+
     // `turn_no` IS NOT INCREMENTED, and that is load-bearing rather than an
     // omission. It counts what the PERSON has said — every other increment is
     // in `#onFinal` — and the daily check-in asks "have they answered" by
@@ -517,6 +644,9 @@ export class Session {
    */
   async start(): Promise<void> {
     await this.#restore();
+    // Started here so the first turn usually has it, and not awaited so the
+    // first word never waits on it. A first turn that beats it renders none.
+    this.#refreshHealthSnapshot();
 
     const g1 = gate1PreConnect(this.#state.language);
     this.#log("info", "gate1", { seed: this.#state.language, action: g1.action });
@@ -526,9 +656,17 @@ export class Session {
       return;
     }
 
+    // The voice opens either way: a reminder has to be sayable into a session
+    // nobody has woken, and that is the reason the session exists at all.
     this.#openTts(this.#state.language);
-    this.#openAsr();
+    if (!this.#onWake) this.#openAsr();
     this.#apply({ type: "session_open" });
+    // The device is told `ready` before this method runs, so a key pressed the
+    // instant it arrives can beat the store read above.
+    if (this.#wakeRequested) {
+      this.#wakeRequested = false;
+      this.#wake("before_open");
+    }
     await this.#persistState();
   }
 
@@ -554,6 +692,12 @@ export class Session {
         if (this.#jsonContext) await this.#store.saveContext(this.#jsonContext);
       }
 
+      // Before the resumed-session return, because these apply either way: a
+      // resumed session keeps the language it was speaking (that thread is
+      // mid-conversation and switching under it would be jarring), but the
+      // pace belongs to the person rather than to the socket.
+      this.#applyPreferences();
+
       if (ctx.state) {
         this.#state = ctx.state;
         this.#turns = ctx.turns;
@@ -573,17 +717,120 @@ export class Session {
         return;
       }
 
-      // No stored state, but a profile may still seed the language.
-      if (this.#profile?.preferred_language) {
-        const code = normalizeLanguage(this.#profile.preferred_language);
-        if (code) {
-          this.#state.language = code;
-          this.#state.language_source = "profile";
-        }
+      // No stored state, so the seed is decided here — and this is the whole
+      // of the precedence rule: EXPLICIT beats LEARNED beats DETECTED.
+      //
+      // `#resolveSeed` already ordered the last two, but it runs from the
+      // CONSTRUCTOR, before any context has been fetched, so a stored choice
+      // cannot be considered there and has to land here instead. Gate 1 still
+      // runs after this, in start() — a preference for a language we cannot
+      // speak meets the same refusal as any other, rather than routing around
+      // the one check that stops a user hearing silence.
+      const chosen = this.#jsonContext?.preferences?.preferred_language;
+      const seed = chosen
+        ? { code: normalizeLanguage(chosen), source: "user_stated" as const }
+        : this.#profile?.preferred_language
+          ? {
+              code: normalizeLanguage(this.#profile.preferred_language),
+              source: "profile" as const,
+            }
+          : null;
+
+      if (seed?.code) {
+        this.#state.language = seed.code;
+        this.#state.language_source = seed.source;
       }
     } catch (err) {
       this.#markStoreDegraded(err);
     }
+  }
+
+  /**
+   * Settings that are not the language: applied on every open, resumed or not.
+   *
+   * Pace goes through `#setPace` rather than assigning `#pace` directly, so the
+   * intelligibility clamp is the one the tool path uses and not a second copy
+   * of it — a stored 0.2, however it got stored, must not reach the TTS socket.
+   */
+  #applyPreferences(): void {
+    const pace = this.#jsonContext?.preferences?.speech_pace;
+    if (typeof pace === "number" && Number.isFinite(pace)) this.#setPace(pace);
+  }
+
+  /**
+   * The speaking rate, clamped.
+   *
+   * Bulbul's own range is undocumented; these bounds are about intelligibility
+   * rather than the API. Below 0.6 the voice drags enough to sound broken,
+   * above 1.4 it stops being restful, which is the point of the product.
+   *
+   * A private method rather than a closure on the host because it is now
+   * called from two places — a tool, and session open restoring what the
+   * person chose last week — and the clamp must be the same one both times.
+   */
+  #setPace(next: number): number {
+    const clamped = Math.min(1.4, Math.max(0.6, Math.round(next * 100) / 100));
+    if (clamped === this.#pace) return clamped;
+    this.#pace = clamped;
+    this.#tts?.reconfigure({ pace: clamped });
+    this.#log("info", "speaking pace changed", { pace: clamped });
+    return clamped;
+  }
+
+  /**
+   * Write a setting down, and keep this conversation's copy in step.
+   *
+   * NO `context_mutated`, DELIBERATELY. That flag makes the tool round refetch
+   * the whole JSON context from the backend — a round trip inside a turn that
+   * is already over its latency budget (see the note at #runTools). The write
+   * hands back the merged object, so the cached copy is patched here and the
+   * shared one is invalidated for the next session to warm. Nothing is stale
+   * and nobody waits.
+   *
+   * Never throws: a tool result is narrated to the user in whatever language
+   * the turn is in, and "I could not write that down" is a sentence the model
+   * can say. An exception would be a spoken apology from a key that has nine
+   * placeholder translations.
+   */
+  async #savePreference(patch: AgentPreferencesPatch): Promise<PreferenceWrite> {
+    // Before the backend is asked, not after: a setting is the person's, and a
+    // voice the device did not match is not theirs to change for good. The live
+    // effect — a pace, a language — has already happened for this conversation.
+    if (this.#attribution === "someone_else") {
+      this.#log("info", "preference not written — the voice that woke it was not theirs", {
+        fields: Object.keys(patch),
+      });
+      return { saved: false, reason: "voice_not_matched" };
+    }
+    if (!this.#d.savePreferences) return { saved: false, reason: "not_configured" };
+
+    let outcome: SaveOutcome;
+    try {
+      outcome = await this.#d.savePreferences(this.#d.uid, patch);
+    } catch (err) {
+      this.#log("warn", "preference write failed", {
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return { saved: false, reason: "unavailable" };
+    }
+
+    if (!outcome.saved) {
+      this.#log("warn", "preference not saved", { reason: outcome.reason });
+      return outcome;
+    }
+
+    if (this.#jsonContext) this.#jsonContext.preferences = outcome.preferences;
+    try {
+      await this.#store.invalidateContext(this.#d.uid);
+    } catch (err) {
+      // The next session refetches on a cache miss anyway; a stale cached copy
+      // costs one session of an old setting, not a lost one.
+      this.#log("warn", "context cache invalidation failed", {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+    this.#log("info", "preference saved", { fields: Object.keys(patch) });
+    return outcome;
   }
 
   async #persistState(): Promise<void> {
@@ -653,14 +900,32 @@ export class Session {
     // Resetting the failure count here made both thresholds in #onAsrDown
     // unreachable — see src/domain/asr-reopen.ts for what that cost.
     let openedAt: number | null = null;
+    this.#asrReady = false;
     asr.on("open", () => {
       openedAt = Date.now();
+      if (this.#asr !== asr) return;
+      this.#asrReady = true;
+      // Empty for a device that streams all day; see #holdAudio.
+      this.#releaseHeldAudio(asr);
     });
     asr.on("speech_start", () => this.#onSpeechStart());
     asr.on("partial", (t) => this.#onPartial(t.text));
     asr.on("final", (t) => void this.#onFinal(t.text, t.language, t.languageProbability));
-    asr.on("error", (e) => this.#log("error", "asr", { provider, err: e.message }));
+    // Anything the ASR says about the utterance in progress pushes back the
+    // deadline on it (D14). `speech_end` has no other listener: turn state moves
+    // on the final, and this is the only thing that needs to know it arrived —
+    // on Deepgram it is the whole of what a cough produces.
+    asr.on("speech_start", () => this.#heard());
+    asr.on("partial", () => this.#heard());
+    asr.on("speech_end", () => this.#heard());
+    asr.on("final", () => this.#heard());
+    asr.on("error", (e) =>
+      // A socket put to sleep mid-connect reports that it was closed before it
+      // opened. True, and the thing we asked for.
+      this.#log(this.#asleep.has(asr) ? "debug" : "error", "asr", { provider, err: e.message }),
+    );
     asr.on("close", ({ code }) => {
+      if (this.#asleep.has(asr)) return;
       if (this.#closed || this.#terminating) return;
       // Whether this socket ever worked is decided here, while we still know how
       // long it lived. A connection that carried a conversation for a while and
@@ -680,7 +945,13 @@ export class Session {
     const tts = (this.#d.makeTts ?? createTts)(this.#d.cfg, {
       languageCode: language,
       speaker: this.#d.cfg.audio.ttsSpeaker,
-      pace: this.#d.cfg.audio.ttsPace,
+      // `#pace`, NOT the config default. This socket is opened more than once —
+      // at session start, and again on the degradation path at #refuse — and
+      // reading the deployment default here meant a pace the user had asked
+      // for was silently discarded the second time. It also meant a stored
+      // preference could not survive session open at all, which is how this
+      // was found.
+      pace: this.#pace,
     });
     tts.on("audio", (buf) => {
       // First audio of a reply starts the echo suppression window — the clock
@@ -692,12 +963,12 @@ export class Session {
         this.#timer?.mark("first_audio");
         this.#reportTiming();
       }
+      const ms = (buf.length / 2 / this.#d.cfg.audio.ttsSampleRate) * 1000;
+      this.#playoutEndsAt = Math.max(this.#playoutEndsAt, Date.now()) + ms;
+      this.#ttsActivity++;
       this.#d.device.sendAudio(buf);
     });
-    tts.on("done", () => {
-      this.#echo.onPlaybackEnd();
-      this.#apply({ type: "playback_drained" });
-    });
+    tts.on("done", () => this.#drainWhenPlayed());
     tts.on("error", (e) => this.#log("error", "tts", { err: e.message }));
 
     // A reconnect is routine — Bulbul closes the socket after ~1 min idle and a
@@ -870,7 +1141,301 @@ export class Session {
 
   /** Device audio in. */
   pushAudio(pcm: Buffer): void {
-    this.#asr?.sendAudio(pcm);
+    if (!this.#onWake) {
+      this.#asr?.sendAudio(pcm);
+      return;
+    }
+    if (this.#asr && this.#asrReady) {
+      this.#asr.sendAudio(pcm);
+      return;
+    }
+    // Connecting, or the reopen ladder is between attempts, or a wake is
+    // waiting for start(). In every case there will be a socket to give it to.
+    if (this.#asr || this.#asrReopenTimer || this.#wakeRequested) {
+      this.#holdAudio(pcm);
+      return;
+    }
+    // Asleep. These are frames the device sent before our `sleep` reached it.
+    // Audio is NOT a wake — if it were, those frames would reopen the socket
+    // the instant it closed, and the session could never go to sleep at all.
+  }
+
+  /**
+   * The device was woken — a wake word, a button, a key — and is streaming.
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * THE LIFECYCLE, for a device that sent `listen: "on_wake"`:
+   *
+   *   asleep ──wake──▶ connecting ──open──▶ listening ──idle──▶ asleep
+   *                        │                                       ▲
+   *                        └── audio held, released on open ───────┘ `sleep` sent
+   *
+   * Only the ASR socket sleeps. The session, the TTS socket and the turn phase
+   * do not, because a reminder has to be sayable at any moment; and when the
+   * sweep says one, `speakProactively` wakes the ASR itself — nobody answers
+   * "time for your tablet" by saying the wake word first.
+   *
+   * WE SAY `listen` WHENEVER WE WAKE, including when the device asked. A `wake`
+   * can cross a `sleep` on the wire, and a device that believed the `sleep`
+   * would hold its microphone shut against a socket we just opened. Whatever
+   * we said last is what the device does.
+   *
+   * A DEVICE WAKE ALSO SAYS WHOSE VOICE IT WAS, when the device verifies
+   * (ADR 0015 §8): `voice` is its verdict on the wake phrase, and everything
+   * heard until the ASR sleeps is attributed by it. A wake with no verdict is
+   * `unknown`, which withholds nothing. Each device wake replaces the last —
+   * the phrase said again mid-conversation, by somebody else, is theirs.
+   * ───────────────────────────────────────────────────────────────────────────
+   */
+  wake(trigger: string, voice: VoiceVerdict | null = null): void {
+    if (!this.#onWake || this.#closed || this.#terminating) return;
+    const attribution = attributionOf(voice);
+    if (voice) {
+      // The score is logged for calibration (W-0 item 6) and is not a
+      // voiceprint: the print never leaves the device.
+      this.#log("info", "voice attribution", {
+        trigger,
+        attribution,
+        model: voice.model,
+        score: Math.round(voice.score * 100) / 100,
+      });
+    }
+    this.#attribution = attribution;
+    this.#wake(trigger);
+  }
+
+  /**
+   * Open the ear. Also how a reminder wakes it, and a wake that beat start():
+   * neither says anything about who is speaking, so neither touches
+   * #attribution.
+   */
+  #wake(trigger: string): void {
+    if (!this.#onWake || this.#closed || this.#terminating) return;
+    if (this.#phase === "idle") {
+      // start() has not finished, or gate 1 refused and the session is on its
+      // way out. The first is honoured at the end of start(); the second never
+      // reaches it.
+      this.#wakeRequested = true;
+      return;
+    }
+    this.#armSleep();
+    // Already awake, or the ladder owns the next socket. Opening one here would
+    // skip its backoff — and its count, which is what decides a failover.
+    if (this.#asr || this.#asrReopenTimer) return;
+
+    this.#log("info", "asr waking", { trigger, provider: this.#state.asr_provider });
+    // The provider the ladder left us on, not Sarvam by default. A session
+    // that has already failed over stays failed over; sleeping is not recovery.
+    this.#openAsr(this.#state.asr_provider);
+    this.#d.device.sendControl({ type: "listen" });
+  }
+
+  /** Restart the quiet-time clock. Called from a gap, and from a wake. */
+  #armSleep(): void {
+    if (!this.#onWake || this.#closed) return;
+    if (this.#sleepTimer) clearTimeout(this.#sleepTimer);
+    this.#sleepTimer = setTimeout(() => {
+      this.#sleepTimer = null;
+      this.#sleepIfQuiet();
+    }, this.#d.cfg.listening.idleMs);
+    this.#sleepTimer.unref?.();
+  }
+
+  #sleepIfQuiet(): void {
+    if (this.#closed || this.#terminating || !this.#asr) return;
+    // Only from a gap. Mid-turn somebody is talking or being answered. And while
+    // music plays, "stop" has to be heard WITHOUT a wake word, as it always has
+    // been — shouting at a radio that will not stop is the worst moment this
+    // product can produce (see #onFinal). The music ending returns us here.
+    // And never under our own voice. The phase can read `listening` with a
+    // reply playing — a final that arrives with no speech_start before it runs
+    // its turn from there (see FakeAsr.utterance) — and sleeping then would
+    // take barge-in away mid-sentence.
+    if (this.#phase !== "listening" || this.#media.playing || this.#echo.isSpeaking) {
+      this.#armSleep();
+      return;
+    }
+
+    this.#sleepNow("idle");
+  }
+
+  /** Close the ear now. The caller has decided this is a gap. */
+  #sleepNow(why: "idle" | "enrolment"): void {
+    const asr = this.#asr;
+    if (!asr) return;
+    if (this.#sleepTimer) clearTimeout(this.#sleepTimer);
+    this.#sleepTimer = null;
+    this.#asleep.add(asr);
+    this.#asr = null;
+    this.#asrReady = false;
+    // The stretch the verdict was about is over. Whoever speaks next either
+    // wakes it, and says who they are, or answers a reminder, and is unknown.
+    this.#attribution = "unknown";
+    this.#dropHeldAudio();
+    asr.close();
+    this.#d.device.sendControl({ type: "sleep" });
+    this.#log(
+      "info",
+      "asr asleep",
+      why === "idle" ? { idle_ms: this.#d.cfg.listening.idleMs } : { why },
+    );
+  }
+
+  // ── Voice enrolment (ADR 0015 W-3b) ──────────────────────────────────────
+  //
+  // The tool asks, the reply that gives the instructions plays, and only then
+  // does the device start listening for the takes — so what it learns is the
+  // person, not the companion reading the instructions aloud. While it listens
+  // the ASR sleeps: the takes ARE the wake phrase, and the wake phrase never
+  // leaves the device. The device reports; we speak the result through the
+  // proactive path, which also wakes the ASR for whatever they say next.
+
+  #deviceFeatures(): ReadonlySet<DeviceFeature> {
+    return this.#voiceId ? VOICE_ID_FEATURES : NO_DEVICE_FEATURES;
+  }
+
+  #enrolVoice(takes: number): EnrolStart {
+    if (!this.#voiceId) return { started: false, reason: "device_cannot_verify" };
+    // A write about the person (CONTRIBUTING.md): a visitor enrolling their own
+    // voice would make the person the stranger on their own device.
+    if (this.#attribution === "someone_else")
+      return { started: false, reason: "voice_not_matched" };
+    if (this.#enrolment.state !== "idle") return { started: false, reason: "already_enrolling" };
+    // The ASR sleeps during enrolment, and "band karo" must never need a wake.
+    if (this.#media.playing) return { started: false, reason: "media_playing" };
+    const timer = setTimeout(() => this.#abandonEnrolment("never_started"), ENROL_START_MS);
+    timer.unref?.();
+    this.#enrolment = { state: "pending", takes, timer };
+    this.#log("info", "voice enrolment requested", {
+      takes,
+      replacing: this.#voiceId.enrolled,
+      attribution: this.#attribution,
+    });
+    return {
+      started: true,
+      takes,
+      phrase: this.#voiceId.phrase,
+      replacing: this.#voiceId.enrolled,
+    };
+  }
+
+  /** Called at every gap; acts once the instructions have played. */
+  #beginEnrolment(): void {
+    const e = this.#enrolment;
+    if (e.state !== "pending" || this.#closed || this.#terminating) return;
+    if (this.#phase !== "listening" || this.#echo.isSpeaking) return;
+    clearTimeout(e.timer);
+    this.#sleepNow("enrolment");
+    const timer = setTimeout(() => this.#abandonEnrolment("device_silent"), ENROL_COLLECT_MS);
+    timer.unref?.();
+    this.#enrolment = { state: "collecting", takes: e.takes, timer };
+    this.#d.device.sendControl({ type: "enrol_voice", takes: e.takes });
+    this.#log("info", "voice enrolment started on the device", { takes: e.takes });
+  }
+
+  #abandonEnrolment(why: string): void {
+    const e = this.#enrolment;
+    if (e.state === "idle") return;
+    clearTimeout(e.timer);
+    this.#enrolment = { state: "idle" };
+    this.#log("warn", "voice enrolment abandoned", { why, state: e.state });
+  }
+
+  /**
+   * The device's report on an enrolment: a take, done, or failed.
+   *
+   * A report nobody asked for still updates whether a voice is enrolled — the
+   * device is the authority on its own file — but only one we asked for is
+   * spoken, and a failure the person caused by talking (help, or the
+   * conversation taking the microphone back) is not apologised for.
+   */
+  voiceEnrolment(report: EnrolmentReport): void {
+    if (this.#closed || !this.#voiceId) return;
+    if (report.status === "take") {
+      this.#log("info", "voice enrolment take", { n: report.n, of: report.of });
+      return;
+    }
+    const asked = this.#enrolment.state === "collecting";
+    if (this.#enrolment.state !== "idle") clearTimeout(this.#enrolment.timer);
+    this.#enrolment = { state: "idle" };
+
+    if (report.status === "done") {
+      this.#voiceId = { ...this.#voiceId, enrolled: true };
+      this.#log("info", "voice enrolled on the device", { takes: report.takes, asked });
+      if (asked) this.#sayVoiceLine("enrolled");
+      return;
+    }
+    this.#log("info", "voice enrolment failed on the device", {
+      reason: report.reason,
+      takes: report.takes,
+      asked,
+    });
+    if (asked && !QUIET_ENROLMENT_ENDINGS.has(report.reason)) this.#sayVoiceLine("enrol_failed");
+  }
+
+  #sayVoiceLine(key: "enrolled" | "enrol_failed"): void {
+    void this.speakProactively({
+      reason: `voice_${key}`,
+      text: (language) => t(VOICE_COPY, key, language),
+    }).then((r) => {
+      if (!r.spoken)
+        this.#log("info", "voice enrolment result not spoken", { key, reason: r.reason });
+    });
+  }
+
+  #forgetVoice(): Promise<{ existed: boolean }> {
+    if (!this.#voiceId) return Promise.reject(new Error("this device does not verify voices"));
+    if (this.#enrolment.state !== "idle") {
+      // The device ends its own enrolment on a forget; a report will not come.
+      clearTimeout(this.#enrolment.timer);
+      this.#enrolment = { state: "idle" };
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          this.#forgetWaiters = this.#forgetWaiters.filter((w) => w !== waiter);
+          reject(new Error("the device did not confirm the voiceprint was deleted"));
+        }, FORGET_MS),
+      };
+      this.#forgetWaiters.push(waiter);
+      this.#d.device.sendControl({ type: "forget_voice" });
+      this.#log("info", "voiceprint deletion requested", { attribution: this.#attribution });
+    });
+  }
+
+  /** The device deleted the voiceprint, or had none. */
+  voiceForgotten(existed: boolean): void {
+    if (this.#voiceId) this.#voiceId = { ...this.#voiceId, enrolled: false };
+    this.#log("info", "voiceprint deleted on the device", { existed });
+    const waiters = this.#forgetWaiters;
+    this.#forgetWaiters = [];
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      w.resolve({ existed });
+    }
+  }
+
+  /** Newest kept. A bound on staleness — see ASR_CONNECT_BUFFER_MS. */
+  #holdAudio(pcm: Buffer): void {
+    const cap = (this.#d.cfg.audio.asrSampleRate * 2 * ASR_CONNECT_BUFFER_MS) / 1000;
+    this.#heldAudio.push(pcm);
+    this.#heldBytes += pcm.length;
+    while (this.#heldBytes > cap && this.#heldAudio.length > 1) {
+      this.#heldBytes -= this.#heldAudio.shift()!.length;
+    }
+  }
+
+  #releaseHeldAudio(asr: AsrClient): void {
+    const held = this.#heldAudio;
+    this.#dropHeldAudio();
+    for (const pcm of held) asr.sendAudio(pcm);
+  }
+
+  #dropHeldAudio(): void {
+    this.#heldAudio = [];
+    this.#heldBytes = 0;
   }
 
   /**
@@ -923,8 +1488,96 @@ export class Session {
     // the agent claim it is still working on something the user interrupted.
     void this.#executor?.clearAll();
     this.#echo.onPlaybackEnd();
+    // The device drops what it had queued. Nothing is left to wait for, and the
+    // next reply's clock starts from now, not from the end of one nobody hears.
+    this.#cancelDrain();
+    this.#playoutEndsAt = 0;
     this.#d.device.sendControl({ type: "clear_audio" });
     this.#log("info", "barge-in", { trigger });
+  }
+
+  /**
+   * Bulbul has finished synthesising. The reply is over when the device has
+   * finished PLAYING it, which for a five-second reply is about four seconds
+   * later (measured live: 4.7 s of audio, all of it sent within 0.9 s).
+   *
+   * Calling it over at `done` instead would put the phase back in `listening`
+   * with our own voice still coming out of the speaker. The echo guard would
+   * stand down while there is still echo to guard against, somebody talking
+   * over the rest of the reply would not stop it, and a woken device would
+   * start counting its quiet time before the person has heard the question.
+   *
+   * `done` comes once per flush, and a turn can flush twice — a filler while a
+   * tool runs, then the reply. The filler's drain lands when the FILLER has
+   * played, which can be after the reply has put the phase in `speaking` and
+   * before its first audio has arrived; draining then would call the reply
+   * over before a word of it was heard. So the drain stands down if anything
+   * went to Bulbul or came back after the `done` that set it. That text was
+   * flushed too, and its own `done` sets the drain that counts.
+   */
+  #drainWhenPlayed(): void {
+    this.#cancelDrain();
+    // Under a millisecond is below what a timer can resolve: over now.
+    const left = this.#playoutEndsAt - Date.now();
+    if (left < 1) {
+      this.#drained();
+      return;
+    }
+    const seen = this.#ttsActivity;
+    this.#drainTimer = setTimeout(() => {
+      this.#drainTimer = null;
+      if (this.#ttsActivity !== seen) return;
+      this.#drained();
+    }, left);
+    this.#drainTimer.unref?.();
+  }
+
+  #drained(): void {
+    this.#echo.onPlaybackEnd();
+    this.#apply({ type: "playback_drained" });
+  }
+
+  #cancelDrain(): void {
+    if (this.#drainTimer) clearTimeout(this.#drainTimer);
+    this.#drainTimer = null;
+  }
+
+  /** The ASR is still talking about the utterance. Only matters while one is open. */
+  #heard(): void {
+    if (this.#utteranceDeadline) this.#armUtteranceDeadline();
+  }
+
+  #armUtteranceDeadline(): void {
+    if (this.#utteranceDeadline) clearTimeout(this.#utteranceDeadline);
+    this.#utteranceDeadline = setTimeout(() => {
+      this.#utteranceDeadline = null;
+      this.#skipTurn();
+    }, UTTERANCE_TIMEOUT_MS);
+    this.#utteranceDeadline.unref?.();
+  }
+
+  /**
+   * The utterance is over and no model turn will run for it (D14). Back to a
+   * gap, so a reminder can be said and a woken device can go back to sleep.
+   *
+   * NOT WHILE WE ARE SPEAKING. The alarm path says "help is on the way" from
+   * `user_speaking` — it never becomes a model turn — and a gap under that
+   * sentence is exactly where a medication reminder would cut across it. We
+   * wait for our own voice to finish and try again.
+   */
+  #skipTurn(): void {
+    if (this.#closed) return;
+    if (this.#phase !== "user_speaking" && this.#phase !== "interrupted") return;
+    if (this.#echo.isSpeaking) {
+      this.#armUtteranceDeadline();
+      return;
+    }
+    const from = this.#phase;
+    this.#apply({ type: "turn_skipped" });
+    this.#log("info", "turn skipped — the ASR went quiet with nothing to answer", {
+      from,
+      after_ms: UTTERANCE_TIMEOUT_MS,
+    });
   }
 
   async #onFinal(text: string, detected?: string, confidence?: number): Promise<void> {
@@ -1070,6 +1723,18 @@ export class Session {
   #emitMemWrite(event: Omit<MemWriteEvent, "event_id" | "sid" | "uid" | "at">): void {
     const stream = this.#d.memStream;
     if (!stream) return;
+    // THE OTHER HALF OF THE MEMORY SWITCH. buildMessages stops rendering the
+    // profile; this stops collecting. Here rather than at each of the three
+    // call sites because a fourth one added later would otherwise keep writing
+    // for somebody who asked it to stop, and nothing would notice — what the
+    // user perceives is the prompt, and the prompt would look correct.
+    if (this.#jsonContext?.preferences?.memory_enabled === false) return;
+    // A VISITOR'S WORDS ARE NOT FACTS ABOUT THE PERSON (ADR 0015 §8). Whatever
+    // is said while the device believes someone else woke it never reaches the
+    // distiller — not as a fact, not in the episode summary, not in the mood
+    // signals read from it. Here for the reason the switch above is here. The
+    // close still goes: the episode is the person's turns, not nothing.
+    if (this.#attribution === "someone_else" && event.kind !== "session_closed") return;
 
     const full: MemWriteEvent = {
       event_id: randomUUID(),
@@ -1148,7 +1813,21 @@ export class Session {
     this.#turnAbort = abort;
     this.#chunker.reset();
 
-    const messages = buildMessages(this.#turns, this.#profile, userText);
+    // For the NEXT turn, if one is due. This turn renders what is already here.
+    this.#refreshHealthSnapshot();
+    const messages = buildMessages(
+      this.#turns,
+      this.#profile,
+      userText,
+      this.#jsonContext?.preferences,
+      this.#healthSnapshot
+        ? {
+            snapshot: this.#healthSnapshot,
+            now: new Date(this.#nowMs()),
+            timezone: this.#jsonContext?.identity.timezone ?? this.#d.cfg.defaultTimezone,
+          }
+        : null,
+    );
 
     // Declared out here so the interrupted and failed paths can both record what
     // was actually said. The window must reflect the conversation the user
@@ -1190,7 +1869,9 @@ export class Session {
         const calls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
         let roundText = "";
 
-        const offered = this.#tools ? this.#tools.schemasFor(this.#jsonContext) : [];
+        const offered = this.#tools
+          ? this.#tools.schemasFor(this.#jsonContext, new Date(), this.#deviceFeatures())
+          : [];
 
         // The last round must produce prose. `tool_choice: "none"` says exactly
         // that — verified honoured on sarvam-105b — and it is better than the
@@ -1555,6 +2236,59 @@ export class Session {
     return results;
   }
 
+  /**
+   * Start a health-snapshot fetch if one is due. Returns immediately.
+   *
+   * ─────────────────────────────────────────────────────────────────────────
+   * NOT A LOOP, and that is the constraint it was written under: this process
+   * has three background loops and a fourth should be a conversation. A turn
+   * starts the fetch; nothing fetches for a session nobody is talking to.
+   *
+   * NEVER AWAITED BY A TURN. The latency budget (docs/03) has no room for a
+   * round trip to the safety service before the model is even asked, so a turn
+   * renders what the last fetch brought and this one lands for the next turn.
+   * The readings carry their own times, so a snapshot that is one turn old is
+   * still honest about how old each number is.
+   *
+   * A FAILURE KEEPS WHAT WE HAD rather than dropping it. The service being
+   * unreachable does not make the oxygen reading from twenty minutes ago less
+   * true, and `minutes_ago` is computed at render time, so it keeps ageing
+   * visibly rather than going stale silently.
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+  #refreshHealthSnapshot(): void {
+    const fetchSnapshot = this.#d.fetchHealthSnapshot;
+    if (!fetchSnapshot || this.#snapshotInFlight || this.#closed) return;
+
+    const now = this.#nowMs();
+    if (now - this.#snapshotAttemptAt < this.#d.cfg.vitals.snapshot.refreshSeconds * 1000) return;
+    this.#snapshotAttemptAt = now;
+    this.#snapshotInFlight = true;
+
+    void Promise.resolve()
+      .then(() => fetchSnapshot(this.#d.uid))
+      .then(
+        (snapshot) => {
+          this.#healthSnapshot = snapshot;
+        },
+        (err: unknown) => {
+          // No values in this line, same rule as `log_vital`: an operator
+          // reading server logs has no business seeing somebody's oxygen level.
+          this.#log("warn", "health snapshot fetch failed", {
+            err: err instanceof Error ? err.message : String(err),
+            kept_previous: this.#healthSnapshot !== null,
+          });
+        },
+      )
+      .finally(() => {
+        this.#snapshotInFlight = false;
+      });
+  }
+
+  #nowMs(): number {
+    return (this.#d.clock?.now ?? Date.now)();
+  }
+
   async #fetchContext(): Promise<JsonContext | null> {
     if (!this.#d.fetchContext) return null;
     try {
@@ -1637,6 +2371,7 @@ export class Session {
    * back through the microphone.
    */
   #emitToTts(text: string): void {
+    this.#ttsActivity++;
     this.#echo.onSpeakText(text);
     this.#tts?.speak(text);
   }
@@ -1665,7 +2400,7 @@ export class Session {
 
     if (endsSession(decision)) {
       // Give the apology time to reach the device before tearing down.
-      setTimeout(() => this.close("unsupported_language"), 4000).unref();
+      setTimeout(() => this.close("unsupported_language"), GOODBYE_DRAIN_MS).unref();
     }
   }
 
@@ -1673,6 +2408,23 @@ export class Session {
     const result = transition(this.#phase, event);
     this.#phase = result.phase;
     this.#state.agent_speaking = result.phase === "speaking";
+    // The quiet time is counted from the moment the conversation reaches a gap
+    // — the end of our reply, usually — not from the wake. A long answer must
+    // not use up the time the person has to respond to it.
+    if (result.changed && result.phase === "listening" && this.#asr) this.#armSleep();
+    // A voice enrolment waits for exactly this: the instructions have played.
+    // Deferred, because #apply is called from inside the turn loop.
+    if (result.changed && result.phase === "listening" && this.#enrolment.state === "pending") {
+      queueMicrotask(() => this.#beginEnrolment());
+    }
+    // Somebody started talking: from here the ASR owes us an ending, and the
+    // deadline is how long we wait for it. Any other phase has one already.
+    if (result.phase === "user_speaking" || result.phase === "interrupted") {
+      if (result.changed) this.#armUtteranceDeadline();
+    } else if (this.#utteranceDeadline) {
+      clearTimeout(this.#utteranceDeadline);
+      this.#utteranceDeadline = null;
+    }
     return result;
   }
 
@@ -1689,6 +2441,13 @@ export class Session {
     // leave the device playing to an empty room with nothing left to stop it —
     // the socket is about to go, and with it the only route to stop_media.
     this.#media.stop(`session_${reason}`);
+    if (this.#enrolment.state !== "idle") clearTimeout(this.#enrolment.timer);
+    this.#enrolment = { state: "idle" };
+    for (const w of this.#forgetWaiters) {
+      clearTimeout(w.timer);
+      w.reject(new Error("session closed before the device confirmed"));
+    }
+    this.#forgetWaiters = [];
     // A round abandoned mid-question. Nothing to tear down — it holds no
     // handles — but it is the one thing about this session an operator cannot
     // reconstruct from the turn log, since the score lives nowhere else.
@@ -1703,6 +2462,12 @@ export class Session {
     this.#turnAbort?.abort();
     if (this.#asrReopenTimer) clearTimeout(this.#asrReopenTimer);
     this.#asrReopenTimer = null;
+    if (this.#sleepTimer) clearTimeout(this.#sleepTimer);
+    this.#sleepTimer = null;
+    if (this.#utteranceDeadline) clearTimeout(this.#utteranceDeadline);
+    this.#utteranceDeadline = null;
+    this.#cancelDrain();
+    this.#dropHeldAudio();
     this.#asr?.close();
     this.#tts?.close();
     void this.#persistState().catch(() => {});

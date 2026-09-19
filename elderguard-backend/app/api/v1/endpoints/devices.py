@@ -15,6 +15,12 @@ from app.schemas.device import DevicePairRequest, DevicePairResponse, DeviceRead
 router = APIRouter(prefix="/devices", tags=["Devices"])
 
 
+async def _owned_device(db: AsyncSession, device_id: UUID, user: User) -> Device | None:
+    return await db.scalar(
+        select(Device).where(Device.id == device_id, Device.owner_id == user.id)
+    )
+
+
 @router.post("/register", response_model=DeviceRegisterResponse, status_code=status.HTTP_201_CREATED, summary="Create a device record and issue a one-time QR pairing token")
 async def register_device(
     request: DeviceRegisterRequest,
@@ -71,7 +77,7 @@ async def pair_device(
 
 @router.get("/{device_id}", response_model=DeviceRead, summary="Read device status")
 async def get_device(device_id: UUID, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Device:
-    device = await db.scalar(select(Device).where(Device.id == device_id, Device.owner_id == current_user.id))
+    device = await _owned_device(db, device_id, current_user)
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
     return device
@@ -79,7 +85,7 @@ async def get_device(device_id: UUID, current_user: User = Depends(get_current_u
 
 @router.post("/{device_id}/check-in", response_model=DeviceRead, summary="Record a device heartbeat")
 async def check_in(device_id: UUID, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db), redis: Redis = Depends(get_redis)) -> Device:
-    device = await db.scalar(select(Device).where(Device.id == device_id, Device.owner_id == current_user.id))
+    device = await _owned_device(db, device_id, current_user)
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
     now = datetime.now(UTC)

@@ -21,8 +21,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { isValidTimeZone, parseWallClock } from "../scheduler/timezone.ts";
-import type { Schedule, ScheduleStore, Weekday } from "../scheduler/types.ts";
+import { isValidTimeZone, parseWallClock, readDays } from "../scheduler/timezone.ts";
+import type { Schedule, ScheduleStore } from "../scheduler/types.ts";
 import type { ToolSpec } from "./registry.ts";
 import { STORE_MS } from "./types.ts";
 
@@ -124,13 +124,4 @@ export function createCancelDailyCheckin(deps: CheckinDeps): ToolSpec {
       };
     },
   };
-}
-
-function readDays(value: unknown): Weekday[] | null {
-  if (!Array.isArray(value)) return null;
-  const days = value
-    .map((d) => Number(d))
-    .filter((d): d is Weekday => Number.isInteger(d) && d >= 0 && d <= 6);
-  const unique = [...new Set(days)].sort();
-  return unique.length === 0 || unique.length === 7 ? null : unique;
 }

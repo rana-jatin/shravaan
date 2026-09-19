@@ -27,7 +27,12 @@ export type TtsOptions = {
 export interface TtsEvents {
   open: [];
   audio: [Buffer];
-  /** Emitted when the server signals the current utterance is complete. */
+  /**
+   * Emitted when the server signals the current utterance is complete — once
+   * per flush. SYNTHESIS, NOT PLAYBACK: Bulbul finishes a five-second reply in
+   * under one, and the device is still playing it. Session waits out the
+   * difference before calling the reply over (Session.#drainWhenPlayed).
+   */
   done: [];
   error: [Error];
   close: [{ code: number; reason: string }];

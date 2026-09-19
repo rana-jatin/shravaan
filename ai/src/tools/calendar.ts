@@ -21,14 +21,9 @@
 
 import { parseCalendar, type CalendarEvent } from "../domain/ical.ts";
 import type { GoogleCalendar } from "../providers/google-calendar.ts";
+import { NETWORK_FILLER_MS, NETWORK_MS } from "./external.ts";
 import type { ToolSpec } from "./registry.ts";
 import { getText, nodeFetch, type HttpFetch } from "@sp-i/shared/providers/http.ts";
-
-/** A network hop, possibly several calendars. */
-const CALENDAR_MS = 6000;
-const CALENDAR_FILLER_MS = 600;
-const WRITE_MS = 6000;
-const WRITE_FILLER_MS = 600;
 
 /** How far ahead each window looks. Spoken answers, so kept short. */
 const WINDOWS = {
@@ -171,8 +166,8 @@ export function createGetAppointments(deps: CalendarDeps): ToolSpec {
       required: ["window"],
       additionalProperties: false,
     },
-    deadline_ms: CALENDAR_MS,
-    filler_threshold_ms: CALENDAR_FILLER_MS,
+    deadline_ms: NETWORK_MS,
+    filler_threshold_ms: NETWORK_FILLER_MS,
     progress_key: "progress.calendar",
     handler: async (args, ctx) => {
       const window = (String(args["window"] ?? "today").trim() || "today") as CalendarWindow;
@@ -283,8 +278,8 @@ export function createAddAppointment(deps: AddAppointmentDeps): ToolSpec {
       required: ["what", "date"],
       additionalProperties: false,
     },
-    deadline_ms: WRITE_MS,
-    filler_threshold_ms: WRITE_FILLER_MS,
+    deadline_ms: NETWORK_MS,
+    filler_threshold_ms: NETWORK_FILLER_MS,
     progress_key: "progress.calendar",
     handler: async (args, ctx) => {
       const what = String(args["what"] ?? "").trim();

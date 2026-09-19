@@ -29,7 +29,7 @@ import { ToolExecutor } from "../src/tools/executor.ts";
 import { BUILTIN_TOOLS } from "../src/tools/builtin.ts";
 import { SYSTEM_PROMPT } from "../src/orchestrator/session.ts";
 import { GameController } from "../src/domain/games/controller.ts";
-import type { SessionToolHost } from "../src/tools/types.ts";
+import { runTurn, stubHost } from "./tool-loop.ts";
 
 const RAW = process.argv.includes("--raw");
 const cfg = loadConfig();
@@ -336,27 +336,11 @@ async function endToEnd(): Promise<void> {
   // to drive the code the orchestrator drives rather than a stand-in.
   const games = new GameController();
 
-  const host: SessionToolHost = {
-    lastAgentReply: () => "I said your tablets are at half past eight.",
-    requestLanguage: (code) => ({ switched: true, language: code }),
-    pace: () => 1.0,
-    setPace: (p) => p,
-    requestEnd: () => console.log("   [host] end requested"),
-    rememberFact: (text, kind) => console.log(`   [host] remember (${kind}): ${text}`),
-    forgetFacts: async () => ({ forgotten: 0, texts: [] }),
-    recallFacts: async () => [],
-    recentMood: async () => null,
-    timezone: () => "Asia/Kolkata",
-    playMedia: (req) => console.log(`   [host] play ${req.source}: ${req.title}`),
-    stopMedia: (reason) => console.log(`   [host] stop media (${reason})`),
-    games: () => games,
-  };
-
   const executor = new ToolExecutor({
     registry,
     uid: "verify",
     sid: "verify",
-    host,
+    host: stubHost(games),
     speakFiller: () => console.log("   [filler] one moment"),
     log: (level, msg, extra) => console.log(`   [${level}] ${msg} ${JSON.stringify(extra ?? {})}`),
   });
@@ -368,69 +352,17 @@ async function endToEnd(): Promise<void> {
     { role: "user", content: "What time is it? And remember that my mother is called Sharada." },
   ];
 
-  for (let round = 0; round <= 3; round++) {
-    const calls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
-    let text = "";
-
-    for await (const chunk of llm.stream(messages, {
-      tools: registry.schemasFor(null),
-      toolChoice: round < 3 ? "auto" : "none",
-      onWarn: (m, extra) => console.log(`   [warn] ${m} ${JSON.stringify(extra)}`),
-    })) {
-      if (chunk.type === "text") text += chunk.text;
-      else calls.push({ id: chunk.id, name: chunk.name, args: chunk.args });
-    }
-
-    if (text.trim()) console.log(`   round ${round} said: ${JSON.stringify(text.trim())}`);
-    if (calls.length === 0) {
-      console.log(
-        text.trim()
-          ? "   VERDICT: the loop reached a spoken answer."
-          : "   VERDICT: the model went silent without calling anything.",
-      );
-      // A companion cannot speak markdown. Worth knowing whether tool rounds
-      // tempt the model into it, because the TTS will read the asterisks out.
-      if (/[*_#`]|^\s*[-\d]+[.)]\s/m.test(text)) {
-        console.log("   NOTE: reply contains markdown — it would be spoken aloud as punctuation.");
-      }
-      return;
-    }
-
-    console.log(
-      `   round ${round} called: ${calls.map((c) => `${c.name}(${JSON.stringify(c.args)})`).join(", ")}`,
-    );
-
-    // Concurrently, exactly as session.#runTools now does.
-    const results = await Promise.all(
-      calls.map((c) =>
-        executor.execute(
-          { call_id: c.id, name: c.name, args: c.args },
-          { language: "en-IN", jsonContext: null },
-        ),
-      ),
-    );
-    for (const r of results) {
-      console.log(
-        `   -> ${r.name} ${r.ok ? `ok ${JSON.stringify(r.data)}` : `FAILED ${r.error.code}: ${r.error.message}`} (${r.elapsed_ms}ms)`,
-      );
-    }
-
-    messages.push({
-      role: "assistant",
-      content: text,
-      tool_calls: calls.map((c) => ({
-        id: c.id,
-        type: "function",
-        function: { name: c.name, arguments: JSON.stringify(c.args) },
-      })),
-    });
-    for (const r of results) {
-      messages.push({
-        role: "tool",
-        tool_call_id: r.call_id,
-        content: JSON.stringify(r.ok ? r.data : { error: r.error.code }),
-      });
-    }
+  const turn = await runTurn({ llm, registry, executor, messages, echo: console.log });
+  for (const w of turn.warnings) console.log(`   [warn] ${w}`);
+  console.log(
+    turn.text.trim()
+      ? "   VERDICT: the loop reached a spoken answer."
+      : "   VERDICT: the model went silent without calling anything.",
+  );
+  // A companion cannot speak markdown. Worth knowing whether tool rounds
+  // tempt the model into it, because the TTS will read the asterisks out.
+  if (/[*_#`]|^\s*[-\d]+[.)]\s/m.test(turn.text)) {
+    console.log("   NOTE: reply contains markdown — it would be spoken aloud as punctuation.");
   }
 }
 

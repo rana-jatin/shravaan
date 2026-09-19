@@ -23,9 +23,9 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { answeredSinceAsked } from "./asked-at.ts";
 import { openEscalation } from "../escalation/ladder.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
-import type { Escalation } from "../escalation/types.ts";
 import { CHECKIN_COPY, checkinNotice, pendingCheckinReview } from "../copy/checkin.ts";
 import { t } from "../i18n/resolve.ts";
 import { Notifier } from "../notify/notifier.ts";
@@ -40,24 +40,6 @@ import {
   type CheckinDeps,
 } from "../tools/checkin.ts";
 import type { Capability, CapabilityReport } from "./types.ts";
-
-/**
- * Where the question was asked: which conversation, and at which turn.
- *
- * BOTH HALVES ARE LOAD-BEARING. The turn number alone is meaningless across a
- * reconnect — a fresh session starts counting again, so a person happily
- * chatting in a new session could still read as not having answered. Pinning
- * the sid means a restart resolves to "cannot tell", and the ladder's next rung
- * asks again in the new conversation and marks it there.
- */
-type AskedAt = { sid: string; turn: number };
-
-function askedAt(record: Escalation): AskedAt | null {
-  const mark = record.payload["askedAt"];
-  if (typeof mark !== "object" || mark === null) return null;
-  const { sid, turn } = mark as Partial<AskedAt>;
-  return typeof sid === "string" && typeof turn === "number" ? { sid, turn } : null;
-}
 
 export const checkinCapability: Capability = {
   name: CHECKIN_CAPABILITY,
@@ -127,15 +109,7 @@ export const checkinCapability: Capability = {
        * it there. So a device that rebooted between the question and the answer
        * costs one extra prompt, not a false alarm.
        */
-      answered: async (record) => {
-        const mark = askedAt(record);
-        if (!mark) return false;
-
-        const session = sessions.reach(record.uid);
-        if (!session || session.sid !== mark.sid) return false;
-
-        return session.state.turn_no > mark.turn;
-      },
+      answered: (record) => answeredSinceAsked(sessions, record),
 
       notify: async (record) => {
         if (!notifier || !canEscalate) return { delivered: false, reason: "no_contacts" };

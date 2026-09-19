@@ -1,24 +1,10 @@
 import { useState } from "react";
 import { useDeviceSocket } from "./useDeviceSocket";
+import { Preferences } from "./Preferences";
+// Moved to its own module when the settings panel needed the same list.
+import { SPEAKABLE_LANGUAGES } from "./languages";
 
 const DEFAULT_URL = "ws://localhost:8080";
-
-// Mirrors the 11 speakable codes in shared/src/config/languages.json.
-// Duplicated rather than imported: frontend/ talks to the backend only over
-// the WS protocol and doesn't otherwise reach into the Node package graph.
-const SPEAKABLE_LANGUAGES: { code: string; name: string }[] = [
-  { code: "hi-IN", name: "Hindi" },
-  { code: "bn-IN", name: "Bengali" },
-  { code: "ta-IN", name: "Tamil" },
-  { code: "te-IN", name: "Telugu" },
-  { code: "gu-IN", name: "Gujarati" },
-  { code: "kn-IN", name: "Kannada" },
-  { code: "ml-IN", name: "Malayalam" },
-  { code: "mr-IN", name: "Marathi" },
-  { code: "pa-IN", name: "Punjabi" },
-  { code: "or-IN", name: "Odia" },
-  { code: "en-IN", name: "English" },
-];
 
 const STATUS_LABEL: Record<string, string> = {
   idle: "Not connected",
@@ -127,6 +113,8 @@ export function App() {
       </dl>
 
       {error && <p style={{ color: "crimson" }}>{error}</p>}
+
+      <Preferences />
     </main>
   );
 }

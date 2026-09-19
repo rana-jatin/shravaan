@@ -1,0 +1,914 @@
+<div class="wrap">
+  <header class="mast">
+    <p class="eyebrow">
+      <b>SisFall v1.0</b><span>·</span><span>Sucerquia, López &amp; Vargas-Bonilla, UdeA 2016</span
+      ><span>·</span><span>full-corpus audit, all 4,505 files parsed</span>
+    </p>
+    <h1>SisFall Teardown</h1>
+    <p class="dek">
+      A complete read of the fall-and-movement dataset before modelling it: what is actually in the
+      files, how the three sensors really behave, and the reason
+      <em
+        >every fall trial can be separated from every ADL trial by a single number that has nothing
+        to do with falling.</em
+      >
+    </p>
+  </header>
+
+  <nav class="rail" aria-label="Sections">
+    <div class="lbl">Contents</div>
+    <ol>
+      <li><a href="#inventory">What's in the box</a></li>
+      <li><a href="#integrity">Integrity &amp; anomalies</a></li>
+      <li><a href="#sensors">The three sensors</a></li>
+      <li><a href="#fingerprint">Device fingerprint</a></li>
+      <li><a href="#leak">The posture shortcut</a></li>
+      <li><a href="#classes">Hard negatives</a></li>
+      <li><a href="#benchmark">An honest benchmark</a></li>
+      <li><a href="#recipe">How to model it</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <div class="stats" id="stats"></div>
+    <p
+      style="font-family: var(--sans); font-size: 12.5px; color: var(--ink-3); margin: 10px 0 40px"
+    >
+      Every number on this page was computed from the raw <span class="m">.txt</span> files — no
+      sampling, no shortcuts. Reproduction scripts are in <span class="m">analysis/</span>.
+    </p>
+
+    <!-- ============================================================= 1 -->
+    <section id="inventory">
+      <span class="h2num">Section 01</span>
+      <h2>What's actually in the box</h2>
+      <p class="sub">
+        The Readme promises 4,510 files. The archive holds 4,505 recordings, and the difference is
+        not rounding.
+      </p>
+
+      <p>
+        SisFall is 38 volunteers wearing a belt-mounted device at the waist — two accelerometers and
+        one gyroscope, all sampled at 200&nbsp;Hz, all stored as raw ADC counts. Twenty-three adults
+        (SA, 19–30&nbsp;yr) performed 19 activities of daily living and 15 fall types; fifteen
+        elderly subjects (SE, 60–75&nbsp;yr) performed ADLs only, with one exception —
+        <span class="m">SE06</span>, a 60-year-old judo instructor, who performed the falls too.
+      </p>
+
+      <p>
+        That exception matters more than it looks. Of 22.0 hours of recording, the elderly cohort
+        contributes 5.0 hours of ADL and just
+        <strong>0.31 hours of falls, all from a single person</strong>. Any claim about how a model
+        performs on elderly falls rests on one judo expert.
+      </p>
+
+      <figure>
+        <p class="figtitle">Corpus composition</p>
+        <p class="figsub">trials and recorded hours by cohort</p>
+        <div class="scroller">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Cohort</th>
+                <th>Subjects</th>
+                <th>ADL trials</th>
+                <th>Fall trials</th>
+                <th>ADL hours</th>
+                <th>Fall hours</th>
+                <th>Age</th>
+                <th>BMI</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>SA — adults</td>
+                <td class="num">23</td>
+                <td class="num">1,809</td>
+                <td class="num">1,723</td>
+                <td class="num">9.50</td>
+                <td class="num">7.18</td>
+                <td class="num">23.4</td>
+                <td class="num">21.6</td>
+              </tr>
+              <tr>
+                <td>SE — elderly</td>
+                <td class="num">15</td>
+                <td class="num">898</td>
+                <td class="num">75</td>
+                <td class="num">5.04</td>
+                <td class="num">0.31</td>
+                <td class="num">65.9</td>
+                <td class="num">25.2</td>
+              </tr>
+              <tr>
+                <td>All</td>
+                <td class="num">38</td>
+                <td class="num">2,707</td>
+                <td class="num">1,798</td>
+                <td class="num">14.54</td>
+                <td class="num">7.49</td>
+                <td class="num">40.2</td>
+                <td class="num">23.0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <figcaption>
+          The 75 elderly fall trials all come from <b>SE06</b>. Gender is near-balanced in both
+          cohorts (12F/11M adults, 7F/8M elderly).
+        </figcaption>
+      </figure>
+
+      <h3>Missing trials</h3>
+      <p>
+        Reconciling the archive against the Readme's own protocol rules, ten subject-activity cells
+        are short or absent. None of these are documented anywhere in the distribution.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Subject</th>
+              <th>Activity</th>
+              <th>Expected</th>
+              <th>Present</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>SA15</td>
+              <td class="code">D17 — get into/out of car</td>
+              <td class="num">5</td>
+              <td class="num hi">0</td>
+              <td style="text-align: left">files present but mislabelled — see below</td>
+            </tr>
+            <tr>
+              <td>SE02</td>
+              <td class="code">D09, D10 — sit low chair</td>
+              <td class="num">10</td>
+              <td class="num hi">0</td>
+              <td style="text-align: left">likely mobility exclusion</td>
+            </tr>
+            <tr>
+              <td>SE02, SE15</td>
+              <td class="code">D04 — jogging quickly</td>
+              <td class="num">1 ea.</td>
+              <td class="num hi">0</td>
+              <td style="text-align: left">likely medical exclusion</td>
+            </tr>
+            <tr>
+              <td>SA17, SA20</td>
+              <td class="code">D06 — stairs quickly</td>
+              <td class="num">5 ea.</td>
+              <td class="num">4</td>
+              <td style="text-align: left">one trial short</td>
+            </tr>
+            <tr>
+              <td>SA20</td>
+              <td class="code">D17, F01, F10</td>
+              <td class="num">5 ea.</td>
+              <td class="num">4</td>
+              <td style="text-align: left">one trial short each</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="call warn">
+        <span class="tag">Readme is wrong about SE06</span>
+        <p>
+          The Readme states elderly subjects did not perform D06, D13, D18 or D19 on medical advice.
+          <strong>SE06 performed all four</strong>, five trials each — 20 files that a loader
+          following the documented protocol will not expect. Treat the Readme's exclusion list as
+          applying to SE01–SE05 and SE07–SE15 only.
+        </p>
+      </div>
+
+      <p>
+        The archive also carries 39 stray Windows <span class="m">desktop.ini</span> files and one
+        <span class="m">images.rar</span> in <span class="m">SA04/</span>. Glob on
+        <span class="m">*.txt</span>, not on directory contents.
+      </p>
+    </section>
+
+    <!-- ============================================================= 2 -->
+    <section id="integrity">
+      <span class="h2num">Section 02</span>
+      <h2>Integrity is excellent — with two sharp exceptions</h2>
+      <p class="sub">
+        15.86 million samples parsed without a single malformed row. Then there are the five files
+        in the wrong folder.
+      </p>
+
+      <p>
+        The raw data quality is genuinely good, and worth stating plainly because it is unusual:
+        across all 4,505 files there are
+        <strong
+          >zero parse failures, zero malformed rows, zero missing values, zero dead channels</strong
+        >, and no evidence of sensor drop-out. The longest run of identical consecutive samples
+        anywhere in the corpus is <strong>one</strong> — there is no stuck-sensor or zero-order-hold
+        artifact. Only 9 duplicated consecutive rows exist in 15.9M samples. Files are
+        comma-separated with a trailing semicolon and CRLF line endings; strip the
+        <span class="m">;</span> and the columns parse as integers directly.
+      </p>
+
+      <div class="call crit">
+        <span class="tag">Mislabelled files — silent cross-cohort leak</span>
+        <p>
+          Five files named <span class="m">D17_SE15_R01…R05.txt</span> are stored inside the
+          <span class="m">SA15/</span> folder. Their contents are <strong>not</strong> copies of the
+          identically-named files in <span class="m">SE15/</span> — all five differ byte-for-byte
+          and in length, so these are distinct recordings carrying the wrong subject ID.
+        </p>
+        <p>
+          The near-certain reading: these are <strong>SA15's missing D17 trials</strong>, saved with
+          a typo'd subject code. A loader that derives the subject from the <em>filename</em> — the
+          obvious implementation, and what the Readme's naming convention invites — will file five
+          adult recordings under an elderly subject, moving them across the SA/SE boundary and
+          corrupting any subject-wise split.
+          <strong>Derive the subject from the containing folder, not the filename.</strong>
+        </p>
+      </div>
+
+      <h3>Duration outliers</h3>
+      <p>
+        99.0% of files match their nominal duration to within 50&nbsp;ms. The 47 that do not cluster
+        into three explicable groups: <span class="m">SE01</span>'s walking and jogging trials
+        (D01–D04) run <strong>180&nbsp;s instead of 100&nbsp;s</strong> and
+        <span class="m">SE03</span>'s D04 runs 110&nbsp;s; the D17 car-entry trials vary freely from
+        16.0&nbsp;s to 27.0&nbsp;s because the task is self-paced; and a handful of 12&nbsp;s trials
+        are truncated to ~10&nbsp;s. Fixed-length windowing handles all three, but a pipeline that
+        assumes a constant sample count per activity code will break.
+      </p>
+    </section>
+
+    <!-- ============================================================= 3 -->
+    <section id="sensors">
+      <span class="h2num">Section 03</span>
+      <h2>The three sensors are not interchangeable</h2>
+      <p class="sub">
+        Two accelerometers measure the same motion. Only one of them survives a fall.
+      </p>
+
+      <p>
+        The device carries an <strong>ADXL345</strong> (±16&nbsp;g, 13-bit), an
+        <strong>ITG3200</strong> gyroscope (±2000&nbsp;°/s, 16-bit) and an
+        <strong>MMA8451Q</strong> (±8&nbsp;g, 14-bit). The two accelerometers agree closely on
+        ordinary motion — median correlation 0.990 between their magnitude signals, median gain
+        ratio 1.01, so they are measuring the same thing to within about 1%.
+      </p>
+
+      <p>They stop agreeing exactly where it matters.</p>
+
+      <figure>
+        <p class="figtitle">Clipping, by sensor and by class</p>
+        <p class="figsub">
+          files containing at least one saturated sample · 15,858,929 samples total
+        </p>
+        <div class="scroller">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Sensor</th>
+                <th>Range</th>
+                <th>Files clipped</th>
+                <th>Samples</th>
+                <th>% of fall trials</th>
+                <th>% of ADL trials</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>MMA8451Q</td>
+                <td class="num">±8 g</td>
+                <td class="num hi">431</td>
+                <td class="num">1,222</td>
+                <td class="num hi">23.3%</td>
+                <td class="num">0.5%</td>
+              </tr>
+              <tr>
+                <td>ADXL345</td>
+                <td class="num">±16 g</td>
+                <td class="num lo">11</td>
+                <td class="num">13</td>
+                <td class="num lo">0.6%</td>
+                <td class="num lo">0.0%</td>
+              </tr>
+              <tr>
+                <td>ITG3200</td>
+                <td class="num">±2000 °/s</td>
+                <td class="num lo">2</td>
+                <td class="num">9</td>
+                <td class="num lo">0.1%</td>
+                <td class="num lo">0.0%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <figcaption>
+          The ±8 g accelerometer saturates in <b>nearly a quarter of all fall trials</b> and almost
+          never during ADLs. Peak magnitude reaches 26.4 g in the corpus — well past the MMA's
+          ceiling, comfortably inside the ADXL's.
+        </figcaption>
+      </figure>
+
+      <div class="call crit">
+        <span class="tag">Do not train on the MMA8451Q</span>
+        <p>
+          Its clipping is <strong>class-correlated</strong>: 23.3% of falls versus 0.5% of ADLs. A
+          model given MMA channels can reach high accuracy by detecting the saturation signature
+          rather than the motion — a shortcut that evaporates on any device with different range.
+          Worse, the clipping destroys exactly the peak-amplitude information a fall detector needs.
+          Use the ADXL345 as the primary accelerometer; keep the MMA only as a redundancy or
+          quiet-motion channel.
+        </p>
+      </div>
+
+      <h3>Neither accelerometer is calibrated</h3>
+      <p>
+        I isolated <strong>21,562 static one-second windows</strong> across the corpus (acceleration
+        s.d.&nbsp;&lt;&nbsp;0.02&nbsp;g, mean |gyro|&nbsp;&lt;&nbsp;3&nbsp;°/s) and fitted an
+        axis-aligned ellipsoid to the resting gravity vector. A perfectly calibrated sensor puts
+        every static point on a unit sphere; these do not.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Sensor</th>
+              <th>Offset x</th>
+              <th>Offset y</th>
+              <th>Offset z</th>
+              <th>Gain x</th>
+              <th>Gain y</th>
+              <th>Gain z</th>
+              <th>|a| at rest</th>
+              <th>s.d. after calib.</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>ADXL345</td>
+              <td class="num">+11.2 mg</td>
+              <td class="num">+19.1 mg</td>
+              <td class="num hi">−57.8 mg</td>
+              <td class="num">+1.69%</td>
+              <td class="num">+2.04%</td>
+              <td class="num">−0.60%</td>
+              <td class="num">0.997 ± 0.051</td>
+              <td class="num">± 0.040</td>
+            </tr>
+            <tr>
+              <td>MMA8451Q</td>
+              <td class="num">−6.7 mg</td>
+              <td class="num">+34.6 mg</td>
+              <td class="num">−3.7 mg</td>
+              <td class="num">−0.22%</td>
+              <td class="num">+1.39%</td>
+              <td class="num">+0.01%</td>
+              <td class="num">0.988 ± 0.025</td>
+              <td class="num">± 0.022</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        The ADXL's z-axis carries a −58&nbsp;mg offset and its x/y gains run ~2% high. Resting
+        magnitude spans 0.91–1.09&nbsp;g across the 5th–95th percentile, and individual files reach
+        0.82&nbsp;g. A global calibration removes only part of it — residual s.d. falls from 0.051
+        to 0.040 — because the rest is per-session variation from remounting the belt.
+        <strong
+          >Prefer magnitude- and orientation-invariant features, or calibrate per recording using
+          its own static periods.</strong
+        >
+      </p>
+
+      <h3>200 Hz is roughly 4× more than the signal needs</h3>
+      <p>
+        Comparing the power spectrum of active windows against the sensors' own static noise floor
+        settles the sampling-rate question. In active windows, spectral density between 1–20&nbsp;Hz
+        exceeds density at 60–100&nbsp;Hz by a factor of <strong>2,218</strong>. In static windows
+        the ADXL's spectrum is nearly flat — 1–20&nbsp;Hz sits only 1.8× above 60–100&nbsp;Hz —
+        which is the signature of broadband electronic noise, not signal.
+      </p>
+
+      <p>
+        The confirmation is a neat inversion: the activities with the <em>highest</em> 95%-energy
+        frequency are the <em>quietest</em> ones. D16 (standing, bending without bending the knees)
+        tops the corpus at 40&nbsp;Hz; jogging and stair-climbing sit near 8–12&nbsp;Hz.
+        High-frequency content tracks the absence of motion, so it is noise.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">High frequency means low signal</p>
+        <p class="figsub">
+          median 95%-energy frequency vs. median signal energy, per activity · log x-axis
+        </p>
+        <div class="scroller"><div id="c-f95"></div></div>
+        <figcaption>
+          If the energy above 20 Hz were real impact content, falls (orange) would sit high and to
+          the right. Instead <b>f95 falls as activity energy rises</b> — the quiet activities are
+          simply measuring the sensor's own noise floor. The ADXL's static RMS is
+          <b>7.98 mg</b> against a quantisation floor of only 1.13 mg, so it is dominated by
+          electronic noise, not by its 13-bit ADC.
+        </figcaption>
+      </figure>
+
+      <div class="call info">
+        <span class="tag">Practical consequence</span>
+        <p>
+          Decimate to <strong>50&nbsp;Hz</strong> with a proper anti-alias filter. It preserves
+          everything below 25&nbsp;Hz — which is essentially all the signal — cuts compute and
+          memory 4×, and discards a band that is mostly noise. The three sensors are not equally
+          band-limited: the lag-1 autocorrelation of the first difference is 0.90 for the gyroscope,
+          0.49 for the MMA and 0.23 for the ADXL, so the ITG3200 is heavily internally low-pass
+          filtered while the ADXL is not. Filter them to a common bandwidth before fusing.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================= 4 -->
+    <section id="fingerprint">
+      <span class="h2num">Section 04</span>
+      <h2>Every subject carries a device fingerprint</h2>
+      <p class="sub">
+        Resting gyroscope bias splits the 38 subjects into three tight clusters that follow the
+        recording schedule, not the people.
+      </p>
+
+      <p>
+        Averaging the gyroscope reading over each subject's static windows gives a zero-rate offset
+        — a property of the hardware, not the person. Plotted, the 38 subjects fall into three
+        clusters so tight that within-cluster spread is a fraction of the gaps between them.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Resting gyroscope bias by subject</p>
+        <p class="figsub">mean of static windows · x-axis vs y-axis zero-rate offset, °/s</p>
+        <div class="scroller"><div id="c-dev"></div></div>
+        <figcaption>
+          Cluster C is exactly <b>SA14–SA23 plus SE07–SE15</b> — two contiguous blocks of subject
+          IDs, i.e. one recording campaign. Clusters A and B interleave across SA01–SA13 and
+          SE01–SE06, consistent with two units alternating in an earlier campaign. <b>SA06</b> sits
+          alone.
+        </figcaption>
+      </figure>
+
+      <p>
+        Three sensor units, then, with the subject blocks that used them clearly visible. The
+        consequence is a leakage channel: a classifier fed six numbers — three accelerometer and
+        three gyroscope resting biases from a single one-second window — recovers
+        <strong>which of the 38 subjects produced it with 69.6% accuracy</strong>, against a 2.6%
+        chance rate.
+      </p>
+
+      <div class="call warn">
+        <span class="tag">Split by subject, and check the batch</span>
+        <p>
+          Because the bias is constant within a subject, any split that puts trials from the same
+          person on both sides of the train/test boundary lets a model memorise the fingerprint.
+          Subject-wise grouping is the minimum. If you want a genuinely conservative estimate, hold
+          out an entire device cluster — the SA14–SA23 / SE07–SE15 block is a natural, and unusually
+          honest, test set.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================= 5 -->
+    <section id="leak">
+      <span class="h2num">Section 05</span>
+      <h2>The posture shortcut</h2>
+      <p class="sub">
+        One scalar — is the subject horizontal in the last two seconds? — separates 1,798 falls from
+        2,707 ADLs with 99.5% sensitivity and not one false positive.
+      </p>
+
+      <p>
+        This is the single most important thing to know before modelling SisFall, and it is a
+        property of the recording protocol rather than of falling.
+      </p>
+
+      <p>
+        Every fall trial ends the same way: the subject lands on the mattress and
+        <em>stays there</em> for the remainder of the 15-second recording. Every ADL trial ends with
+        the subject upright — even the ones that involve lying down, because D12, D13 and D14 all
+        return the subject to sitting or to the starting posture before the recording stops. Measure
+        the tilt of the gravity vector over the final two seconds of each file and the classes fall
+        apart cleanly.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Body tilt over the last two seconds of each recording</p>
+        <p class="figsub">
+          angle between final orientation and the trial's own starting orientation · 5° bins
+        </p>
+        <div class="scroller"><div id="c-post"></div></div>
+        <figcaption>
+          Two distributions that barely touch. Median end-tilt is
+          <b>1.9°–34.2° for every one of the 19 ADL classes</b> and
+          <b>90.0°–96.1° for every one of the 15 fall classes</b>. At the optimal threshold of 56°
+          there are <b>zero false positives</b> among 2,707 ADL trials.
+        </figcaption>
+      </figure>
+
+      <p>
+        As a single-feature classifier this reaches <strong>ROC-AUC 0.99989</strong> — 99.5%
+        sensitivity at 100.0% specificity. For comparison, peak acceleration, the feature the
+        fall-detection literature is built on, manages 0.934 on the same data. The gap is not
+        subtle.
+      </p>
+
+      <p>
+        The nine missed falls are themselves revealing:
+        <strong>five of them are SA14's entire set of F11 trials</strong> (falling backward when
+        trying to sit down), where that subject ended up seated rather than prone. The cue tracks
+        the protocol so tightly that its only failures are the trials where a subject deviated from
+        it.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Single feature (whole-file)</th>
+              <th>ROC-AUC</th>
+              <th>Sensitivity</th>
+              <th>Specificity</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Body tilt over the final 2 s</td>
+              <td class="num hi">0.99989</td>
+              <td class="num">99.5%</td>
+              <td class="num">100.0%</td>
+            </tr>
+            <tr>
+              <td>Horizontal-plane rolling s.d. (0.5 s)</td>
+              <td class="num">0.9791</td>
+              <td class="num">94.8%</td>
+              <td class="num">90.9%</td>
+            </tr>
+            <tr>
+              <td>Peak angular rate</td>
+              <td class="num">0.9263</td>
+              <td class="num">89.4%</td>
+              <td class="num">84.4%</td>
+            </tr>
+            <tr>
+              <td>Peak acceleration magnitude</td>
+              <td class="num">0.9336</td>
+              <td class="num">93.8%</td>
+              <td class="num">76.8%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="call crit">
+        <span class="tag">What this invalidates</span>
+        <p>
+          Any whole-file classification of SisFall is <strong>degenerate</strong>. A model given
+          complete trials will discover the end-posture cue whether or not you intended it to, and a
+          reported 99%+ file-level accuracy is evidence of nothing except that the shortcut was
+          available. It does not transfer: a real wearable sees a continuous stream with no trial
+          boundary, no "end of file", and no guarantee the wearer stays down.
+        </p>
+        <p>
+          Nor is the fix to delete a feature — the cue lives in the raw signal, so any sufficiently
+          flexible model recovers it. <strong>The fix is to change the task.</strong>
+        </p>
+      </div>
+
+      <figure class="breakout">
+        <p class="figtitle">A fall and the three ADLs most often mistaken for one</p>
+        <p class="figsub">subject SA06, first trial of each · 50 Hz · ADXL345</p>
+        <div class="scroller"><div id="c-trace"></div></div>
+        <figcaption>
+          Top row — acceleration magnitude. The stumble, the jump and the chair-collapse all produce
+          impact peaks in the same 4–9 g band as the fall. Bottom row — body tilt.
+          <b>Only the fall stays horizontal</b>, and that, not the peak, is what the file-level task
+          is actually measuring.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- ============================================================= 6 -->
+    <section id="classes">
+      <span class="h2num">Section 06</span>
+      <h2>Peak acceleration alone cannot do it</h2>
+      <p class="sub">
+        Six ADL classes routinely exceed the best single threshold. Four fall classes routinely fall
+        below it.
+      </p>
+
+      <p>
+        Strip away the posture cue and the classic threshold detector is left with the overlap it
+        has always had. The Youden-optimal threshold on peak magnitude is 3.04&nbsp;g; at that
+        setting <strong>every single D04 trial (jogging quickly) is a false positive</strong>, along
+        with 97.5% of fast stair-climbing, 95.8% of gentle jumps and 95.0% of stumbles.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Peak acceleration magnitude by activity</p>
+        <p class="figsub">
+          5th–95th percentile range, median marked · sorted by median · dashed line = Youden-optimal
+          threshold, 3.04 g
+        </p>
+        <div class="scroller"><div id="c-box"></div></div>
+        <figcaption>
+          Falls (orange) and ADLs (blue) interleave heavily through the middle of the range.
+          <b>F13</b> — falling forward while sitting — has a lower median peak than <b>D04</b>,
+          <b>D06</b>, <b>D19</b> and <b>D18</b>. Impact magnitude is a weak sole discriminator,
+          exactly as the wearables literature reports.
+        </figcaption>
+      </figure>
+
+      <p>
+        The four hardest falls are the low-energy ones. <strong>F13</strong> (fainting forward out
+        of a chair) is missed 25.8% of the time at that threshold, F10 11.8%, F15 10.0% and F07 9.2%
+        — all of them short-drop or partially-arrested falls. Meanwhile the six activities above are
+        precisely the ones a real user does every day. This is the actual difficulty of the problem,
+        and it is why the posture shortcut is so seductive.
+      </p>
+
+      <div class="call info">
+        <span class="tag">Keep these as your hard-negative set</span>
+        <p>
+          <span class="m">D04</span> jogging quickly · <span class="m">D06</span> stairs quickly ·
+          <span class="m">D19</span> gentle jump · <span class="m">D18</span> stumble ·
+          <span class="m">D03</span> jogging slowly · <span class="m">D11</span> collapsing into a
+          chair · <span class="m">D14</span> rolling over in bed. Report false-alarm rates on these
+          separately — aggregate specificity hides them, because the other twelve ADL classes are
+          trivially easy.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================= 7 -->
+    <section id="benchmark">
+      <span class="h2num">Section 07</span>
+      <h2>An honest benchmark</h2>
+      <p class="sub">
+        Re-pose the task as online detection, and the numbers become both lower and meaningful.
+      </p>
+
+      <p>
+        The task a wearable actually performs is: given the last two seconds, is a fall happening
+        right now? I rebuilt the dataset that way — decimated to 50&nbsp;Hz, 2&nbsp;s windows at
+        0.5&nbsp;s stride, 36 features per window. A window is <strong>positive</strong> if its
+        centre lands within ±0.5&nbsp;s of the impact; windows from 0.5–1.75&nbsp;s away are dropped
+        as a guard band; everything else is negative —
+        <em>including the post-impact period when the subject is lying motionless on the floor</em>.
+        That last choice is what removes the shortcut, because now "lying down" appears on both
+        sides of the label.
+      </p>
+
+      <p>
+        That yields 136,153 usable windows, 3,677 of them positive (2.70%). Evaluated with
+        subject-wise 5-fold grouping, a gradient-boosted tree reaches ROC-AUC 0.9992 and PR-AUC
+        0.9944.
+      </p>
+
+      <h3>What the model is actually using</h3>
+      <p>
+        Permutation importance puts within-window orientation change and end-of-window tilt far
+        ahead of everything else — which invites the conclusion that the posture cue has survived.
+        Ablation says otherwise, and the disagreement is instructive: these features are heavily
+        redundant, so permutation importance credits whichever one the model happened to pick.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Feature set</th>
+              <th>Features</th>
+              <th>ROC-AUC</th>
+              <th>PR-AUC</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>All features</td>
+              <td class="num">36</td>
+              <td class="num">0.9992</td>
+              <td class="num">0.9944</td>
+            </tr>
+            <tr>
+              <td>Posture features removed</td>
+              <td class="num">34</td>
+              <td class="num">0.9994</td>
+              <td class="num">0.9926</td>
+            </tr>
+            <tr>
+              <td>Accelerometer only</td>
+              <td class="num">28</td>
+              <td class="num">0.9992</td>
+              <td class="num">0.9946</td>
+            </tr>
+            <tr>
+              <td>Accelerometer only, no posture</td>
+              <td class="num">26</td>
+              <td class="num">0.9994</td>
+              <td class="num">0.9927</td>
+            </tr>
+            <tr>
+              <td>SMV magnitude features only</td>
+              <td class="num">14</td>
+              <td class="num">0.9980</td>
+              <td class="num">0.9515</td>
+            </tr>
+            <tr>
+              <td>Posture features only</td>
+              <td class="num">2</td>
+              <td class="num">0.9932</td>
+              <td class="num">0.8353</td>
+            </tr>
+            <tr>
+              <td>Peak magnitude alone</td>
+              <td class="num">1</td>
+              <td class="num">0.9677</td>
+              <td class="num hi">0.5617</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        Removing both posture features costs 0.0018 PR-AUC — nothing. The kinematics carry the
+        signal on their own. The gyroscope is also <strong>redundant</strong>: accelerometer-only
+        matches the full set exactly, so a single-accelerometer device loses nothing here. But
+        magnitude features alone give up 4.3 points of PR-AUC, and peak magnitude alone collapses to
+        0.56. <strong>Direction matters; the second accelerometer and the gyroscope do not.</strong>
+      </p>
+
+      <h3>Subject-wise grouping matters less than expected</h3>
+      <p>
+        Random 5-fold reaches PR-AUC 0.9989 against 0.9944 for subject-wise — a real but small
+        optimism of 0.45 points. Worth reporting honestly: on <em>this</em> task the leakage penalty
+        is modest, because the impact signature is stereotyped across people. That is not licence to
+        skip subject-wise splitting; it is a reason to state which you used.
+      </p>
+
+      <h3>The number that actually matters</h3>
+      <p>
+        Window-level AUC is not a deployment metric. Converting the out-of-fold predictions into
+        <em>events</em> — merging consecutive firing windows, then counting how many independent
+        alarms occur per hour of ADL — gives the curve a product team would ask for.
+      </p>
+
+      <figure class="breakout">
+        <p class="figtitle">Detection rate against false alarms per hour</p>
+        <p class="figsub">
+          subject-wise out-of-fold predictions · 14.5 h of ADL · event-merged · log x-axis
+        </p>
+        <div class="scroller"><div id="c-roc"></div></div>
+        <figcaption>
+          At a decision threshold of 0.9 the detector catches
+          <b>98.6% of fall trials at 1.52 false alarms per hour</b>. Tightening to 0.999 trades
+          sensitivity down to 93.5% for 0.55/h. There is no setting on this curve that a person
+          would tolerate wearing all day.
+        </figcaption>
+      </figure>
+
+      <div class="call warn">
+        <span class="tag">Read both directions of the bias</span>
+        <p>
+          1.5 alarms per hour is <em>pessimistic</em> as a real-world figure — SisFall's ADL corpus
+          is deliberately enriched with jogging, stumbling and jumping, while a real day is mostly
+          sitting and standing. It is simultaneously <em>optimistic</em> about sensitivity: these
+          are rehearsed falls onto a mattress by healthy young adults who knew they were about to
+          fall. Neither bias cancels the other, and the direction of each is worth stating in any
+          write-up.
+        </p>
+      </div>
+
+      <h3>The elderly cost more</h3>
+      <p>
+        Training on adults and thresholding at 0.9, the false-alarm rate on elderly ADL is
+        <strong>2.00/h against 1.26/h for adults — 1.6× higher</strong>, on the same activities. The
+        worst offender is <span class="m">D14</span>, changing position while lying on one's back:
+        17.4 false alarms per hour of that activity. An older adult turning over in bed looks like a
+        fall to a model trained on younger bodies.
+      </p>
+
+      <div class="scroller">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Activity</th>
+              <th>Code</th>
+              <th>False alarms / hour</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Change position while lying on back</td>
+              <td class="code">D14</td>
+              <td class="num hi">17.37</td>
+            </tr>
+            <tr>
+              <td>Sit, lie down quickly, sit again</td>
+              <td class="code">D13</td>
+              <td class="num hi">10.00</td>
+            </tr>
+            <tr>
+              <td>Stumble while walking</td>
+              <td class="code">D18</td>
+              <td class="num">5.00</td>
+            </tr>
+            <tr>
+              <td>Gentle jump to reach a high object</td>
+              <td class="code">D19</td>
+              <td class="num">5.00</td>
+            </tr>
+            <tr>
+              <td>Walking upstairs and downstairs quickly</td>
+              <td class="code">D06</td>
+              <td class="num">2.44</td>
+            </tr>
+            <tr>
+              <td>Trying to get up, collapsing into a chair</td>
+              <td class="code">D11</td>
+              <td class="num">1.58</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-family: var(--sans); font-size: 12.5px; color: var(--ink-3); margin-top: -6px">
+        All other ADL classes produced zero false alarms at this threshold.
+      </p>
+    </section>
+
+    <!-- ============================================================= 8 -->
+    <section id="recipe">
+      <span class="h2num">Section 08</span>
+      <h2>How to model it</h2>
+      <p class="sub">Eight decisions, each following from something above.</p>
+
+      <ul class="pts">
+        <li>
+          <strong>Take the subject from the folder, not the filename.</strong> Five files disagree,
+          and they cross the adult/elderly boundary.
+        </li>
+        <li>
+          <strong>Use the ADXL345; drop the MMA8451Q.</strong> The ±8&nbsp;g sensor clips in 23% of
+          falls and 0.5% of ADLs — a class-correlated artifact that a model will happily exploit.
+          The gyroscope adds nothing measurable here, so an accelerometer-only pipeline is a
+          defensible simplification.
+        </li>
+        <li>
+          <strong>Decimate to 50&nbsp;Hz</strong> with an anti-alias filter. Above ~25&nbsp;Hz the
+          ADXL is measuring its own noise floor.
+        </li>
+        <li>
+          <strong>Never evaluate on whole files.</strong> Use overlapping windows with the
+          post-impact lying period labelled negative, or the end-posture cue solves the task for
+          you.
+        </li>
+        <li>
+          <strong>Group splits by subject at minimum</strong>, and prefer holding out the SA14–SA23
+          / SE07–SE15 device block for a conservative estimate.
+        </li>
+        <li>
+          <strong>Report event-level false alarms per hour</strong>, not window accuracy. A 0.999
+          AUC and an unusable product are entirely compatible.
+        </li>
+        <li>
+          <strong>Break out the seven hard negatives</strong> (D04, D06, D19, D18, D03, D11, D14)
+          separately. Aggregate specificity is dominated by twelve trivial classes.
+        </li>
+        <li>
+          <strong>Do not claim elderly-fall performance.</strong> All 75 elderly fall trials come
+          from one judo instructor. The elderly cohort supports claims about false alarms, and
+          nothing else.
+        </li>
+      </ul>
+
+      <div class="call good">
+        <span class="tag">Where the headroom is</span>
+        <p>
+          The honest ceiling on this corpus is roughly
+          <strong>98–99% trial sensitivity at 1–2 false alarms per hour</strong>, subject-wise,
+          using windowed features on a single accelerometer. Gains beyond that will come from
+          reducing false alarms on the seven hard negatives and from post-fall confirmation logic —
+          not from a larger model, and not from the sensors SisFall already gives you.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span
+      >SisFall v1.0 · A. Sucerquia, J.D. López, J.F. Vargas-Bonilla · SISTEMIC, Universidad de
+      Antioquia · February 2016</span
+    >
+    <span>All figures computed from 4,505 raw files / 15,858,929 samples</span>
+  </footer>
+</div>
+<div id="tip" role="status" aria-live="polite"></div>

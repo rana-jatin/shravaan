@@ -21,7 +21,9 @@ import { weatherCapability } from "./weather.ts";
 import { newsCapability } from "./news.ts";
 import { musicCapability } from "./music.ts";
 import { calendarCapability } from "./calendar.ts";
+import { panchangCapability } from "./panchang.ts";
 import { emergencyCapability } from "./emergency.ts";
+import { voiceCapability } from "./voice.ts";
 
 export const CAPABILITIES: readonly Capability[] = [
   coreCapability,
@@ -40,5 +42,12 @@ export const CAPABILITIES: readonly Capability[] = [
   newsCapability,
   musicCapability,
   calendarCapability,
+  // Beside the calendar it answers the same kind of question for. It makes no
+  // outbound call, but it is off until a deployment names a place and the
+  // traditions a person keeps, so it sits with the ones that need configuring.
+  panchangCapability,
   emergencyCapability,
+  // Last: it is about the device, not about anything the person asks after,
+  // and it is off unless a deployment decided who may consent (ADR 0015 OQ3).
+  voiceCapability,
 ];

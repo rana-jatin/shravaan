@@ -6,7 +6,8 @@ the three promises this boundary makes and that nothing else can enforce:
 
   a key is required, and a missing key is a refusal rather than an open door;
   one user's readings and alerts are never reachable through another's uid;
-  the context payload carries no health data, ever.
+  the context payload carries no health data, ever;
+  the snapshot carries numbers and times, and nothing that judges them.
 
 The last one is a test about a `for` loop that does not exist, which is an odd
 thing to assert — but it is the assertion that stops somebody adding a
@@ -14,6 +15,7 @@ thing to assert — but it is the assertion that stops somebody adding a
 conversation by mentioning an eighty-year-old's pulse.
 """
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -274,6 +276,182 @@ async def test_a_user_with_no_device_reads_back_nothing_rather_than_failing(
 ) -> None:
     assert (await client.get(f"/api/v1/companion/vitals/{elder}", headers=KEY)).json() == []
     assert (await client.get(f"/api/v1/companion/alerts/{elder}", headers=KEY)).json() == []
+    snapshot = (await client.get(f"/api/v1/companion/snapshot/{elder}", headers=KEY)).json()
+    assert (snapshot["rows"], snapshot["last_fall"]) == ([], None)
+
+
+# --------------------------------------------------------------------------
+# The snapshot a companion that opted in renders every turn
+# --------------------------------------------------------------------------
+
+
+def _ago(hours: float) -> str:
+    return (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+
+
+async def _stream(client: AsyncClient, device: dict[str, Any], **point: Any) -> None:
+    response = await client.post(
+        "/api/v1/telemetry/stream", json={"points": [point]}, headers=device["headers"]
+    )
+    assert response.status_code in (200, 201, 202), response.text
+
+
+async def test_the_snapshot_is_the_newest_reading_of_each_kind(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    """
+    NEWEST PER METRIC, NOT NEWEST ROWS. The oxygen reading here is the oldest
+    row of the three, and a newest-rows endpoint with a small limit would have
+    dropped it behind two pulses.
+    """
+    await _stream(client, paired_device, recorded_at=_ago(3), heart_rate_bpm=70, spo2_percent=97)
+    await client.post(
+        f"/api/v1/companion/vitals/{elder}",
+        json={"recorded_at": _ago(2), "systolic_mmhg": 138, "diastolic_mmhg": 84},
+        headers=KEY,
+    )
+    await _stream(client, paired_device, recorded_at=_ago(1), heart_rate_bpm=80)
+
+    response = await client.get(f"/api/v1/companion/snapshot/{elder}", headers=KEY)
+    assert response.status_code == 200, response.text
+    rows = response.json()["rows"]
+
+    # Newest first — the companion keeps the first of each kind it meets, and
+    # the oxygen row also carries an older pulse than the newest one.
+    stamps = [row["recorded_at"] for row in rows]
+    assert stamps == sorted(stamps, reverse=True)
+
+    def newest(metric: str) -> Any:
+        return next(row[metric] for row in rows if row[metric] is not None)
+
+    assert newest("heart_rate_bpm") == 80
+    assert newest("spo2_percent") == 97
+    assert (newest("systolic_mmhg"), newest("diastolic_mmhg")) == (138, 84)
+    assert {row["source"] for row in rows} == {"device", "self_reported"}
+
+
+async def test_every_time_goes_out_with_its_offset(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    """
+    FOUND BY RUNNING THE REAL CLIENT AGAINST THIS SERVICE. SQLite hands a
+    stored time back naive, and JavaScript reads an ISO time with no offset
+    as the receiver's local time — so a companion in India aged a reading taken
+    five minutes earlier by five and a half hours. This suite runs on SQLite,
+    so it is exactly the case it can see.
+    """
+    await _stream(client, paired_device, recorded_at=_ago(0.1), spo2_percent=96)
+    await _stream(client, paired_device, recorded_at=_ago(0.2), motion_state="fall")
+
+    body = (await client.get(f"/api/v1/companion/snapshot/{elder}", headers=KEY)).json()
+    stamps = [row["recorded_at"] for row in body["rows"]] + [body["last_fall"]["recorded_at"]]
+    for stamp in stamps:
+        assert datetime.fromisoformat(stamp).utcoffset() == timedelta(0), stamp
+
+    # /vitals shares the schema, and `recent_vitals` hands these to the model.
+    rows = (await client.get(f"/api/v1/companion/vitals/{elder}", headers=KEY)).json()
+    assert all(datetime.fromisoformat(r["recorded_at"]).tzinfo is not None for r in rows)
+
+
+async def test_a_reading_older_than_the_window_is_absent(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    """
+    An oxygen level from last month, rendered beside today's pulse with
+    nothing to set it apart, reads as current. Absent is the true answer.
+    """
+    await _stream(client, paired_device, recorded_at=_ago(30), spo2_percent=95)
+
+    default = await client.get(f"/api/v1/companion/snapshot/{elder}", headers=KEY)
+    assert default.json()["rows"] == []
+
+    wider = await client.get(f"/api/v1/companion/snapshot/{elder}?max_age_hours=48", headers=KEY)
+    assert [row["spo2_percent"] for row in wider.json()["rows"]] == [95]
+
+
+async def test_the_window_cannot_be_widened_into_an_export(
+    client: AsyncClient, elder: str
+) -> None:
+    response = await client.get(f"/api/v1/companion/snapshot/{elder}?max_age_hours=720", headers=KEY)
+    assert response.status_code == 422
+
+
+async def test_a_fall_is_a_time_and_a_source_and_nothing_about_confidence(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    """
+    The detector's probability is kept — in `raw_payload`, for whoever
+    evaluates the detector — and does not travel. "0.97" next to the word
+    "fall" in a prompt is an invitation to tell somebody they probably fell.
+    """
+    await _stream(
+        client,
+        paired_device,
+        recorded_at=_ago(0.5),
+        motion_state="fall",
+        raw_payload={"detector": "sisfall-hgb-v1", "peak_prob": 0.9731, "threshold": 0.96},
+    )
+
+    response = await client.get(f"/api/v1/companion/snapshot/{elder}", headers=KEY)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body["last_fall"]) == {"recorded_at", "source"}
+    assert body["last_fall"]["source"] == "device"
+    for leaked in ("0.9731", "peak_prob", "threshold", "sisfall"):
+        assert leaked not in response.text, f"{leaked!r} reached the snapshot"
+
+
+async def test_the_snapshot_carries_numbers_and_nothing_that_judges_them(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    """
+    THE ASSERTION THIS ENDPOINT EXISTS UNDER. It is rendered into a language
+    model's prompt every turn, so a band, a direction or an alert here is
+    medical advice with extra steps. The reading below is far outside the
+    bands and did raise an alert; none of that may show.
+    """
+    await _stream(client, paired_device, recorded_at=_ago(0.2), heart_rate_bpm=195)
+    assert (await client.get(f"/api/v1/companion/alerts/{elder}", headers=KEY)).json()
+
+    response = await client.get(f"/api/v1/companion/snapshot/{elder}", headers=KEY)
+    body = response.json()
+
+    assert set(body) == {"generated_at", "max_age_hours", "rows", "last_fall"}
+    assert set(body["rows"][0]) == {
+        "recorded_at",
+        "heart_rate_bpm",
+        "spo2_percent",
+        "temperature_c",
+        "systolic_mmhg",
+        "diastolic_mmhg",
+        "glucose_mgdl",
+        "source",
+    }
+    serialised = response.text.lower()
+    for forbidden in ("alert", "anomaly", "direction", "threshold", "severity", "note", "normal"):
+        assert forbidden not in serialised, f"{forbidden!r} reached the snapshot"
+
+
+async def test_one_users_snapshot_is_not_readable_through_another_uid(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    await _stream(client, paired_device, recorded_at=_ago(1), spo2_percent=96)
+    other = await client.post(
+        "/api/v1/auth/provision",
+        json={
+            "email": "snapshot-stranger@example.com",
+            "full_name": "A Stranger",
+            "role": "relative",
+            "password": "a-sufficiently-long-test-password",
+        },
+    )
+    response = await client.get(f"/api/v1/companion/snapshot/{other.json()['id']}", headers=KEY)
+    assert response.status_code == 200
+    assert (response.json()["rows"], response.json()["last_fall"]) == ([], None)
+
+
+async def test_the_snapshot_needs_the_key(client: AsyncClient, elder: str) -> None:
+    assert (await client.get(f"/api/v1/companion/snapshot/{elder}")).status_code == 401
 
 
 # --------------------------------------------------------------------------

@@ -778,3 +778,204 @@ was appointments on the wrong day; this is a symptom nobody reported. Every one 
 service answering **confidently and wrongly**, and every one was found by probing a live
 provider rather than by a test failing. A hermetic test suite cannot catch this class at all —
 it can only check that we handle the shape we were given.
+
+---
+
+## D13 — The Pi's own air temperature, filed as the person's
+
+**Severity:** false alarms, and a false reading that looks real · **Status:** fixed 2026-09-19 ·
+**Effort:** one line
+
+Found while planning [ADR 0014](adr/0014-health-snapshot-in-prompt.md), which would have put
+the same number into the model's prompt as the person's temperature.
+
+### Symptom
+
+Only where the safety service ingests the Pi over MQTT (`MQTT_ENABLED=true` on
+`elderguard-backend`; off by default). There, the Pi's reading landed in the body-temperature
+column every five seconds, and what followed depended on the number:
+
+- **Below 35 °C:** an ANOMALY alert, from the hypothermia band — at most every 15 minutes (the
+  cooldown), and again as soon as one was resolved. Where the companion's vitals capability is
+  configured, it asked the person whether they were all right; where emergency contacts and a
+  mail transport are configured too, their family was emailed when nobody answered.
+- **Above 39 °C:** the same, as a fever. A Pi running inference in a pouch against somebody's
+  body could plausibly get there. Not measured.
+- **Between the two:** no alert, and the number was worse for it. 36.4 °C looks like a body
+  temperature, so `recent_vitals` would have read it back as "your device measured 36.4 °C",
+  and the snapshot in ADR 0014 would have put it in the prompt on every turn.
+- **Below 25 °C** (a Pi not being worn, in a cold room): under the ingest schema's floor for a
+  human body, so the consumer dropped the whole point as `mqtt_invalid_point` — and the IMU
+  sample in the same message with it.
+
+### Cause
+
+`pi/pi_client/main.py` published the BME280's reading as top-level `temperature_c`. The BME280
+is an environmental sensor: it measures the air at the chip. On a Pi worn at the waist that
+air is warmed by the Pi's own processor and by the body through clothing, so the number is
+neither the room's temperature nor the person's. `temperature_c` is the body-temperature
+column, the safety service has no way to tell the difference, and so it judged the reading as
+one.
+
+### Fix
+
+The Pi sends it as `raw_payload.ambient_temperature_c` — ambient in the sensor's sense, the air
+around the chip. Nothing reads it there yet, which is correct: it is not a vital sign.
+`motion_state: "still"` stays so the point still carries something ingest accepts; nothing
+measures it, and that is recorded at the line rather than fixed here.
+
+Reporting a body temperature from the device would take a different sensor, one in contact
+with the skin — and even that measures skin, not core, temperature. It is not a matter of
+relabelling this one.
+
+### What generalises
+
+A column's name is a claim about what was measured. `source: "device"` says a sensor took the
+number and cannot say which sensor, or what it was pointed at — so the only place this could
+be caught was the sender. The first write-up of this defect made the same mistake one level
+down: it called the reading "the room's", which is what a BME280 measures on a desk, not in a
+pouch at somebody's waist.
+
+## D14 — Somebody coughs, and the companion cannot remind them of anything
+
+**Severity:** reminders refused, silently, until the person next speaks · **Status:** fixed
+2026-09-19 · **Effort:** small
+
+Found while building the wake-word slice, where it had a second consequence: a woken device
+whose phase never returns to `listening` never puts its ASR back to sleep. Both ways in were
+reproduced against the default, always-streaming device before they were fixed.
+
+### Symptom
+
+`speakProactively` is legal only from `listening` — that is how a reminder avoids talking over
+somebody. After either of the following, the phase never got back there, and every reminder,
+nudge and check-in was refused as `busy` until the person happened to say something the ASR
+turned into a sentence. For a medication dose, `busy` is a retry on the ladder, and then an
+email to the family saying the reminder was never spoken, while the device sat in a quiet room
+able to say it.
+
+- **An utterance with nothing to answer.** A cough, a breath, the television: anything the VAD
+  took for speech and the ASR could not turn into words. Also everything answered on the spot
+  without a model turn — "help", "band karo", "louder".
+- **Any interruption at all.** The person talks over a reply; they are answered; the phase
+  never leaves `interrupted`.
+
+### Cause
+
+Two gaps in the turn machine, both in the phases where somebody is talking.
+
+The phase leaves `user_speaking` only on `speech_end`, and `speech_end` is applied only by
+`#onFinal` on a turn that reaches the model. Every other ending missed it. Sarvam ends a
+cough with an empty final, and `#onFinal` returned on empty text before applying anything.
+Deepgram ends it with `EndOfTurn` and **no final at all** — `deepgram-asr.ts` emits one only
+for non-empty text. The alarm, the media stop and the volume change all return from `#onFinal`
+before the transition, because none of them is a turn.
+
+`interrupted` had edges for `speech_start` and `partial` and nothing else. A barge-in lands
+there on the interrupter's first sign of speech; the provider does not send a second
+`speech_start` for the same sentence, and the session never applies `partial` events. So the
+interrupter's final found no way out, their reply ran from `interrupted`, and
+`playback_drained` — which has an edge only from `speaking` — could not bring it back.
+
+### Fix
+
+- `interrupted` gains `speech_end → thinking`. The interrupter's finished sentence becomes a
+  turn like any other, and its reply ends in `listening`.
+- A new event, `turn_skipped`, returns `user_speaking` and `interrupted` to `listening`.
+  Nothing else can use it: from any other phase it is refused, so it cannot cut across a reply.
+- One deadline applies it (`UTTERANCE_TIMEOUT_MS`, 8 s). It starts when a phase where somebody
+  is talking is entered, is pushed back by every ASR event — speech start, partial, speech end,
+  final — and is cleared when a real turn moves the phase on. It does not fire under our own
+  voice: the alarm speaks "help is on the way" from `user_speaking`, and a gap under that
+  sentence is where a reminder would cut across it.
+
+**A single deadline rather than a skip at each ending, deliberately.** Skipping as soon as an
+empty final arrived would recover faster. It would also be wrong if Saaras can send a real
+final after an empty one for the same speech, which nobody has measured ([D7](#d7--a-second-final-transcript-mid-reply-is-discarded--measurement-first)).
+That turn would then run from `listening`. The deadline waits until the ASR has said nothing
+at all for 8 s, which is longer than Deepgram's own forced end-of-turn (5 s by default).
+
+What this costs: after a cough, a reminder that falls due within the next 8 seconds is
+refused once, and the ladder retries it.
+
+### Test that closes it
+
+`ai/test/utterance-deadline.test.ts`: both ways in, on each provider's shape. The empty
+final, Deepgram's `speech_end` with no final, a barge-in by noise, and the interrupter
+answered and then reminded. Plus the three limits: every event pushes the deadline back, a
+real turn clears it, and it waits out the alarm's acknowledgement. Each part of the fix was
+removed in turn, and a test failed each time.
+
+## D15 — After its first reply, the companion never finishes speaking
+
+**Severity:** every reminder refused as `busy` after a session's first reply; a woken device
+never sleeps · **Status:** fixed 2026-09-19 · **Effort:** small
+
+Found by running W-1 ([ADR 0015](adr/0015-wake-word-and-speaker-verification.md)) against a
+live key for the first time. The reply came back, and `sleep` never did.
+
+### Symptom
+
+From the end of a session's first reply until it closed, the phase stayed `speaking`. On every
+device, streaming or woken:
+
+- **No reminder, nudge or check-in could be spoken.** `proactive_speech` is legal only from
+  `listening`, so each was refused as `busy` and climbed the ladder to an email to the family.
+  D14's symptom, without the cough.
+- **A woken device never went back to sleep.** The ASR stayed open, and billed, until the
+  device disconnected.
+- **D14's fix stood down.** `#skipTurn` waits while the echo guard thinks we are speaking, and
+  from the end of any reply it did.
+- **Every later utterance arrived as a barge-in** on a reply that had ended long before. It was
+  held for a transcript and checked against everything the companion had said since the last
+  barge-in. The conversation carried on this way, which is why nobody noticed.
+
+### Cause
+
+Only `done` ends a reply (`playback_drained`), and it fires on Bulbul's completion event.
+`sarvam-tts.ts` asked for that event with `send_completion_event: true` in the config frame.
+Bulbul accepts the field there and ignores it: against a live key, a flushed reply produced its
+audio frames and nothing else. The same flag in the connection's query string produces
+`{"type":"event","data":{"event_type":"final"}}` after each flush, and the parser already knew
+that frame. Nothing had ever put a Bulbul frame through `SarvamTts`, and the test fake emits
+`done` whenever it is asked to.
+
+### Fix
+
+- The flag moves to the query string.
+- **A reply ends when the device has played it, not when Bulbul has finished it.** With the
+  event arriving, ending the reply at `done` would have been wrong in a new way: Bulbul sends a
+  reply several times faster than it plays (4.7 s of audio, all sent within 0.9 s, live). At
+  `done` the echo guard would stand down with our own voice still coming out of the speaker,
+  talking over the rest of the reply would not stop it, and a woken device would start its
+  quiet time before the person had heard the question. The session adds up the audio it has
+  sent and waits that out after `done`. That is a lower bound, because the device's own
+  buffering is not visible from the server.
+- **A turn that runs a tool flushes twice,** once for the filler and once for the reply. So the
+  filler's drain stands down if any text went to Bulbul, or any audio came back, after its
+  `done`. That text was flushed too, and its own `done` sets the drain that counts.
+- **A barge-in restarts the clock,** because the device has dropped what it was holding.
+
+Measured live after the fix: by the server's count the reply finished playing 14.78 s into the
+session, and `sleep` arrived at 24.79 s, the configured 10 s later.
+
+### Test that closes it
+
+- **`ai/test/sarvam-tts.test.ts`** (new, the first test of the Bulbul client on a socket): the
+  flag is in the query string, and the live event frame, verbatim, becomes `done`.
+- **`ai/test/session.test.ts`:**
+  - a reply stays `speaking` until its audio has had time to play;
+  - a filler's end does not end the reply after it, whether the reply's text reached Bulbul
+    before or after the filler's `done`;
+  - a barge-in restarts the clock.
+- **`ai/test/listening.test.ts`:** a woken device counts its quiet time from the end of
+  playback.
+
+Each part of the fix was removed in turn, and a test failed each time.
+
+### What generalises
+
+`sarvam-tts.ts` has carried `⚠ UNVERIFIED` in its header from the start, naming the message
+field names, and one of those fields was wrong. A fake that emits an event on request proves
+the session handles the event. It says nothing about whether the provider ever sends it.
+[D11](#d11--the-asr-standby-has-never-heard-a-word) had the same shape on Deepgram.

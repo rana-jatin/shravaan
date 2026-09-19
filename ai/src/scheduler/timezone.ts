@@ -27,6 +27,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import type { Weekday } from "./types.ts";
+
 export type WallClockParts = {
   year: number;
   month: number; // 1-12, as a person writes it
@@ -147,4 +149,19 @@ export function parseWallClock(value: string): { hour: number; minute: number } 
 /** Local midnight-relative minutes, for comparing times within a day. */
 export function minutesOfDay(time: { hour: number; minute: number }): number {
   return time.hour * 60 + time.minute;
+}
+
+/**
+ * Weekday ints from a tool argument, deduped and sorted — or null, which means
+ * "every day" whether that came in as an empty list or all seven.
+ */
+export function readDays(value: unknown): Weekday[] | null {
+  if (!Array.isArray(value)) return null;
+  const days = value
+    .map((d) => Number(d))
+    .filter((d): d is Weekday => Number.isInteger(d) && d >= 0 && d <= 6);
+  const unique = [...new Set(days)].sort();
+  // Seven of seven is every day, which is what an absent `days` already means.
+  // Storing it explicitly would be a second way to say the same thing.
+  return unique.length === 0 || unique.length === 7 ? null : unique;
 }

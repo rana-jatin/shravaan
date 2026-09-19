@@ -52,6 +52,10 @@ elderguard-backend/
            Python — telemetry from the band, the anomaly bands, alerts, and
            the identity the companion reads at the top of a session. NOT an
            npm workspace; its own pyproject and its own pytest suite.
+SisFall_model/
+           Python — the fall detector: training, the artifact, and the ONE
+           preprocessing implementation, which pi/ imports rather than
+           copies. Its dataset (729 MB) is not in git.
 ```
 
 `ai/` reaches `elderguard-backend` over HTTP and that service never calls back.
@@ -233,12 +237,44 @@ paraphrase the numbers away.
   and exactly one decides whether it landed. A capability that spoke at
   schedule time would make the first attempt follow different rules from the
   retry.
+- **Half of personalization survives a restart and half does not.** Settings a
+  person *chose* — what to call them, the language to open in, pace, reply
+  length, memory on/off — are rows in Postgres on `elderguard-backend` and come
+  back on `JsonContext.preferences`. Facts the distiller *inferred* are in
+  `InMemoryLongTermStore` and are gone on restart. So "call me Amma" outlives a
+  deploy and "my sister is Meera" does not. Both halves are documented at their
+  own ends; the asymmetry is only visible from here.
+- **`VITALS_API_BASE`/`VITALS_API_KEY` also carry preferences.** The name says
+  vitals because that is the capability that configured the client, and
+  `ai/src/capabilities/vitals.ts` contributes `fetchContext`,
+  `savePreferences` and (when opted in) `fetchHealthSnapshot` from it. Unset,
+  `set_preference`, `set_language` and
+  `set_speaking_pace` still work for the conversation in progress and write
+  nothing down — the tools report `remembered: false` rather than promising
+  otherwise.
+- **A stored language is a seed and a TTS voice, never a prompt instruction.**
+  `preferencesBlock` renders the name, the pronouns and the reply length, and
+  deliberately says nothing about language or pace. A standing "speak Tamil"
+  would fight gates 2 and 3 on every code-mixed turn, and a model told to speak
+  slowly writes shorter sentences rather than talking slower. There are tests
+  asserting both absences.
 - **Nothing tells anybody their reading looked wrong.** Vitals results carry a
   number, a unit and a time, and there is a test asserting they carry nothing
   else — a tool result is handed to a language model and spoken aloud in the
   same turn, so a field named `severity` is medical advice with extra steps.
-  The numbers go to the family, who can act on them; the person is asked how
-  they are, in reviewed copy. See `ai/src/capabilities/vitals.ts`.
+  The same holds for the health snapshot below, at both ends. The numbers go to
+  the family, who can act on them; the person is asked how they are, in
+  reviewed copy. See `ai/src/capabilities/vitals.ts`.
+- **With `VITALS_SNAPSHOT_IN_PROMPT=true`, the model sees readings it was not
+  asked about.** Off by default. When on, the newest reading of each kind and
+  the newest fall are rendered LAST in the system message every turn, as
+  reference: the model is told not to raise them, not to judge them, and not
+  to mention a fall first. It is a separate fetch (`fetchHealthSnapshot`,
+  `/companion/snapshot`), not a field on context — context stays health-free
+  for everyone. A turn never waits for it; the fetch starts on a turn and lands
+  for the next. The fall comes from the SisFall model on the Pi's IMU through
+  the existing `motion_state: "fall"` path, and its probability never leaves
+  `raw_payload`. See `docs/adr/0014-health-snapshot-in-prompt.md`.
 - **The anomaly bands live in the Python service and nowhere else.** One place
   judges a vital sign. `ai/src/domain/vitals.ts` mirrors that service's INGEST
   limits so a value that would bounce off the API is refused locally with a
@@ -261,11 +297,58 @@ paraphrase the numbers away.
 - **Game results must never reach care signals.** A digit span looks enough
   like a cognitive screening item that the line has to be written down. Nobody
   consented to a test; it is a pastime.
+- **The panchang is astronomy, and its test is a printed calendar.**
+  `ai/src/domain/panchang/` computes sunrise, tithi and every muhurat in-process
+  (`astronomy-engine`, MIT — no network), and `ai/test/panchang.test.ts` pins it
+  to Drik Panchang's published values. A festival date is a RULE in
+  `festivals.ts`, and a rule without a `verify` flag must have a golden date in
+  that test or the suite fails. So changing a rule means finding the published
+  date it now reproduces, not reasoning about it. Two definitions look wrong and
+  were measured: moonrise is the Moon's centre, not its limb (Drik, to the
+  minute), and a tie between two days goes to the FIRST, not the fuller one.
+- **The panchang offers festivals only for traditions somebody named.**
+  `PANCHANG_TRADITIONS` gates what `find_festival` lists and `get_panchang`
+  mentions; a festival asked for by name is answered for anyone. Nothing may
+  infer a religion — not from language, not from a question once asked. A
+  Muslim household is narrowed once more: `PANCHANG_MUSLIM_SECT` adds a sect's
+  own observances, and three that schools disagree about are offered to nobody
+  (`onlyWhenAsked`). That sect is Muslim-only; the Jain rows' `sect` field
+  exists and still gates nothing.
+- **With no home configured, the panchang asks which city.** Both tools take a
+  `city`, resolved against an offline table of Indian places
+  (`ai/src/domain/places.ts`) — never the weather geocoder, which leaves the
+  country. The model is told to keep passing the city for the rest of the
+  conversation; nothing stores it, so the next session asks again. Weather's
+  old-name table (`PLACE_ALIASES`) lives in that module too. The exception is a
+  Muslim festival, which `find_festival` answers for India without a city — and
+  its no-home description differs from `get_panchang`'s on purpose, because the
+  shared one made the model ask first (measured, in the header of
+  `ai/src/tools/panchang.ts`).
+- **A Muslim festival date is a prediction, and one date for all of India.**
+  `ai/src/domain/hijri/` predicts the crescent at New Delhi for every household
+  — Chennai gets Delhi's date on purpose — and every result carries
+  `moon_sighting: "expected"`. It matched 19 of 20 recent month starts, and 20
+  of 20 with the day-earlier hedge; nothing hears the committees that actually
+  announce them. A Muslim row's golden date in `panchang.test.ts` is a reported
+  day India kept, not a printed calendar. See `docs/adr/0013-muslim-festivals.md`.
+- **The wake word and the voice check run on the device, and fail open.**
+  `pi/pi_client/wake/` (openWakeWord features, our heads on numpy) and
+  `pi/pi_client/voice/` (CAM++ on the wake clip), in-process on the Pi and as
+  a child process of `npm run device -- --wake`. A device whose detector will
+  not load streams all day, as before, and says so. The models are not in git
+  (`pi/models/`) and are PROVISIONAL: W-0 was skipped, the phrase heads were
+  trained on synthetic Bulbul speech only, and every threshold is a default
+  (ADR 0015 W-2). The voiceprint never leaves the device; the server only ever
+  sees `{ match, score, model }`, and "learn my voice" is off unless
+  `VOICE_ENROLMENT_ENABLED` (consent is ADR 0015 open question 3).
 - **`frontend/` and `pi/` are wiring-proof starters, not products.** The
   frontend shows connection status against the device protocol; `pi_client`
   does the mic/speaker/sensor plumbing with mock fallbacks off-device. Neither
   makes a product decision (what the dashboard shows, which sensors ship) —
-  those are still open.
+  those are still open. The one exception is fall detection on the Pi's IMU
+  (`pi_client/fall/`, ADR 0014), which assumes the Pi is worn at the waist and
+  imports its preprocessing from `SisFall_model/src` rather than a copy. Its
+  parity tests (`cd pi && python -m pytest`) are outside `npm run check`.
 
 ---
 
@@ -294,4 +377,4 @@ paraphrase the numbers away.
 | `docs/07-defect-register.md` | Known defects, with the mechanism for each. |
 | `docs/08-follow-ups.md` | What was deliberately not done, and why. |
 | `CONTRIBUTING.md` | Adding a capability, and the rules that go with it. |
-| `docs/adr/` | Ten decisions, including the ones still Proposed. |
+| `docs/adr/` | Fifteen decisions, including the ones still Proposed. |

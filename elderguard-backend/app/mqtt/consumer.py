@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 try:
     import paho.mqtt.client as mqtt
-except ImportError as exc:  # pragma: no cover
+except ImportError:  # pragma: no cover
     mqtt = None
     logger.warning("paho-mqtt is not installed; MQTT support is disabled")
 

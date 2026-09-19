@@ -33,13 +33,10 @@
 
 import type { RadioCatalogue } from "../providers/radio-catalogue.ts";
 import type { LanguageCode } from "@sp-i/shared/domain/types.ts";
+import { NETWORK_FILLER_MS, NETWORK_MS } from "./external.ts";
 import type { ToolSpec } from "./registry.ts";
 import { getJson, nodeFetch, type HttpFetch } from "@sp-i/shared/providers/http.ts";
 import type { SessionToolHost } from "./types.ts";
-
-/** Two network hops at worst (search, then resolve). Radio is one memory read. */
-const MUSIC_MS = 6000;
-const MUSIC_FILLER_MS = 600;
 
 export type MusicMode = "radio" | "song";
 
@@ -167,8 +164,8 @@ export function createPlayMusic(deps: MusicDeps): ToolSpec {
       required: ["mode", "query"],
       additionalProperties: false,
     },
-    deadline_ms: MUSIC_MS,
-    filler_threshold_ms: MUSIC_FILLER_MS,
+    deadline_ms: NETWORK_MS,
+    filler_threshold_ms: NETWORK_FILLER_MS,
     handler: async (args, ctx) => {
       const mode = String(args["mode"] ?? "").trim() as MusicMode;
       const query = String(args["query"] ?? "").trim();

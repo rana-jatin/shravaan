@@ -19,10 +19,36 @@ point is the family's peace of mind, and it is the largest open question in the
 elder-care half.
 
 The caregiver dashboard is where it belongs. `frontend/` is a wiring-proof
-starter that shows connection status and makes no product decision. Until it
-exists, a caregiver sets a reminder up on the device, out loud, standing next
-to the person it is about — which at least means nobody is being watched
-without knowing it.
+starter that shows connection status and a settings panel, and makes no product
+decision beyond them. Until it exists, a caregiver sets a reminder up on the
+device, out loud, standing next to the person it is about — which at least
+means nobody is being watched without knowing it.
+
+### Nobody but the person can edit their preferences
+
+The settings panel is `/preferences/me` and only `/preferences/me`. A caregiver
+editing an elder's settings is a real requirement and needs the pairing
+relationship §2 says nothing establishes — guessing at it would put one user's
+name into another user's prompt. The companion-key route (`PUT
+/companion/preferences/{uid}`) already writes for a named user, so the missing
+piece is authorisation, not plumbing.
+
+### Four preference fields are named and not built
+
+`interests`, `avoid_topics`, `quiet_hours` and `proactive_enabled` were in the
+original design and are deliberately absent from the table. Each needs a product
+decision about what the agent actually *does* with it before a column is worth
+having, and the entries above are the evidence that those decisions are the
+scarce thing here, not the schema.
+
+### There is no way to review what the agent remembers about you
+
+The settings panel has a global memory off switch and the voice path has
+`forget_this` and `recall`. What nobody has is a list: "here is what I know
+about you, delete any of it." That needs an HTTP surface on `backend/`, which
+has none, over a fact store that is in-process and does not survive a restart
+(§3) — so the screen would be listing something untrue by tomorrow. Worth
+building once [ADR 0004](adr/0004-vector-store.md) lands, and not before.
 
 ### `EMERGENCY_CONTACTS` is doing three jobs
 
@@ -46,6 +72,52 @@ them staying quiet.
 The gap is real and named in `ai/src/vitals/alert-watcher.ts`. Closing it means
 routing that alert into the emergency capability's acknowledgement rather than
 into the vitals ladder.
+
+### Which traditions a person keeps is a deployment setting, not a preference
+
+`PANCHANG_TRADITIONS` and `PANCHANG_REGIONS` decide which festivals the
+companion brings up, and they are environment variables because one device is
+one person today. The honest home is a stored preference beside the name and
+language — something the person or a caregiver sets and can change — but that
+is a column on `elderguard-backend` and a decision about who may set it for
+somebody else (see "Nobody but the person can edit their preferences"). What
+must not happen in the meantime is inference: nothing reads a religion from a
+language, a name or a festival somebody once asked about.
+
+A Muslim household's sect is the same shape, one level down.
+`PANCHANG_MUSLIM_SECT` decides whether Shia observances are offered. Three more
+— Milad-un-Nabi, Shab-e-Barat and Shab-e-Miraj — are offered to nobody, because
+some Sunni schools keep them and others reject them, and no setting records
+which school a household follows. They are answered when asked. A stored
+preference for the school is what would let a household that keeps them hear
+about them unprompted; until it exists, each is one `onlyWhenAsked` flag on its
+row ([ADR 0013](adr/0013-muslim-festivals.md)).
+
+The place is the same shape. `PANCHANG_LATITUDE`/`PANCHANG_LONGITUDE` are the
+home the sunrise is measured for. A person staying at their daughter's house in
+another city can now say so — both tools take a `city` — but has to say it
+each conversation, and a deployment with no home configured asks every session.
+Remembering the city is a stored preference beside the name and language, with
+the same open question about who may set it for somebody else. The table it is
+resolved against (`ai/src/domain/places.ts`) is Indian cities and towns only,
+on purpose: the alternative is the weather geocoder, and a sunrise is not worth
+sending somebody's whereabouts out of the country.
+
+### Prayer times, and Ramadan beside the medication reminders
+
+Neither is built. Namaz times are the same astronomy as sunrise — computed
+in-process, no hop — and for many Muslim elders the question they would ask a
+calendar most often. They were left out because each is a convention: Asr moves
+by about an hour between the Hanafi and Shafi'i reckonings, and Fajr and Isha
+depend on the angle below the horizon a school uses. That is the same "which
+school" preference the festivals lack, and a wrong prayer time is worse than a
+missing one.
+
+Ramadan meets the medication capability without either knowing. A reminder due
+at two in the afternoon falls inside a fast, and the companion will say it on
+time. Whether a dose moves to sehri or iftar is a question for the person's
+doctor, not a rule this code should apply. What is missing is somebody deciding
+what the reminder says in the meantime.
 
 ---
 
@@ -97,6 +169,17 @@ caller can act on.
 It satisfies `docs/02` §3 and `backend/server.ts` never chooses it, so the
 `mem:writes` stream is in-process even with `REDIS_URL` set. Tested, documented
 at both ends, and a one-line change — but a behaviour change, not a cleanup.
+
+### Half of personalization is durable and half is not
+
+Preferences are rows in Postgres on the safety service and survive a restart.
+The facts and episodes the companion distils are in `InMemoryLongTermStore` and
+do not — so "call me Amma" outlives a deploy and "my sister is Meera" does not.
+Both are documented at their own ends and the asymmetry is invisible from
+outside, which is what makes it worth writing down here: a demo that restarts
+between sessions will look like the memory feature is broken and the settings
+feature works, and that is exactly what is happening. [ADR
+0004](adr/0004-vector-store.md) is the fix and is still Proposed.
 
 ### MQTT has no authentication and no per-device ACLs
 
@@ -189,6 +272,75 @@ it is open work.
 The zero-configuration tool list has grown, and a configured deployment now
 offers more still. This is the first thing to measure rather than a background
 concern — see [03-latency-budget.md](03-latency-budget.md).
+
+The panchang is the one exception, and the shape of how it was measured is the
+thing worth copying. `npm run verify:panchang` drives twenty-two questions —
+Hindi, Tamil, Punjabi, Malayalam, Hinglish, a city that is not in India, a
+follow-up, Eid asked of a household with no home — through the real client,
+registry and executor with the full fourteen-tool list, and judges each run
+mechanically. It went from 39/45 to 45/45 in three rounds, and two of the three
+fixes were things no offline test could have found: the model guessing a date
+fourteen months off, and volunteering a Jain observance to a household that
+keeps none. The Muslim cases took three more fixes, 54/63 to 63/66, of the same
+kind: asking which city before an Eid date, never saying a night was a night,
+and reading "never wish them a happy one" aloud about Ashura. The numbers are in
+the header of `ai/src/tools/panchang.ts`. What it does not cover: 66 runs is
+enough to see a one-in-three failure and not a one-in-fifty one, and a check
+that passes has still had a human read only the replies the regexes flagged. In
+a script other than Latin, a missing hedge is flagged for a human rather than
+failed.
+
+### The festival rules are proven for two years, in six cities
+
+Every festival without a `verify` flag reproduces a date Drik Panchang or the
+Golden Temple's calendar published for 2025 or 2026 (`ai/test/panchang.test.ts`),
+and every muhurat matched Drik to the minute on seven weekdays. That is the
+evidence and also its edge. What is known not to be covered:
+
+- **Eclipses.** No rule looks at one. 2026's Holika Dahan sat beside a lunar
+  eclipse and was disputed in print; the Bhadra rule happens to land on Drik's
+  date, but a year where the eclipse is the deciding reason will not.
+- **Surya Siddhanta.** The SGPC's jantri reckons solar months by the older
+  siddhantic sankranti. One secondary source put 2025's Mesha sankranti at
+  08:15 on 13 April — nineteen hours before the Lahiri ingress computed here.
+  The "Hindu day of the ingress" rule matches every published Sikh date so far;
+  that is two rules agreeing, not the same calculation, and it is unchecked
+  against the jantri itself.
+- **Rows still marked `verify`** — the server lists the ones a deployment
+  offers at boot. Mostly Jain, plus a few Sikh and regional dates nobody has
+  checked against a calendar of the right sect or region.
+- **Amrit Kalam, Varjyam and Godhuli** are not computed: they depend on
+  per-nakshatra tables that could not be confirmed, and a wrong auspicious time
+  is worse than a missing one.
+- **Vaishnava Ekadashi** is modelled only where a row says so (Vaikuntha
+  Ekadashi). ISKCON households can fast a day later than the Smarta date the
+  recurring Ekadashi gives, and nothing here tells them so.
+
+### Muslim dates are predicted at one place, and nothing hears the announcement
+
+A Muslim festival's date comes from a crescent-visibility criterion judged at
+New Delhi for all of India ([ADR 0013](adr/0013-muslim-festivals.md)). It got 19
+of 20 recent month starts exactly, and 20 of 20 counting the "may be a day
+earlier" the result carries when the evening before was borderline. Every such
+date is said as expected. What is known not to be covered:
+
+- **The announcement.** A month begins when a committee announces the crescent,
+  and nothing reaches this process from one. On the 29th evening, "is Eid
+  tomorrow?" has a real answer an hour after sunset, and the companion cannot
+  give it. A feed per committee is a network hop and a residency decision.
+- **Kerala, Kashmir and Ladakh** sometimes keep their own day. No criterion
+  applied to Kerala's own sky reproduced Kerala's, so a Kerala household hears
+  India's date, sometimes a day late.
+- **Dawoodi Bohra households** keep an arithmetic calendar, not a sighted one.
+  `PANCHANG_MUSLIM_SECT` has no value for them, and they hear the sighted date.
+- **Rows still marked `verify`**: Chehlum, Shab-e-Miraj, Shab-e-Barat,
+  Shab-e-Qadr, Arafah and Eid-e-Ghadir. Pinning a Rajab and a Sha'ban would put
+  Shab-e-Miraj and Shab-e-Barat on more than the rule.
+- **Rows not written**, among them the Shia observance of the Prophet's birth
+  on 17 Rabi al-Awwal, beside the Sunni Milad-un-Nabi on the 12th.
+- **Urdu is not spoken** ([01](01-architecture.md)), so an Urdu-speaking
+  household cannot be answered in Urdu. The live cases cover Hindi, Hinglish,
+  Malayalam and English.
 
 ### Degradation is tested against simulated failures only
 

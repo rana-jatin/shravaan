@@ -225,6 +225,121 @@ export function expandStored(rows: readonly StoredVital[]): ReadingBack[] {
   return out;
 }
 
+/**
+ * What the model is shown every turn, in a deployment that opted in.
+ *
+ * `readings` is one per kind, newest first. `lastFall` is when and by what, and
+ * nothing about how sure anybody was — see `FallSeen` on the service side.
+ */
+export type HealthSnapshot = {
+  readings: ReadingBack[];
+  lastFall: { at: string; source: string } | null;
+};
+
+/**
+ * Where a number came from, as a closed set.
+ *
+ * `source` is a free string of up to 32 characters on the service side — the
+ * set is open there on purpose, so a new way in is not a migration — and any
+ * device holding a token can write it. This value is rendered into a prompt,
+ * so a device that sent `source: "patient unwell"` would be putting words in
+ * the model's context. Collapsed to the three sentences the model can say:
+ * "you told me", "a file was uploaded", and "your device measured".
+ */
+function sourceToken(value: unknown): string {
+  return value === "self_reported" || value === "csv_upload" ? value : "device";
+}
+
+/**
+ * The service's snapshot body into what may reach the prompt. Null when the
+ * body is not a snapshot at all.
+ *
+ * ⚠ THIS IS THE ALLOW-LIST, AND IT IS BUILT FIELD BY FIELD ON PURPOSE. The
+ * service promises numbers and times and has a test asserting it. This side
+ * holds the same promise independently: every field is named here and
+ * re-typed, so a `direction`, a `severity` or a probability added over there
+ * next year stops at this function instead of arriving in a prompt that is
+ * spoken aloud within the turn. Casting the body would pass it straight
+ * through.
+ *
+ * Re-sorted newest first rather than trusting the order, because
+ * `latestPerKind` keeps the first reading of each kind it meets and a row
+ * fetched for oxygen can carry an older pulse than the row fetched for pulse.
+ */
+export function parseSnapshot(body: unknown): HealthSnapshot | null {
+  if (typeof body !== "object" || body === null) return null;
+  const raw = body as { rows?: unknown; last_fall?: unknown };
+  if (!Array.isArray(raw.rows)) return null;
+
+  const rows: StoredVital[] = [];
+  for (const r of raw.rows as unknown[]) {
+    if (typeof r !== "object" || r === null) continue;
+    const row = r as Record<string, unknown>;
+    const at = utcInstant(row["recorded_at"]);
+    if (at === null) continue;
+    rows.push({
+      recorded_at: at,
+      heart_rate_bpm: finiteOrNull(row["heart_rate_bpm"]),
+      spo2_percent: finiteOrNull(row["spo2_percent"]),
+      temperature_c: finiteOrNull(row["temperature_c"]),
+      systolic_mmhg: finiteOrNull(row["systolic_mmhg"]),
+      diastolic_mmhg: finiteOrNull(row["diastolic_mmhg"]),
+      glucose_mgdl: finiteOrNull(row["glucose_mgdl"]),
+      source: sourceToken(row["source"]),
+    });
+  }
+  rows.sort((a, b) => Date.parse(b.recorded_at) - Date.parse(a.recorded_at));
+
+  let lastFall: HealthSnapshot["lastFall"] = null;
+  if (typeof raw.last_fall === "object" && raw.last_fall !== null) {
+    const fall = raw.last_fall as Record<string, unknown>;
+    const at = utcInstant(fall["recorded_at"]);
+    if (at !== null) lastFall = { at, source: sourceToken(fall["source"]) };
+  }
+
+  return { readings: latestPerKind(rows), lastFall };
+}
+
+/**
+ * The newest reading of each kind, from rows already newest first.
+ *
+ * Built on `expandStored` so that "what a row contains" has one definition —
+ * the same one `recent_vitals` reads back with.
+ */
+export function latestPerKind(rows: readonly StoredVital[]): ReadingBack[] {
+  const seen = new Set<VitalKind>();
+  const out: ReadingBack[] = [];
+  for (const reading of expandStored(rows)) {
+    if (seen.has(reading.kind)) continue;
+    seen.add(reading.kind);
+    out.push(reading);
+  }
+  return out;
+}
+
+/**
+ * A time from the service, with its offset made explicit. Null if it is not one.
+ *
+ * ⚠ AN ISO TIME WITH NO OFFSET IS READ AS UTC HERE, NOT AS LOCAL TIME — which
+ * is the opposite of what `Date.parse` does with it. The service stores UTC,
+ * and on SQLite it hands times back without saying so. Parsed as local, every
+ * reading on a server running in India aged by five and a half hours: a pulse
+ * taken five minutes ago was rendered as `minutes_ago: 335`. The service now
+ * sends the offset (schemas/companion.py `UtcDatetime`); this is the same rule
+ * held on this side, so the answer does not depend on which clock the process
+ * happens to run on.
+ */
+function utcInstant(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value.trim());
+  const iso = hasOffset ? value.trim() : `${value.trim()}Z`;
+  return Number.isNaN(Date.parse(iso)) ? null : iso;
+}
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 function toNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value !== "string") return null;

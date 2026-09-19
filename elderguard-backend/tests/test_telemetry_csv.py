@@ -64,7 +64,7 @@ def test_an_out_of_range_reading_is_rejected() -> None:
 
 
 def test_the_row_cap_is_enforced() -> None:
-    rows = "".join(f"2026-09-01T09:00:00Z,72,98,36.6,still\n" for _ in range(6))
+    rows = "".join("2026-09-01T09:00:00Z,72,98,36.6,still\n" for _ in range(6))
     with pytest.raises(ValueError, match="more than 4"):
         parse_csv_points(f"{HEADER}\n{rows}", max_points=4)
 

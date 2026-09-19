@@ -13,12 +13,17 @@
     "device": "node --experimental-strip-types --env-file=../.env scripts/device-client.ts",
     "render:holding": "node --experimental-strip-types --env-file=../.env scripts/render-holding-audio.ts",
     "verify:tools": "node --experimental-strip-types --env-file=../.env scripts/verify-tool-calling.ts",
+    "verify:panchang": "node --experimental-strip-types --env-file=../.env scripts/verify-panchang.ts",
     "verify:alert": "node --experimental-strip-types --env-file=../.env scripts/verify-alert.ts",
     "verify:care": "node --experimental-strip-types --env-file=../.env scripts/verify-care-signals.ts",
-    "verify:asr": "node --experimental-strip-types --env-file=../.env scripts/verify-asr.ts"
+    "verify:asr": "node --experimental-strip-types --env-file=../.env scripts/verify-asr.ts",
+    "w0:record": "node --experimental-strip-types scripts/w0-record.ts",
+    "w0:baseline": "node --experimental-strip-types --env-file=../.env scripts/w0-baseline.ts",
+    "w0:render": "node --experimental-strip-types --env-file=../.env scripts/w0-render.ts"
   },
   "dependencies": {
     "@sp-i/shared": "*",
+    "astronomy-engine": "2.1.19",
     "ioredis": "^6.0.0",
     "ws": "^8.18.0"
   },

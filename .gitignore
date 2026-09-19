@@ -10,3 +10,19 @@ audio-out/
 # than a filename: the risk is the habit, not the one file.
 *.scratch.*
 scratch/
+
+# W-0's recordings (docs/w0-help-detection.md): people's voices, recorded in
+# their homes, and the models trained from them. Never in git.
+w0-data/
+
+# The SisFall recordings: 729 MB of somebody else's dataset, downloadable from
+# its authors. The model, its code and its metrics are tracked; the corpus is
+# not. The Pi's parity tests skip when it is absent.
+SisFall_model/SisFall_dataset/
+# The windowed-feature cache `preprocess.build_dataset` rebuilds from it (50 MB).
+SisFall_model/data/
+
+# The device's models: phrase heads exported from W-0's training (pi/w0/export.py)
+# and a third-party speaker model fetched from its publisher (pi/README.md).
+# Neither is ours to version here, and the heads are provisional.
+pi/models/

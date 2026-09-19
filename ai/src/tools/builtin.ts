@@ -37,23 +37,12 @@
  */
 
 import { SPEAKABLE } from "../domain/languages.ts";
-import type { FactKind } from "@sp-i/shared/domain/types.ts";
+import type { AgentPreferencesPatch, FactKind } from "@sp-i/shared/domain/types.ts";
+import { FACT_KINDS } from "@sp-i/shared/domain/types.ts";
 import type { ToolSpec } from "./registry.ts";
 import { INSTANT_MS, STORE_MS } from "./types.ts";
 
 const SPEAKABLE_CODES = SPEAKABLE.map((l) => l.code);
-
-/**
- * Fact kinds, as the model sees them. Mirrors FactKind in domain/types.ts.
- * English tokens, deliberately — see the note on `enum` in tools/types.ts.
- */
-const FACT_KINDS: FactKind[] = [
-  "preference",
-  "biographical",
-  "relationship",
-  "commitment",
-  "aversion",
-];
 
 /**
  * What time is it.
@@ -167,16 +156,28 @@ export const setLanguage: ToolSpec = {
   filler_threshold_ms: INSTANT_MS,
   handler: async (args, ctx) => {
     const result = ctx.host.requestLanguage(String(args["language"]));
-    return result.switched
-      ? { switched: true, language: result.language }
-      : {
-          switched: false,
-          language: result.language,
-          reason: result.reason,
-          // The session already spoke the reviewed refusal for a language it
-          // cannot voice. Telling the model keeps it from apologising twice.
-          already_acknowledged: result.reason === "not_speakable",
-        };
+    if (!result.switched) {
+      return {
+        switched: false,
+        language: result.language,
+        reason: result.reason,
+        // The session already spoke the reviewed refusal for a language it
+        // cannot voice. Telling the model keeps it from apologising twice.
+        already_acknowledged: result.reason === "not_speakable",
+      };
+    }
+
+    // THIS IS THE ONLY PLACE A LANGUAGE IS WRITTEN DOWN, and it is here rather
+    // than in the gates for the reason this tool exists at all: gates 2 and 3
+    // handle DETECTION, and detection is a guess about one turn. Somebody who
+    // asked for Tamil and then had a noisy Hindi turn has not changed their
+    // mind, and the distiller's `preferred_language` — the language of the most
+    // recent turn that had one — used to be the only thing carried forward.
+    //
+    // Not awaited: the switch has already happened and this tool's deadline is
+    // 250 ms. `remembers()` answers the question the user actually has.
+    void ctx.host.savePreference({ preferred_language: result.language });
+    return { switched: true, language: result.language, remembered: ctx.host.remembers() };
   },
 };
 
@@ -187,6 +188,12 @@ export const setLanguage: ToolSpec = {
  * request and currently unanswerable — `pace` is set once from TTS_PACE at boot
  * and never touched again. Steps rather than a raw number, because "0.8" is not
  * a thing anyone says out loud and a model asked for a float will invent one.
+ *
+ * THE LIVE CHANGE AND THE WRITTEN-DOWN CHANGE ARE SEPARATE, and in that order.
+ * `setPace` retunes the TTS socket and cannot fail; the write can, and a
+ * deployment with no backend has nowhere to put it at all. So the voice always
+ * changes and `remembered` says whether it will still be changed tomorrow —
+ * which lets the model say "for now" instead of promising forever.
  */
 export const setSpeakingPace: ToolSpec = {
   name: "set_speaking_pace",
@@ -213,14 +220,121 @@ export const setSpeakingPace: ToolSpec = {
     const target =
       change === "slower" ? current - 0.15 : change === "faster" ? current + 0.15 : 1.0;
     const applied = ctx.host.setPace(target);
+    void ctx.host.savePreference({ speech_pace: applied });
     return {
       pace: applied,
       // The clamp is visible so the model can say "that is as slow as I go"
       // instead of silently promising a change that did not happen.
       at_limit: Math.abs(applied - current) < 0.001 && change !== "normal",
+      remembered: ctx.host.remembers(),
     };
   },
 };
+
+/**
+ * Remember a setting, not a fact.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ONE TOOL FOR THREE SETTINGS, AND THAT IS A DELIBERATE TRADE. The obvious
+ * shape is `set_preferred_name`, `set_reply_style`, `set_memory_enabled` —
+ * three narrow tools a model selects more accurately than one generic one. The
+ * cost is the list: this file's own note at BUILTIN_TOOLS says nine is already
+ * more than a companion needs on most turns and eleven is the largest list this
+ * product has ever offered, against which ADR 0003's selection-quality question
+ * is still unmeasured. Three extra entries buy a small accuracy gain on three
+ * rare calls and pay for it on every turn. One entry does not.
+ *
+ * Revisit if the tool-count measurement ever happens, or if a fourth setting
+ * arrives and the `value` string starts carrying real structure.
+ *
+ * AWAITED, unlike the pace and language writes, because here the write IS the
+ * effect — a name that was not stored has changed nothing at all, so there is
+ * nothing honest to report except whether it landed.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export const setPreference: ToolSpec = {
+  name: "set_preference",
+  description:
+    "Record a lasting preference the user has just asked for: what to call them, " +
+    "how long your replies should be, or whether to remember anything about them " +
+    "between conversations. Only when they ask — never because you inferred it. " +
+    "These persist across conversations, so confirm what you changed.",
+  parameters: {
+    type: "object",
+    properties: {
+      setting: {
+        type: "string",
+        description: "Which preference to change.",
+        enum: ["name", "reply_length", "memory"],
+      },
+      value: {
+        type: "string",
+        description:
+          "For 'name', what they want to be called, in their own words — or 'default' " +
+          "to go back to the name on their account. For 'reply_length', 'brief' or " +
+          "'normal'. For 'memory', 'on' or 'off'.",
+      },
+    },
+    required: ["setting", "value"],
+    additionalProperties: false,
+  },
+  deadline_ms: STORE_MS,
+  handler: async (args, ctx) => {
+    const setting = String(args["setting"]);
+    const value = String(args["value"]).trim();
+
+    // A REFUSAL IS DATA, NOT AN ERROR. `ok: false` costs a spoken_fallback_key
+    // and every key costs eleven translations — so a model that sent "medium"
+    // is told so in a shape it can narrate, in whatever language the turn is
+    // in, rather than triggering an apology from a table that is nine tenths
+    // placeholder text.
+    const patch = toPatch(setting, value);
+    if (patch === null) return { updated: false, setting, reason: "invalid_value" };
+
+    const outcome = await ctx.host.savePreference(patch);
+    return outcome.saved
+      ? { updated: true, setting, value }
+      : { updated: false, setting, reason: outcome.reason };
+  },
+};
+
+/**
+ * A setting name and a spoken value, or null if that pair means nothing.
+ *
+ * `null` clears a field rather than storing the literal word — the backend
+ * treats absent and null differently on purpose, so "call me by my own name
+ * again" has a representation and does not require the person to say their own
+ * name back to the device.
+ */
+function toPatch(setting: string, value: string): AgentPreferencesPatch | null {
+  const lower = value.toLowerCase();
+
+  if (setting === "name") {
+    if (value === "") return null;
+    // `null`, NOT undefined. JSON.stringify drops an undefined key, so a clear
+    // expressed that way reaches the backend as "leave it alone" and silently
+    // does nothing — see AgentPreferencesPatch.
+    //
+    // The model is told to send "default"; it will sometimes send a word the
+    // user said instead. All of these mean the same thing and none is a name.
+    if (["default", "none", "reset"].includes(lower)) return { preferred_name: null };
+    return { preferred_name: value };
+  }
+
+  if (setting === "reply_length") {
+    if (lower === "brief" || lower === "short") return { response_length: "brief" };
+    if (lower === "normal" || lower === "default") return { response_length: "normal" };
+    return null;
+  }
+
+  if (setting === "memory") {
+    if (["on", "true", "yes", "enabled"].includes(lower)) return { memory_enabled: true };
+    if (["off", "false", "no", "disabled"].includes(lower)) return { memory_enabled: false };
+    return null;
+  }
+
+  return null;
+}
 
 /**
  * Store something because the user asked us to.
@@ -264,6 +378,11 @@ export const rememberThis: ToolSpec = {
   handler: async (args, ctx) => {
     const text = String(args["text"]).trim();
     if (text === "") return { remembered: false, reason: "empty" };
+    // A visitor's "remember that she…" is a visitor's claim, not the person's
+    // (ADR 0015 §8). The session drops the write anyway; this is what makes
+    // the answer honest rather than "remembered" over a write that went nowhere.
+    if (ctx.host.speaker() === "someone_else")
+      return { remembered: false, reason: "voice_not_matched" };
     ctx.host.rememberFact(text, args["kind"] as FactKind);
     return { remembered: true, text };
   },
@@ -297,6 +416,9 @@ export const forgetThis: ToolSpec = {
   },
   deadline_ms: STORE_MS,
   handler: async (args, ctx) => {
+    // Forgetting is a write too, and the one that cannot be taken back from the
+    // device: a visitor must not be able to delete what the person told us.
+    if (ctx.host.speaker() === "someone_else") return { forgotten: 0, reason: "voice_not_matched" };
     const { forgotten, texts } = await ctx.host.forgetFacts(String(args["subject"]));
     return forgotten === 0 ? { forgotten: 0, reason: "nothing_matched" } : { forgotten, texts };
   },
@@ -371,16 +493,24 @@ export const endConversation: ToolSpec = {
  * The zero-configuration tools, in the order the model sees it.
  *
  * Order is not cosmetic: it is the order tools appear in the prompt, and a long
- * list degrades selection accuracy. Eight is already more than a companion needs
- * for most turns, and enabling both external tools takes it to ten — which is
+ * list degrades selection accuracy. NINE is already more than a companion needs
+ * for most turns, and enabling both external tools takes it to eleven — which is
  * the largest list this product has ever offered and the one ADR 0003's
  * "selection quality under a realistic tool count" is still unmeasured against.
+ *
+ * `set_preference` is the ninth and it covers three settings rather than being
+ * three tools, precisely because of the sentence above — see the note on it.
+ * `set_language` and `set_speaking_pace` stay separate because they are not
+ * only preferences: one routes through the speakability gate and the other
+ * retunes a live socket, and folding either into a generic setter would hide
+ * that.
  */
 export const BUILTIN_TOOLS: ToolSpec[] = [
   getTime,
   repeatThat,
   setLanguage,
   setSpeakingPace,
+  setPreference,
   rememberThis,
   forgetThis,
   recall,

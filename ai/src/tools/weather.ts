@@ -8,6 +8,9 @@
 
 import { getJson, nodeFetch, type HttpFetch } from "@sp-i/shared/providers/http.ts";
 import { TtlCache } from "../domain/ttl-cache.ts";
+// Renamed cities (Allahabad → Prayagraj). It lives beside the panchang's
+// offline place table so the two agree; the reason it exists is documented there.
+import { PLACE_ALIASES } from "../domain/places.ts";
 import type { ToolSpec } from "./registry.ts";
 import { NETWORK_FILLER_MS, NETWORK_MS } from "./external.ts";
 
@@ -47,47 +50,6 @@ const WMO_CODES: Record<number, string> = {
   95: "thunderstorm",
   96: "thunderstorm with light hail",
   99: "thunderstorm with heavy hail",
-};
-
-/**
- * Renamed Indian cities, old name → the one the geocoder indexes.
- *
- * ⚠ THIS TABLE IS NOT A CONVENIENCE. It was added after a live call returned
- * weather for ALLĀHĀBĀD, RAZAVI KHORASAN, IRAN when asked for "Allahabad" —
- * confidently, with a plausible temperature, and with nothing in the response to
- * suggest it was the wrong continent. Open-Meteo's index carries only the current
- * name, and its global ranking for "Allahabad" is ten Iranian villages deep with
- * no Indian hit at all, so no amount of country biasing reaches Prayagraj.
- *
- * The users this product is for are exactly the ones who say the old names. An
- * elderly caller in Prayagraj has said "Allahabad" their whole life. Getting
- * Iranian weather for it is the worst failure shape this file has: not an error
- * the model can narrate, but a fluent, wrong answer nobody can detect.
- *
- * Lowercased keys; matched on the whole trimmed string, never a substring —
- * "New Bombay" must not silently become "New Mumbai".
- */
-const PLACE_ALIASES: Record<string, string> = {
-  allahabad: "Prayagraj",
-  bombay: "Mumbai",
-  calcutta: "Kolkata",
-  madras: "Chennai",
-  bangalore: "Bengaluru",
-  mysore: "Mysuru",
-  poona: "Pune",
-  gurgaon: "Gurugram",
-  baroda: "Vadodara",
-  trivandrum: "Thiruvananthapuram",
-  cochin: "Kochi",
-  calicut: "Kozhikode",
-  simla: "Shimla",
-  benares: "Varanasi",
-  banaras: "Varanasi",
-  pondicherry: "Puducherry",
-  panjim: "Panaji",
-  cawnpore: "Kanpur",
-  jubbulpore: "Jabalpur",
-  waltair: "Visakhapatnam",
 };
 
 /** Six digits and nothing else. India Post's format. */

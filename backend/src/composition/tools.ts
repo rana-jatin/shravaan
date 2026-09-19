@@ -17,7 +17,6 @@ import { CAPABILITIES } from "@sp-i/ai/capabilities/catalogue.ts";
 import type { CapabilityReport } from "@sp-i/ai/capabilities/types.ts";
 
 export { registerCapabilities, CAPABILITIES };
-export type { CapabilityWiring } from "@sp-i/ai/capabilities/register.ts";
 
 /**
  * The boot log's `external` block, merged from what each capability reported.
