@@ -242,6 +242,35 @@ describe("voice id — enrolment waits for the instructions to be heard", () => 
   });
 });
 
+describe("voice id — a failed enrolment cannot go round and round", () => {
+  it("refuses a third try after two enrolments that ended with no voiceprint", async () => {
+    // Live, 2026-09-19: each enrolment that ended reopened the microphone on
+    // the person saying the phrase, and the model, hearing it, started another.
+    const h = await asksToEnrol();
+    const ids = ["call-2", "call-3"];
+    for (const id of ids) {
+      h.tts().emitDone();
+      await waitFor(() => controls(h).at(-1) === "enrol_voice", "enrol_voice");
+      h.session.voiceEnrolment({ status: "failed", reason: "help", takes: 0 });
+      h.session.wake("help_phrase", null);
+      h.asr().open();
+      const rounds = h.llm.rounds;
+      h.llm.script.push(callsTool("enrol_my_voice", {}, id), says("Boliye Hey Shravaan."));
+      h.asr().utterance("Hey Shravaan");
+      await waitFor(() => h.llm.rounds === rounds + 2, "the model starting again");
+      await settle();
+    }
+    const [second, third] = ids.map((id) => {
+      const m = h.llm.calls
+        .flatMap((c) => c.messages)
+        .find((m) => m.role === "tool" && m.tool_call_id === id);
+      return JSON.parse(m!.content) as Record<string, unknown>;
+    });
+    assert.equal(second!["started"], true);
+    assert.deepEqual(third, { started: false, reason: "try_later" });
+  });
+});
+
 describe("voice id — a visitor cannot enrol, anybody can forget", () => {
   it("refuses enrolment in a voice that is not the person's, and never asks the device", async () => {
     const h = await asksToEnrol(NOMATCH);

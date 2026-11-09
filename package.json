@@ -11,7 +11,8 @@
     "shared",
     "ai",
     "backend",
-    "frontend"
+    "frontend",
+    "mobile"
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
@@ -24,12 +25,14 @@
     "dev": "npm run dev -w backend",
     "start": "npm run start -w backend",
     "frontend": "npm run dev -w frontend",
+    "mobile": "npm run dev -w mobile",
     "device": "npm run device -w ai",
     "render:holding": "npm run render:holding -w ai",
     "verify:tools": "npm run verify:tools -w ai",
     "verify:alert": "npm run verify:alert -w ai",
     "verify:care": "npm run verify:care -w ai",
-    "verify:asr": "npm run verify:asr -w ai"
+    "verify:asr": "npm run verify:asr -w ai",
+    "verify:vision": "npm run verify:vision -w backend --"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

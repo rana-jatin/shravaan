@@ -41,6 +41,7 @@ from app.schemas.companion import (
     AlertAck,
     CompanionAlert,
     CompanionContext,
+    CompanionDevice,
     ContextIdentity,
     FallSeen,
     HealthSnapshot,
@@ -353,6 +354,46 @@ async def acknowledge_alert(
     await db.commit()
     await db.refresh(alert)
     return alert
+
+
+@router.get(
+    "/devices/{device_id}",
+    response_model=CompanionDevice,
+    summary="Who a device belongs to, if it may still open a session",
+)
+async def resolve_device(
+    device_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> CompanionDevice:
+    """
+    The second half of checking a device token, and the half only this service
+    can do.
+
+    The companion verifies the token's signature and type itself — it holds
+    the same JWT secret — and learns a DEVICE id. The uid it then acts for is
+    `owner_id`, which lives here and can change: a device is revoked, or
+    re-paired, long before the year-long token that names it runs out. So the
+    signature says the token is ours and this says whether it still means
+    anything.
+
+    ONE ANSWER FOR EVERY REFUSAL, A 404. Unknown, revoked, not yet paired, no
+    owner: the companion rejects the connection in every case and needs nothing
+    to branch on. The detail differs so that its log says which. A device id
+    that is not a UUID is the same 404 as `get_elder` gives a uid that is not
+    one — a signed token with a malformed subject is a bug, not a new status.
+    """
+    try:
+        parsed = UUID(device_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No such device") from None
+    device = await db.get(Device, parsed)
+    if device is None:
+        raise HTTPException(status_code=404, detail="No such device")
+    if device.status != DeviceStatus.ACTIVE:
+        raise HTTPException(status_code=404, detail=f"Device is {device.status.value}")
+    if device.owner_id is None:
+        raise HTTPException(status_code=404, detail="Device has no owner")
+    return CompanionDevice(device_id=device.id, uid=device.owner_id)
 
 
 @router.get(

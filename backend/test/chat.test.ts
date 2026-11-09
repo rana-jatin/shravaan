@@ -1,0 +1,554 @@
+/**
+ * The typed chat's half of the shared memory.
+ *
+ * Two properties carry the weight here. The first is the product: what the
+ * voice line knows reaches the chat's prompt, and what is typed — or what a
+ * photo was described as — goes back where the voice line will find it. The
+ * second is the one with a victim: a request that was not ADMITTED as
+ * somebody gets the memoryless chat this endpoint always was, and never
+ * anyone's memory. The verified-mode test below is that second property.
+ *
+ * A real HTTP server on a loopback port, as server.test.ts does, and a fake
+ * model: nothing leaves the machine.
+ */
+
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import { after, describe, it } from "node:test";
+
+import { loadConfig, type Config } from "@sp-i/shared/config/env.ts";
+import type {
+  AgentPreferences,
+  JsonContext,
+  MemWriteEvent,
+  Profile,
+} from "@sp-i/shared/domain/types.ts";
+import type { GroqMessage, GroqStreamOptions } from "@sp-i/ai/providers/groq-llm.ts";
+import type { StreamChunk } from "@sp-i/ai/providers/llm-client.ts";
+import type { DeviceDirectory } from "@sp-i/ai/providers/elderguard.ts";
+import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
+import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
+import { InMemoryRecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
+import { buildChatHandler, type ChatLlm } from "../src/composition/chat.ts";
+import { IMAGE_ONLY_PROMPT } from "../src/composition/chat-photo.ts";
+import {
+  trustedDeviceAuth,
+  verifiedDeviceAuth,
+  type DeviceAuth,
+} from "../src/composition/device-auth.ts";
+
+const SECRET = "chat-test-secret-at-least-32-characters";
+const NOW_S = 1_800_000_000;
+const NOW = new Date(NOW_S * 1000);
+const THREAD = "3f1c2a9e-thread-one";
+const PHOTO = "data:image/png;base64,iVBORw0KGgo=";
+
+function config(env: Record<string, string>): Config {
+  const saved = process.env;
+  try {
+    process.env = {
+      SARVAM_API_KEY: "test-key-never-used-no-sockets-are-opened",
+      GROQ_ENABLED: "true",
+      GROQ_API_KEY: "test-key-never-used",
+      ...env,
+    };
+    return loadConfig();
+  } finally {
+    process.env = saved;
+  }
+}
+
+function mint(claims: Record<string, unknown>): string {
+  const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+  const signed = `${part({ alg: "HS256", typ: "JWT" })}.${part(claims)}`;
+  return `${signed}.${createHmac("sha256", SECRET).update(signed).digest("base64url")}`;
+}
+
+/** A model that answers with one fixed reply and keeps what it was sent. */
+class FakeChatLlm implements ChatLlm {
+  readonly calls: GroqMessage[][] = [];
+  reply = "Hello!";
+  /** Never answers: waits for the handler's deadline, as a stalled Groq would. */
+  hang = false;
+  async *stream(
+    messages: GroqMessage[],
+    opts: GroqStreamOptions = {},
+  ): AsyncGenerator<StreamChunk> {
+    this.calls.push(messages);
+    if (this.hang) {
+      const signal = opts.signal;
+      await new Promise<void>((_, reject) => {
+        // A handler that passes no deadline would wait here forever, as a real
+        // stalled request did; fail loudly instead of hanging the suite.
+        if (!signal) {
+          reject(new Error("no deadline was passed to the model call"));
+          return;
+        }
+        signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
+      });
+    }
+    yield { type: "text", text: this.reply };
+  }
+  /** The system message of the most recent call. */
+  system(): string {
+    const first = this.calls.at(-1)?.[0];
+    return typeof first?.content === "string" ? first.content : "";
+  }
+  /** The text that rode with the photo on the most recent call. */
+  photoText(): string {
+    const last = this.calls.at(-1)?.at(-1)?.content;
+    if (!Array.isArray(last)) return "";
+    const part = last.find((p) => p.type === "text");
+    return part?.type === "text" ? part.text : "";
+  }
+}
+
+function context(preferences: AgentPreferences = {}): JsonContext {
+  return {
+    uid: "u1",
+    fetched_at: NOW.toISOString(),
+    identity: { display_name: "A Person", timezone: "Asia/Kolkata" },
+    entitlements: [],
+    preferences,
+  };
+}
+
+const profile: Profile = {
+  uid: "u1",
+  distilled_at: NOW.toISOString(),
+  preferred_language: "ta-IN",
+  facts: [{ id: "f1", text: "Her daughter is Priya", salience: 0.9 }],
+  recent_episodes: [],
+  open_threads: [],
+};
+
+type Harness = {
+  llm: FakeChatLlm;
+  written: MemWriteEvent[];
+  recent: InMemoryRecentExchanges;
+  store: MemorySessionStore;
+  post(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }>;
+  close(): void;
+};
+
+const open: Harness[] = [];
+after(() => {
+  for (const h of open) h.close();
+});
+
+async function harness(
+  opts: {
+    shared?: boolean;
+    auth?: DeviceAuth;
+    ctx?: JsonContext;
+    idleMs?: number;
+    deadlineMs?: number;
+  } = {},
+): Promise<Harness> {
+  const cfg = config(opts.shared === false ? {} : { CHAT_SHARED_MEMORY: "true" });
+  const llm = new FakeChatLlm();
+  const written: MemWriteEvent[] = [];
+  const memStream: MemWriteStream = {
+    append: async (e) => void written.push(e),
+    read: async () => [],
+    ack: async () => {},
+    pendingCount: async () => 0,
+    close: async () => {},
+  };
+  const store = new MemorySessionStore();
+  await store.saveProfile(profile);
+  const recent = new InMemoryRecentExchanges();
+  const ctx = opts.ctx ?? context();
+
+  const handler = buildChatHandler(cfg, () => {}, {
+    deviceAuth: opts.auth ?? trustedDeviceAuth(),
+    store,
+    memStream,
+    recent,
+    fetchContext: async (uid) => ({ ...ctx, uid }),
+    llm,
+    now: () => NOW,
+    ...(opts.idleMs === undefined ? {} : { idleMs: opts.idleMs }),
+    ...(opts.deadlineMs === undefined ? {} : { deadlineMs: opts.deadlineMs }),
+  });
+
+  const server: Server = createServer((req, res) => void handler.handle(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+
+  const h: Harness = {
+    llm,
+    written,
+    recent,
+    store,
+    async post(body) {
+      const res = await fetch(`http://127.0.0.1:${port}/api/chat/text`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    },
+    close() {
+      // Once: the shutdown test closes its own, and `after` sweeps them all.
+      if (!server.listening) return;
+      handler.close();
+      server.close();
+    },
+  };
+  open.push(h);
+  return h;
+}
+
+/** Writes are fire-and-forget after the reply; give them a tick to land. */
+const tick = () => new Promise((r) => setImmediate(r));
+
+describe("chat without an identity", () => {
+  it("answers memoryless when the app sends no uid", async () => {
+    const h = await harness();
+    const res = await h.post({ message: "hi" });
+
+    assert.equal(res.status, 200);
+    assert.match(h.llm.system(), /carries no memory of past calls/);
+    assert.ok(!h.llm.system().includes("Priya"));
+    await tick();
+    assert.deepEqual(h.written, []);
+  });
+
+  it("answers memoryless when CHAT_SHARED_MEMORY is off, uid or not", async () => {
+    const h = await harness({ shared: false });
+    await h.post({ message: "hi", uid: "u1", thread: THREAD });
+
+    assert.ok(!h.llm.system().includes("Priya"));
+    await tick();
+    assert.deepEqual(h.written, []);
+    assert.deepEqual(h.recent.list("u1", { excludeSids: [], now: NOW }), []);
+  });
+
+  it("never reads a memory merely claimed when device tokens are required", async () => {
+    const asked: string[] = [];
+    const directory: DeviceDirectory = {
+      resolveDevice: async (id) => {
+        asked.push(id);
+        return { found: true, uid: "u1" };
+      },
+    };
+    const h = await harness({
+      auth: verifiedDeviceAuth({ secret: SECRET, directory, now: () => NOW_S }),
+    });
+
+    await h.post({ message: "what is my daughter's name?", uid: "u1", thread: THREAD });
+
+    assert.ok(!h.llm.system().includes("Priya"), "a bare uid read somebody's memory");
+    assert.deepEqual(asked, [], "a bare uid is not even worth asking about");
+    await tick();
+    assert.deepEqual(h.written, []);
+  });
+
+  it("uses the owner's memory when the body carries the device's token", async () => {
+    const directory: DeviceDirectory = { resolveDevice: async () => ({ found: true, uid: "u1" }) };
+    const h = await harness({
+      auth: verifiedDeviceAuth({ secret: SECRET, directory, now: () => NOW_S }),
+    });
+
+    await h.post({
+      message: "hi",
+      device_token: mint({ sub: "dev-1", type: "device", exp: NOW_S + 60 }),
+      uid: "someone-else-entirely",
+      thread: THREAD,
+    });
+
+    assert.match(h.llm.system(), /Her daughter is Priya/);
+    await tick();
+    assert.equal(h.written[0]?.uid, "u1", "the token's owner, not the claim");
+  });
+});
+
+describe("chat sharing the voice line's memory", () => {
+  it("is told what the voice line knows, and what was just said on a call", async () => {
+    const h = await harness();
+    h.recent.append("u1", {
+      sid: "voice-1",
+      channel: "voice",
+      at: new Date(NOW.getTime() - 5 * 60_000).toISOString(),
+      user: "Main Friday ko Chennai ja rahi hoon",
+      agent: "Achha, Chennai.",
+    });
+
+    await h.post({ message: "where am I going this week?", uid: "u1", thread: THREAD });
+
+    const system = h.llm.system();
+    assert.match(system, /one companion and one memory/);
+    assert.match(system, /Her daughter is Priya/);
+    assert.match(system, /voice call: they said "Main Friday ko Chennai ja rahi hoon"/);
+    assert.match(system, /never say whether it is high, low, normal/);
+  });
+
+  it("writes each exchange for the distiller and the voice line", async () => {
+    const h = await harness();
+    h.llm.reply = "Priya sounds lovely.";
+    await h.post({ message: "my daughter Priya visited", uid: "u1", thread: THREAD });
+    await tick();
+
+    assert.equal(h.written.length, 1);
+    const [turn] = h.written;
+    assert.equal(turn!.kind, "turn_completed");
+    assert.equal(turn!.uid, "u1");
+    assert.match(turn!.sid, /^chat:[0-9a-f-]{36}$/, "a sid minted here, not the client's");
+    assert.equal(turn!.user_text, "my daughter Priya visited");
+    assert.equal(turn!.agent_text, "Priya sounds lovely.");
+    assert.equal(turn!.language, undefined, "a guessed language would reseed the voice line");
+
+    const [bridged] = h.recent.list("u1", { excludeSids: [], now: NOW });
+    assert.equal(bridged!.channel, "chat");
+    assert.equal(bridged!.sid, turn!.sid);
+  });
+
+  it("remembers a photo as what the vision model said about it", async () => {
+    const h = await harness();
+    h.llm.reply = "A strip of Dolo 650 tablets.";
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await tick();
+
+    assert.equal(h.written[0]!.user_text, "(sent a photo)");
+    assert.equal(h.written[0]!.agent_text, "A strip of Dolo 650 tablets.");
+    const [bridged] = h.recent.list("u1", { excludeSids: [], now: NOW });
+    assert.equal(bridged!.image, true);
+    assert.equal(bridged!.user, "");
+    assert.ok(!JSON.stringify(h.written).includes("base64"), "the picture itself was kept");
+  });
+
+  it("tells the app when the voice line will know, and only then", async () => {
+    // The Voice tab says "you can ask about it out loud" on this flag. Said
+    // when it is not true, somebody asks the call about a photo it never saw.
+    const shared = await harness();
+    const said = await shared.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    assert.equal(said.body["shared"], true);
+
+    const nobody = await harness();
+    assert.equal((await nobody.post({ message: "", image: PHOTO })).body["shared"], undefined);
+
+    const off = await harness({ ctx: context({ memory_enabled: false }) });
+    const unsaid = await off.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    assert.equal(unsaid.body["shared"], undefined);
+    await tick();
+    assert.deepEqual(off.written, []);
+  });
+
+  it("does not read its own conversation back to itself", async () => {
+    const h = await harness();
+    await h.post({ message: "first", uid: "u1", thread: THREAD });
+    await h.post({ message: "second", uid: "u1", thread: THREAD });
+
+    assert.ok(!h.llm.system().includes("Earlier this hour"));
+  });
+
+  it("sees an earlier chat conversation after the screen was reopened", async () => {
+    const h = await harness();
+    h.llm.reply = "That is paracetamol.";
+    await h.post({ message: "what is this tablet?", uid: "u1", thread: THREAD });
+    await h.post({ message: "hello again", uid: "u1", thread: "a-new-thread-after-reload" });
+
+    assert.match(h.llm.system(), /typed chat: they said "what is this tablet\?"/);
+  });
+
+  it("neither reads nor writes when they switched memory off", async () => {
+    const h = await harness({ ctx: context({ memory_enabled: false, preferred_name: "Amma" }) });
+    h.recent.append("u1", {
+      sid: "voice-1",
+      channel: "voice",
+      at: NOW.toISOString(),
+      user: "said on a call",
+      agent: "ok",
+    });
+
+    await h.post({ message: "hi", uid: "u1", thread: THREAD });
+
+    const system = h.llm.system();
+    assert.match(system, /They ask to be called Amma/, "a chosen name is not memory");
+    assert.ok(!system.includes("Priya"));
+    assert.ok(!system.includes("said on a call"));
+    await tick();
+    assert.deepEqual(h.written, []);
+    assert.equal(h.recent.list("u1", { excludeSids: [], now: NOW }).length, 1);
+  });
+});
+
+describe("a chat conversation's end", () => {
+  const kinds = (h: Harness) => h.written.map((e) => `${e.kind}:${e.sid}`);
+
+  it("closes the old conversation when the same person starts a new one", async () => {
+    const h = await harness();
+    await h.post({ message: "one", uid: "u1", thread: THREAD });
+    await h.post({ message: "two", uid: "u1", thread: "a-new-thread-after-reload" });
+    await tick();
+
+    const [first, closed, second] = h.written;
+    assert.equal(first!.kind, "turn_completed");
+    assert.equal(closed!.kind, "session_closed");
+    assert.equal(closed!.sid, first!.sid);
+    assert.equal(closed!.turn_count, 1);
+    assert.equal(second!.kind, "turn_completed");
+    assert.notEqual(second!.sid, first!.sid);
+  });
+
+  it("closes after the idle window, and carries on under a new sid", async () => {
+    const h = await harness({ idleMs: 5 });
+    await h.post({ message: "one", uid: "u1", thread: THREAD });
+    await new Promise((r) => setTimeout(r, 30));
+    await h.post({ message: "two", uid: "u1", thread: THREAD });
+    await tick();
+
+    const [first, closed, second] = h.written;
+    assert.deepEqual(
+      [first!.kind, closed!.kind, second!.kind],
+      ["turn_completed", "session_closed", "turn_completed"],
+    );
+    assert.notEqual(second!.sid, first!.sid);
+    // Its history still holds the first sid's turn, so neither is "elsewhere".
+    assert.ok(!h.llm.system().includes("Earlier this hour"));
+  });
+
+  it("closes every open conversation at shutdown", async () => {
+    const h = await harness();
+    await h.post({ message: "one", uid: "u1", thread: THREAD });
+    h.close();
+    await tick();
+
+    assert.deepEqual(
+      kinds(h).map((k) => k.split(":")[0]),
+      ["turn_completed", "session_closed"],
+    );
+  });
+});
+
+describe("a photo, as the model is asked to see it", () => {
+  it("is told it is one photo, however it arrives in pieces", async () => {
+    const h = await harness();
+    await h.post({ message: "", image: PHOTO });
+
+    assert.match(h.llm.system(), /They have sent you ONE photo/);
+    assert.match(h.llm.system(), /never mention crops, views/);
+  });
+
+  it("spends none of those words on a typed message", async () => {
+    const h = await harness();
+    await h.post({ message: "hello" });
+
+    assert.ok(!h.llm.system().includes("ONE photo"));
+  });
+
+  it("asks for plain text on every turn", async () => {
+    const h = await harness();
+    await h.post({ message: "hello" });
+
+    assert.match(h.llm.system(), /Write plain text only: no markdown/);
+  });
+});
+
+describe("a reply, as the person sees it", () => {
+  it("arrives without markdown, and is remembered the same way", async () => {
+    const h = await harness();
+    h.llm.reply = "**GLUCONORM-500**\n*   EXP. 08/2027\n*(Note: the rest is blurry.)*";
+    const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await tick();
+
+    const clean = "GLUCONORM-500\n• EXP. 08/2027\n(Note: the rest is blurry.)";
+    assert.equal(res.body["reply"], clean);
+    assert.equal(h.written[0]!.agent_text, clean, "the distiller would learn the asterisks");
+    const [bridged] = h.recent.list("u1", { excludeSids: [], now: NOW });
+    assert.equal(bridged!.agent, clean, "the voice model would read the asterisks");
+  });
+});
+
+describe("a reply that does not come", () => {
+  it("is given up on at the deadline, with words a person can act on", async () => {
+    const h = await harness({ deadlineMs: 20 });
+    h.llm.hang = true;
+    const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+
+    assert.equal(res.status, 504);
+    assert.equal(res.body["error"], "timeout");
+    assert.match(String(res.body["message"]), /took too long/);
+    await tick();
+    assert.deepEqual(h.written, [], "an exchange that never happened was remembered");
+  });
+});
+
+describe("the language a photo with no caption is answered in", () => {
+  // English, on purpose: naming the language moved the script but not the
+  // quality, and a Hindi reply about a medicine ended in Turkish. See
+  // IMAGE_ONLY_PROMPT in chat-photo.ts. This pins that decision.
+  it("is not named, even for somebody who chose Tamil", async () => {
+    const h = await harness({ ctx: context({ preferred_language: "ta-IN" }) });
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD, locale_hint: "ta-IN" });
+
+    assert.equal(h.llm.photoText(), IMAGE_ONLY_PROMPT);
+    assert.ok(!h.llm.system().includes("Reply in"));
+  });
+
+  it("is left to the caption when there is one", async () => {
+    const h = await harness({ ctx: context({ preferred_language: "ta-IN" }) });
+    await h.post({ message: "idhu enna?", image: PHOTO, uid: "u1", thread: THREAD });
+
+    assert.equal(h.llm.photoText(), "idhu enna?");
+  });
+});
+
+describe("a question about a photo sent earlier", () => {
+  const LABELLED = "That is a strip of Dolo 650.\n[[PRINTED TEXT]]\nDOLO-650\nB.No. DL8812";
+
+  it("shows the reply without the printed words it kept", async () => {
+    const h = await harness();
+    h.llm.reply = LABELLED;
+    const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await tick();
+
+    assert.equal(res.body["reply"], "That is a strip of Dolo 650.");
+    assert.equal(h.written[0]!.agent_text, "That is a strip of Dolo 650.");
+  });
+
+  it("is answered from those printed words, by the text model, with no picture", async () => {
+    const h = await harness();
+    h.llm.reply = LABELLED;
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    h.llm.reply = "The batch is DL8812.";
+    await h.post({ message: "what is the batch number?", uid: "u1", thread: THREAD });
+
+    assert.match(
+      h.llm.system(),
+      /words printed on it, as you read them then:\nDOLO-650\nB\.No\. DL8812/,
+    );
+    assert.ok(!h.llm.system().includes("ONE photo"), "a follow-up is not a photo turn");
+  });
+
+  it("works for somebody the server does not know, within their own conversation", async () => {
+    const h = await harness({ shared: false });
+    h.llm.reply = LABELLED;
+    await h.post({ message: "", image: PHOTO, thread: THREAD });
+    await h.post({ message: "batch?", thread: THREAD });
+
+    assert.match(h.llm.system(), /B\.No\. DL8812/);
+  });
+
+  it("never reaches another conversation", async () => {
+    const h = await harness();
+    h.llm.reply = LABELLED;
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await h.post({ message: "batch?", uid: "u1", thread: "a-different-thread-id" });
+
+    assert.ok(!h.llm.system().includes("DL8812"));
+  });
+
+  it("keeps nothing for somebody who switched memory off", async () => {
+    const h = await harness({ ctx: context({ memory_enabled: false }) });
+    h.llm.reply = LABELLED;
+    const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await h.post({ message: "batch?", uid: "u1", thread: THREAD });
+
+    assert.equal(res.body["reply"], "That is a strip of Dolo 650.", "still hidden from view");
+    assert.ok(!h.llm.system().includes("DL8812"));
+  });
+});

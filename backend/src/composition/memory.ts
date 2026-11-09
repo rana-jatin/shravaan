@@ -13,6 +13,7 @@ import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
 import { RedisSessionStore } from "@sp-i/ai/store/redis-store.ts";
 import { GuardedSessionStore } from "@sp-i/ai/store/guarded-store.ts";
 import type { SessionStore } from "@sp-i/ai/store/session-store.ts";
+import { InMemoryRecentExchanges, type RecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
 import { InMemoryMemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { BufferedMemWriteStream } from "@sp-i/ai/memory/buffered-stream.ts";
 import { InMemoryLongTermStore } from "@sp-i/ai/memory/in-memory-long-term-store.ts";
@@ -32,6 +33,8 @@ export type MemoryStack = {
   memStream: BufferedMemWriteStream;
   longTerm: LongTermStore;
   worker: MemoryWorker;
+  /** The last hour across voice and typed chat. See store/recent-exchanges.ts. */
+  recent: RecentExchanges;
 };
 
 export function buildMemory(cfg: Config, log: Log): MemoryStack {
@@ -103,5 +106,10 @@ export function buildMemory(cfg: Config, log: Log): MemoryStack {
     embedder: "HashingEmbedder (lexical only — no cross-lingual matching)",
   });
 
-  return { store, memStream, longTerm, worker };
+  // In-process even with REDIS_URL set, like the stream above — see the
+  // header of store/recent-exchanges.ts. Read by voice sessions and, only
+  // under CHAT_SHARED_MEMORY, by the typed chat.
+  const recent = new InMemoryRecentExchanges();
+
+  return { store, memStream, longTerm, worker, recent };
 }

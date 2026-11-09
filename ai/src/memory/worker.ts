@@ -54,6 +54,25 @@ export class MemoryWorker {
    * docs/05-open-questions.md rather than pretended away.
    */
   readonly #processed = new Set<string>();
+  /**
+   * Each open session's turns, held until it closes, so its EPISODE is
+   * distilled from the whole conversation.
+   *
+   * WITHOUT THIS EVERY EPISODE WAS BLANK. The worker polls about once a
+   * second and a turn is committed in the batch it arrives in, so a session's
+   * `session_closed` almost always arrives in a batch of its own — and the
+   * distiller, which reads only turns, was handed an empty transcript and
+   * answered with an empty summary, no open threads and no mood. The test for
+   * episodes used a fake distiller that returned a summary regardless, which
+   * is how "Recently:" came to be empty in every prompt without anything
+   * failing.
+   *
+   * In-process, like `#processed`, with the same multi-replica caveat, and
+   * bounded twice over: per session, and in how many sessions it will hold for
+   * one that never closes. A worker restart loses what is held, and the
+   * episode for a session straddling it is as thin as every episode used to be.
+   */
+  readonly #held = new Map<string, MemWriteEvent[]>();
   readonly #signals: SignalsAnalyser | null;
   #running = false;
 
@@ -216,9 +235,25 @@ export class MemoryWorker {
 
     // An episode is written when the session closes, not per turn — it is a
     // record of what happened, and that is only known at the end.
+    const earlier = this.#held.get(sid) ?? [];
     const closed = events.find((e) => e.kind === "session_closed");
-    if (closed) {
-      const languages = [...new Set(events.map((e) => e.language).filter((l): l is string => !!l))];
+    if (!closed) {
+      this.#hold(sid, earlier, events);
+    } else {
+      this.#held.delete(sid);
+      const session = [...earlier, ...events];
+
+      // The facts above came from this batch alone, which is right for facts:
+      // each turn is distilled once, when it arrives. The episode is about the
+      // whole conversation, so when earlier batches carried part of it, it is
+      // distilled again for the fields an episode keeps — and ONLY those. Its
+      // facts are dropped: taking them would write every turn's facts twice,
+      // once as said and once as paraphrased.
+      const whole = earlier.length === 0 ? distilled : await this.#distiller.distil(session, []);
+
+      const languages = [
+        ...new Set(session.map((e) => e.language).filter((l): l is string => !!l)),
+      ];
 
       // Bounded, and off the voice path by virtue of being here at all — see the
       // header of care-signals-analyser.ts. A null is "no signals for this
@@ -232,7 +267,9 @@ export class MemoryWorker {
       let signals: Awaited<ReturnType<SignalsAnalyser>> = null;
       if (this.#signals) {
         try {
-          signals = await this.#signals({ events, languages });
+          // The whole session, for the reason the episode is: a close that
+          // arrives alone would otherwise be analysed as a silent session.
+          signals = await this.#signals({ events: session, languages });
         } catch (err) {
           this.#opts.log("warn", "care signals threw; writing the episode without them", {
             sid,
@@ -245,15 +282,15 @@ export class MemoryWorker {
         id: randomUUID(),
         uid,
         sid,
-        started_at: events[0]!.at,
+        started_at: session[0]!.at,
         ended_at: closed.at,
-        turn_count: closed.turn_count ?? events.length,
+        turn_count: closed.turn_count ?? session.length,
         languages,
-        summary: distilled.summary,
-        topics: distilled.topics,
-        open_threads: distilled.open_threads.map((text) => ({ id: randomUUID(), text })),
+        summary: whole.summary,
+        topics: whole.topics,
+        open_threads: whole.open_threads.map((text) => ({ id: randomUUID(), text })),
         fact_ids: factIds,
-        ...(distilled.mood ? { mood: distilled.mood } : {}),
+        ...(whole.mood ? { mood: whole.mood } : {}),
         ...(signals ? { signals } : {}),
       };
       await this.#longTerm.appendEpisode(episode);
@@ -266,13 +303,38 @@ export class MemoryWorker {
     return result;
   }
 
+  /** Keep a still-open session's turns for its episode. See `#held`. */
+  #hold(sid: string, earlier: MemWriteEvent[], events: MemWriteEvent[]): void {
+    const turns = events.filter((e) => e.kind === "turn_completed" || e.kind === "correction");
+    if (turns.length === 0) return;
+    // The newest turns are the ones an episode summary most needs; a session
+    // long enough to hit this has already had its facts taken turn by turn.
+    const next = [...earlier, ...turns].slice(-HELD_TURNS_PER_SESSION);
+    // Re-inserted so Map order is least-recently-active first, which is the
+    // order to give up on sessions that never closed.
+    this.#held.delete(sid);
+    this.#held.set(sid, next);
+    while (this.#held.size > HELD_SESSIONS) {
+      const oldest = this.#held.keys().next().value;
+      if (oldest === undefined) break;
+      this.#held.delete(oldest);
+    }
+  }
+
   /**
    * Rebuild and cache the profile, then invalidate so the next session opens
    * warm. Invalidate-then-write, so a reader never sees a half-built profile.
    */
   async #refreshProfile(uid: string, events: MemWriteEvent[]): Promise<void> {
     try {
-      const preferred = [...events].reverse().find((e) => e.language)?.language ?? "hi-IN";
+      // A batch with no language in it — the typed chat sets none, because it
+      // detects none — must not reset the seed the voice line opens in. Before
+      // the chat wrote here every event carried one, so "hi-IN" was only ever
+      // reached by a batch nobody spoke in.
+      const preferred =
+        [...events].reverse().find((e) => e.language)?.language ??
+        (await this.#sessions.loadProfile(uid))?.preferred_language ??
+        "hi-IN";
       const profile = await buildProfile(uid, this.#longTerm, {
         preferredLanguage: preferred,
         now: this.#opts.now(),
@@ -289,6 +351,16 @@ export class MemoryWorker {
     }
   }
 }
+
+/**
+ * Enough of a conversation to summarise it. A voice session's window is
+ * twelve turns (`TURN_WINDOW`) and this holds several windows' worth, because
+ * the summary is of the whole conversation rather than of its end.
+ */
+const HELD_TURNS_PER_SESSION = 60;
+
+/** Sessions that opened and never closed — a crash, a lost socket — stop being held past this. */
+const HELD_SESSIONS = 500;
 
 const empty = (): CommitResult => ({
   factsWritten: 0,

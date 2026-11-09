@@ -1,5 +1,8 @@
 node_modules/
 .env
+# A copy of .env is .env: .env.bak held every live key and nothing ignored it.
+.env.*
+!.env.example
 .venv/
 *.log
 dist/
@@ -26,3 +29,10 @@ SisFall_model/data/
 # and a third-party speaker model fetched from its publisher (pi/README.md).
 # Neither is ours to version here, and the heads are provisional.
 pi/models/
+
+# The vision probe's drawn test photos and its report, regenerated on demand
+# (backend/scripts/vision-fixtures/make.py). The report holds model replies.
+backend/scripts/vision-fixtures/out/
+
+# Python bytecode, wherever an interpreter ran.
+__pycache__/

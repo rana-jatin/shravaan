@@ -212,6 +212,32 @@ class StubDistiller implements Distiller {
   }
 }
 
+/**
+ * Behaves like `LlmDistiller` where it matters here: it reads only turns, and
+ * an empty transcript gets an empty answer. One fact per thing said, and a
+ * summary that is simply what was said, so a test can see what it was shown.
+ */
+class TranscriptDistiller implements Distiller {
+  async distil(events: MemWriteEvent[]): Promise<Distillation> {
+    const said = events
+      .filter((e) => e.kind === "turn_completed" || e.kind === "correction")
+      .map((e) => e.user_text ?? "")
+      .filter((t) => t !== "");
+    if (said.length === 0) return { facts: [], summary: "", topics: [], open_threads: [] };
+    return {
+      facts: said.map((t) => ({
+        text: `They said ${t}`,
+        kind: "biographical" as const,
+        salience: 0.5,
+        confidence: 0.9,
+      })),
+      summary: said.join(" | "),
+      topics: [],
+      open_threads: [],
+    };
+  }
+}
+
 const event = (over: Partial<MemWriteEvent> = {}): MemWriteEvent => ({
   event_id: `ev-${Math.random()}`,
   sid: "s1",
@@ -379,6 +405,100 @@ describe("memory worker", () => {
     assert.equal(eps[0]?.turn_count, 4);
     assert.equal(eps[0]?.open_threads.length, 1);
     assert.equal(eps[0]?.mood, "positive");
+  });
+
+  /**
+   * The test above cannot see this, because its distiller answers the same
+   * whatever it is shown. The real one reads only turns, so a close that
+   * arrives in a batch of its own — which is nearly every close, at a poll a
+   * second — was summarised from nothing.
+   */
+  function transcriptWorker() {
+    const stream = new InMemoryMemWriteStream();
+    const longTerm = store();
+    const sessions = new MemorySessionStore();
+    const distiller = new TranscriptDistiller();
+    const worker = new MemoryWorker({
+      stream,
+      longTerm,
+      sessions,
+      distiller,
+      options: { blockMs: 0 },
+    });
+    return { stream, longTerm, sessions, distiller, worker };
+  }
+
+  it("summarises the whole session when its close arrives alone", async () => {
+    const { stream, longTerm, worker } = transcriptWorker();
+
+    await stream.append(event({ event_id: "t1", user_text: "my daughter is Priya" }));
+    await worker.runOnce();
+    await stream.append(event({ event_id: "t2", tid: 2, user_text: "she lives in Pune" }));
+    await worker.runOnce();
+    await stream.append(event({ event_id: "close", kind: "session_closed", turn_count: 2 }));
+    const res = await worker.runOnce();
+
+    assert.equal(res.episodesWritten, 1);
+    const [ep] = await longTerm.listEpisodes("u1", 10);
+    assert.equal(ep?.summary, "my daughter is Priya | she lives in Pune");
+    assert.deepEqual(ep?.languages, ["hi-IN"]);
+  });
+
+  it("takes an episode's fields from the whole session, and its facts from each turn once", async () => {
+    const { stream, longTerm, worker } = transcriptWorker();
+
+    await stream.append(event({ event_id: "t1", user_text: "my daughter is Priya" }));
+    await worker.runOnce();
+    await stream.append(event({ event_id: "t2", tid: 2, user_text: "she lives in Pune" }));
+    await stream.append(event({ event_id: "close", kind: "session_closed", turn_count: 2 }));
+    const res = await worker.runOnce();
+
+    // t2's fact is new in this batch; t1's was written by the first, and the
+    // whole-session distillation must not write it again.
+    assert.equal(res.factsWritten, 1);
+    assert.equal(res.factsReinforced, 0);
+    assert.deepEqual((await longTerm.listFacts("u1")).map((f) => f.text).sort(), [
+      "They said my daughter is Priya",
+      "They said she lives in Pune",
+    ]);
+    const [ep] = await longTerm.listEpisodes("u1", 10);
+    assert.equal(ep?.summary, "my daughter is Priya | she lives in Pune");
+  });
+
+  it("forgets a session's held turns once it has closed", async () => {
+    const { stream, longTerm, worker } = transcriptWorker();
+
+    await stream.append(event({ event_id: "t1", user_text: "first call" }));
+    await worker.runOnce();
+    await stream.append(event({ event_id: "c1", kind: "session_closed", turn_count: 1 }));
+    await worker.runOnce();
+    // The same sid again — a chat conversation typed into after its idle close.
+    await stream.append(event({ event_id: "t2", tid: 1, user_text: "second call" }));
+    await worker.runOnce();
+    await stream.append(event({ event_id: "c2", kind: "session_closed", turn_count: 1 }));
+    await worker.runOnce();
+
+    const summaries = (await longTerm.listEpisodes("u1", 10)).map((e) => e.summary).sort();
+    assert.deepEqual(summaries, ["first call", "second call"]);
+  });
+
+  it("keeps the voice line's seed language through a batch that carries none", async () => {
+    // The typed chat detects no language, so its events carry none. Before it
+    // wrote here every event did, and "hi-IN" was only a last resort.
+    const { stream, sessions, worker } = transcriptWorker();
+
+    await stream.append(
+      event({ event_id: "v1", sid: "voice", language: "ta-IN", user_text: "naan Chennai" }),
+    );
+    await worker.runOnce();
+    assert.equal((await sessions.loadProfile("u1"))?.preferred_language, "ta-IN");
+
+    const typed = event({ event_id: "c1", sid: "chat:x", user_text: "my daughter is Priya" });
+    delete typed.language;
+    await stream.append(typed);
+    await worker.runOnce();
+
+    assert.equal((await sessions.loadProfile("u1"))?.preferred_language, "ta-IN");
   });
 });
 

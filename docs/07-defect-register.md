@@ -979,3 +979,56 @@ Each part of the fix was removed in turn, and a test failed each time.
 field names, and one of those fields was wrong. A fake that emits an event on request proves
 the session handles the event. It says nothing about whether the provider ever sends it.
 [D11](#d11--the-asr-standby-has-never-heard-a-word) had the same shape on Deepgram.
+
+## D16 — Every episode summary is empty
+
+**Severity:** "Recently:" and "Left unfinished last time" missing from every prompt; care
+signals read a silent session · **Status:** fixed 2026-09-27 · **Effort:** small
+
+Found while wiring the typed chat into the same memory as the voice line, by reading what an
+episode would be built from rather than by a test failing. No test could have failed: the one
+covering episodes used a distiller that returned a summary whatever it was shown.
+
+### Symptom
+
+The companion never says "last time you mentioned the trip". The profile's `recent_episodes`
+fill up, one per closed session, and every one of them has `summary: ""`, no open threads and
+no mood — so `profileBlock` rendered a "Recently:" heading over bare `- ` lines, and "Left
+unfinished last time" never appeared at all. With care signals on, an English session's
+episode was analysed as though nothing had been said in it.
+
+### Cause
+
+`MemoryWorker` distils per BATCH, and writes an episode when the batch contains a
+`session_closed`. The worker polls about once a second and each turn is committed in the batch
+it arrives in, so the close almost always arrives in a batch of its own. `LlmDistiller` reads
+only `turn_completed` and `correction` events; handed a close alone, its transcript is empty
+and it returns `emptyDistillation()` without calling the model. The episode took its summary,
+topics, open threads and mood from that. docs/02 §3 said the close event "lets the worker
+summarise without replaying" — but it carries `turn_count`, not the conversation.
+
+### Fix
+
+In [`worker.ts`](../ai/src/memory/worker.ts): the worker holds each open session's turns
+(`#held`, bounded per session and in how many sessions), and at the close distils the WHOLE
+session for the fields an episode keeps — summary, topics, open threads, mood — and drops the
+facts that call returns, because each turn's facts were already taken from its own batch.
+When the whole session arrived in one batch nothing is held and nothing extra is called. Care
+signals get the whole session too. `profileBlock` now skips an empty summary rather than
+rendering a dash.
+
+In-process, like the idempotency ledger: a worker restart loses what is held, and the episode
+for a session that straddles one is as thin as every episode used to be.
+
+### Test that closes it
+
+**`ai/test/memory.test.ts`**, against a distiller that — like the real one — answers an empty
+transcript with nothing: a close that arrives alone is summarised from the held turns; a
+turn's facts are written once, not again at the close; a session's held turns are gone once it
+closes. **`ai/test/prompt.test.ts`**: an empty summary renders nothing. All three worker tests
+fail against the worker before the fix.
+
+### What generalises
+
+The same lesson as D15, one layer in: a fake that answers the same whatever it is given proves
+the caller handles an answer, and nothing about whether it asked the right question.

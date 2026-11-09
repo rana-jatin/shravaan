@@ -17,12 +17,15 @@ conversation by mentioning an eighty-year-old's pulse.
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.security import decode_token
+from app.models.device import Device, DeviceStatus
 from app.models.telemetry import Alert, AlertStatus
 
 KEY = {"X-Companion-Key": "test-companion-key"}
@@ -100,6 +103,66 @@ async def test_a_uid_that_is_not_a_uuid_is_a_404(client: AsyncClient) -> None:
     """
     response = await client.get("/api/v1/companion/context/anonymous", headers=KEY)
     assert response.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# Which person a device token speaks for
+# --------------------------------------------------------------------------
+
+
+async def test_a_paired_devices_token_resolves_to_its_owner(
+    client: AsyncClient, elder: str, paired_device: dict[str, Any]
+) -> None:
+    """
+    THE WHOLE ROUND TRIP THE COMPANION MAKES, from this side. It decodes the
+    device token with the same secret and asks about the subject; this pins
+    that the subject IS the id this route takes, so the two halves cannot
+    drift apart without a test noticing.
+    """
+    device_id = decode_token(paired_device["token"], "device")
+    assert device_id == paired_device["id"]
+
+    response = await client.get(f"/api/v1/companion/devices/{device_id}", headers=KEY)
+    assert response.status_code == 200
+    assert response.json() == {"device_id": device_id, "uid": elder}
+
+
+async def test_a_revoked_device_resolves_to_nobody(
+    client: AsyncClient,
+    paired_device: dict[str, Any],
+    db_sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """
+    Its token still verifies — it is signed and has most of a year left — and
+    that is exactly why the companion asks. Taking a device out of service has
+    to end its conversations too.
+    """
+    async with db_sessionmaker() as db:
+        device = await db.get(Device, UUID(paired_device["id"]))
+        assert device is not None
+        device.status = DeviceStatus.REVOKED
+        await db.commit()
+
+    response = await client.get(f"/api/v1/companion/devices/{paired_device['id']}", headers=KEY)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Device is revoked"
+
+
+async def test_an_unknown_or_malformed_device_is_a_404(client: AsyncClient) -> None:
+    unknown = await client.get(
+        "/api/v1/companion/devices/00000000-0000-0000-0000-000000000000", headers=KEY
+    )
+    assert unknown.status_code == 404
+    malformed = await client.get("/api/v1/companion/devices/not-a-uuid", headers=KEY)
+    assert malformed.status_code == 404
+
+
+async def test_resolving_a_device_needs_the_key(
+    client: AsyncClient, paired_device: dict[str, Any]
+) -> None:
+    """Otherwise it is a directory of device ids to user ids, open to anyone."""
+    response = await client.get(f"/api/v1/companion/devices/{paired_device['id']}")
+    assert response.status_code == 401
 
 
 # --------------------------------------------------------------------------

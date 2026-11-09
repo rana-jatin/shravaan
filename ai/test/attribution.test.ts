@@ -32,6 +32,7 @@ import { BUILTIN_TOOLS, forgetThis, recall, rememberThis } from "../src/tools/bu
 import { EmergencyAlerter } from "../src/tools/emergency.ts";
 import { createConfirmMedication } from "../src/tools/medication.ts";
 import { ToolRegistry } from "../src/tools/registry.ts";
+import { InMemoryRecentExchanges } from "../src/store/recent-exchanges.ts";
 import type { Attribution } from "../src/domain/attribution.ts";
 import { createLogVital } from "../src/tools/vitals.ts";
 import {
@@ -376,6 +377,24 @@ describe("attribution — a non-match withholds a memory", () => {
       ["session_closed"],
       "a visitor's words reached the distiller",
     );
+  });
+
+  it("keeps a visitor's turns out of the person's typed chat too", async () => {
+    // The bridge is read by the person's phone. A visitor's words reaching it
+    // would be the same leak as reaching the distiller, one hop later.
+    const kept = async (voice: VoiceVerdict) => {
+      const recent = new InMemoryRecentExchanges();
+      const h = await wokenBy(voice, { recent });
+      h.llm.script.push(says("Achha."));
+      h.asr().utterance("Meri behen ka naam Meera hai");
+      await waitFor(() => h.llm.rounds === 1, "the turn");
+      await settle();
+      // The session's own clock, which the harness stops at zero.
+      return recent.list("u1", { excludeSids: [], now: new Date(h.clock.now()) }).length;
+    };
+
+    assert.equal(await kept(NOMATCH), 0, "a visitor's turn reached the person's chat");
+    assert.equal(await kept(MATCH), 1, "the person's own turn should still be kept");
   });
 
   it("does not let remember_this through the session either", async () => {

@@ -366,7 +366,8 @@ type MemWriteEvent = {
   agent_text?: string;
   language?: string;         // BCP-47
 
-  /** Present on session_closed — lets the worker summarise without replaying. */
+  /** Present on session_closed. The summary itself comes from the turns the
+   *  worker held for this sid — see docs/07 D16 for why this alone could not. */
   turn_count?: number;
   duration_s?: number;
 
@@ -390,6 +391,22 @@ companion read as the bot repeating itself.
 not a normal turn. It carries the supersede edge, and treating it as an ordinary
 `turn_completed` is how a companion accumulates contradictions.
 
+
+**Two writers, one stream.** The voice `Session` writes under its own sid. The mobile app's
+typed chat (`backend/src/composition/chat.ts`, only under `CHAT_SHARED_MEMORY`) writes under
+`chat:<uuid>` — minted by the server, never the client's thread id, because the worker takes a
+batch's uid from its first event and a client-chosen sid could file one person's words under
+another's conversation. A chat conversation has no hang-up, so its `session_closed` comes from
+an idle window (`TTL.SESSION_SECONDS`) or the same person starting a new one. Chat events
+carry **no `language`**: nothing on that path detects one, and the worker keeps the profile's
+existing `preferred_language` for a batch that names none, so typing never reseeds the voice
+line.
+
+**The recent-exchange bridge is deliberately not here.** The last hour of each person's
+exchanges, across both writers, is held in process (`ai/src/store/recent-exchanges.ts`) and
+rendered verbatim into the other channel's prompt, to cover the gap before the distiller has
+made anything of them. It is not a Redis key and not a stream: its interface is synchronous
+because the voice turn reads it, and it forgets on restart.
 ---
 
 ## 4. Long-term memory

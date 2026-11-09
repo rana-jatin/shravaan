@@ -1,0 +1,185 @@
+/*
+ * `100dvh` rather than `100vh` — a phone browser's address bar eats into `vh`
+ * and leaves a dead strip under the input bar. Dynamic viewport height
+ * shrinks with the chrome instead of hiding behind it.
+ */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  background: #0f172a;
+  color: #0f172a;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+}
+
+/*
+ * The animations on the health dashboard, and every one of them is deliberately
+ * small. A dashboard whose values, cards and charts all animate reads as
+ * unstable — which is the opposite of what a screen full of somebody's vital
+ * signs should read as.
+ *
+ * The rule each of these is built to keep: MOTION MAY CARRY ATTENTION, NEVER
+ * INFORMATION. A pulsing dot is decoration and the word "Live" beside it is the
+ * fact; a section that fades in has already rendered its text; a rotating sync
+ * icon sits next to the word "Syncing". So the `prefers-reduced-motion` block at
+ * the bottom can switch all of it off and the screen still says everything it
+ * said before — which is the only reason that block is allowed to be a
+ * blanket rule rather than a per-component negotiation.
+ */
+
+@keyframes sensor-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes sensor-sheen {
+  0% {
+    background-position: -180% 0;
+  }
+  100% {
+    background-position: 180% 0;
+  }
+}
+
+/*
+ * A section arriving. 10px rather than the 24 a marketing page would use: the
+ * cards are already laid out on the 8pt grid and a long travel makes the screen
+ * look like it is assembling itself, which on a health dashboard reads as the
+ * data being uncertain rather than as the page being polished.
+ */
+@keyframes sensor-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* The detail screen coming in over the dashboard, and going back out. */
+@keyframes sensor-push-in {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sensor-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* The sync icon, while a sync is actually in flight. */
+@keyframes sensor-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The sync pill arriving and, a moment later, leaving. */
+@keyframes sensor-pill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/*
+ * The step goal, reached. One ring expanding once and gone — the "subtle success
+ * animation" the brief asks for, and specifically not confetti. It plays on the
+ * goal being crossed, not on every render at or above it, so a day spent over
+ * the goal does not pulse all afternoon.
+ */
+@keyframes sensor-goal-ring {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+/* The device sheet. */
+@keyframes sensor-sheet-in {
+  from {
+    transform: translate3d(0, 12px, 0);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes sensor-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/*
+ * Everything above is decoration over content that is already correct, so this
+ * can switch all of it off wholesale. The two exceptions are written as opacity
+ * floors rather than left to the `none` rule: an element whose entrance
+ * animation is cancelled mid-flight would otherwise keep the `opacity: 0` its
+ * first frame set, and the section would simply never appear.
+ */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  [data-motion="enter"] {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

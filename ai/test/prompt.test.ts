@@ -18,7 +18,9 @@ import {
   healthSnapshotBlock,
   preferencesBlock,
   profileBlock,
+  recentExchangesBlock,
 } from "../src/orchestrator/prompt.ts";
+import type { Exchange } from "../src/store/recent-exchanges.ts";
 import { SYSTEM_PROMPT } from "../src/orchestrator/session-deps.ts";
 import type { HealthSnapshot } from "../src/domain/vitals.ts";
 import type { Profile, Turn } from "@sp-i/shared/domain/types.ts";
@@ -394,5 +396,110 @@ describe("healthSnapshotBlock (ADR 0014)", () => {
   it("is absent from the prompt when no snapshot is passed", () => {
     const msgs = buildMessages([turn(1, "user", "hi")], null, "hi", null, null);
     assert.ok(!msgs[0]!.content.includes("Health readings"));
+  });
+});
+
+describe("recentExchangesBlock — the other channel, this last hour", () => {
+  const photo: Exchange = {
+    sid: "chat:a",
+    channel: "chat",
+    at: "2026-09-18T04:48:00.000Z",
+    user: "",
+    agent: "A strip of Dolo 650 tablets.",
+    image: true,
+  };
+  const spoken: Exchange = {
+    sid: "voice-1",
+    channel: "voice",
+    at: "2026-09-18T05:02:00.000Z",
+    user: "Main Friday ko Chennai ja rahi hoon",
+    agent: "Achha, Chennai.",
+  };
+
+  it("says which channel, when on their clock, and what each side said", () => {
+    const block = recentExchangesBlock([photo, spoken], "Asia/Kolkata");
+    assert.match(block, /^\n\nEarlier this hour, in their other conversations with you:/);
+    assert.match(
+      block,
+      /- 10:18, typed chat: they sent a photo; you replied "A strip of Dolo 650 tablets\."/,
+    );
+    assert.match(
+      block,
+      /- 10:32, voice call: they said "Main Friday ko Chennai ja rahi hoon"; you replied "Achha, Chennai\."/,
+    );
+    assert.match(block, /Do not recite it or bring it up yourself\./);
+  });
+
+  it("keeps a caption alongside the photo", () => {
+    const block = recentExchangesBlock([{ ...photo, user: "what is this?" }], "Asia/Kolkata");
+    assert.match(block, /they said "what is this\?" and they sent a photo;/);
+  });
+
+  it("renders nothing for nothing", () => {
+    assert.equal(recentExchangesBlock([], "Asia/Kolkata"), "");
+  });
+
+  it("goes after the profile and before the health snapshot, keeping cache order", () => {
+    const withMemory = profile({ facts: [{ id: "f1", text: "has a sister", salience: 1 }] });
+    const turns = [turn(1, "user", "hi")];
+    const recent = { exchanges: [photo], timezone: "Asia/Kolkata" };
+    const health = {
+      snapshot: {
+        readings: [
+          {
+            kind: "spo2" as const,
+            value: 97,
+            unit: "%",
+            at: "2026-09-18T04:48:00.000Z",
+            source: "device" as const,
+          },
+        ],
+        lastFall: null,
+      },
+      now: new Date("2026-09-18T05:00:00.000Z"),
+      timezone: "Asia/Kolkata",
+    };
+
+    const plain = buildMessages(turns, withMemory, "hi")[0]!.content;
+    const bridged = buildMessages(turns, withMemory, "hi", null, null, recent)[0]!.content;
+    const both = buildMessages(turns, withMemory, "hi", null, health, recent)[0]!.content;
+
+    assert.ok(bridged.startsWith(plain), "the profile prefix moved");
+    assert.match(bridged.slice(plain.length), /^\n\nEarlier this hour/);
+    assert.ok(both.startsWith(bridged), "the bridge must sit before the snapshot");
+    assert.match(both.slice(bridged.length), /^\n\nHealth readings on record/);
+  });
+
+  it("is withheld with the profile when memory is switched off", () => {
+    const recent = { exchanges: [photo], timezone: "Asia/Kolkata" };
+    const off = buildMessages(
+      [turn(1, "user", "hi")],
+      null,
+      "hi",
+      { memory_enabled: false },
+      null,
+      recent,
+    );
+    assert.ok(!off[0]!.content.includes("Earlier this hour"));
+  });
+});
+
+describe("profileBlock — an episode with nothing to say", () => {
+  it("skips a blank summary rather than rendering a bare dash", () => {
+    const block = profileBlock(
+      profile({
+        recent_episodes: [
+          { id: "e1", summary: "", at },
+          { id: "e2", summary: "Talked about the trip.", at },
+        ],
+      }),
+    );
+    assert.match(block, /Recently:\n- Talked about the trip\./);
+    assert.ok(!/^- $/m.test(block));
+  });
+
+  it("drops the heading when every summary is blank", () => {
+    const block = profileBlock(profile({ recent_episodes: [{ id: "e1", summary: " ", at }] }));
+    assert.equal(block, "");
   });
 });

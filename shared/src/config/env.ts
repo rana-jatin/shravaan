@@ -117,6 +117,17 @@ export function loadConfig() {
     );
   }
 
+  // Same rule as CARE_SIGNALS_ENABLED above: fail at boot rather than on the
+  // mobile app's first typed message. Groq is the mobile app's TEXT-chat model
+  // ONLY — see ai/src/providers/groq-llm.ts — but a build that believes it can
+  // answer typed chat and cannot is the same class of silent gap.
+  if (opt("GROQ_ENABLED", "false") === "true" && !process.env["GROQ_API_KEY"]?.trim()) {
+    throw new Error(
+      "GROQ_ENABLED=true requires GROQ_API_KEY — the mobile app's text-chat mode calls Groq " +
+        "directly for a reply. See ai/src/providers/groq-llm.ts.",
+    );
+  }
+
   // Parsed ONCE each. Every one of these was previously parsed twice — once for
   // the pairs and again for the orphans — which is two chances for the two
   // halves to disagree about what a value contained.
@@ -169,6 +180,48 @@ export function loadConfig() {
      */
     memWriteBufferCapacity: num("MEM_WRITE_BUFFER", 500),
     port: num("PORT", 8080),
+
+    /**
+     * Where this process runs, when the platform says: Railway sets
+     * RAILWAY_REPLICA_REGION on every deployment. Read for the boot log only.
+     * Every byte of somebody's voice passes through this process on its way to
+     * Sarvam, so "India-resident" is only as true as the host — and Railway has
+     * no India region (docs/05 Q14, hosting).
+     */
+    railwayRegion: process.env["RAILWAY_REPLICA_REGION"]?.trim() || null,
+
+    /**
+     * Who a device on the WebSocket is allowed to say it is.
+     *
+     * A `hello` used to carry a bare `uid` and be believed, so anything that
+     * could reach the port could open a conversation as anybody — read back
+     * their readings, change their settings, answer their reminders. Now a
+     * device presents the token the safety service issued it at pairing, and
+     * the uid is whoever owns that device, as the safety service says.
+     *
+     * NOT VALIDATED HERE, because only the server accepts devices and a script
+     * that renders holding audio has no business needing a JWT secret. The
+     * server checks it at boot, before it opens anything — see
+     * backend/src/composition/device-auth.ts — and refuses to start with
+     * neither of these set rather than guessing which one you meant.
+     */
+    deviceAuth: {
+      /**
+       * Must equal JWT_SECRET_KEY on the safety service. Not trimmed: that
+       * service reads its secret as written, and a trailing space trimmed on
+       * one side only is a signature that never matches.
+       */
+      tokenSecret: process.env["DEVICE_TOKEN_SECRET"]?.trim()
+        ? process.env["DEVICE_TOKEN_SECRET"]
+        : null,
+      /**
+       * Believe `hello.uid` with no token, as every device did before. For
+       * local work only — the laptop client, a fresh clone, the test suite —
+       * and named after the safety service's DEV_TRUSTED_IDENTITY, which is
+       * the same decision on the other side.
+       */
+      trustHelloUid: opt("DEV_TRUSTED_UID", "false") === "true",
+    },
 
     /** Sarvam: ASR, LLM and TTS. Every hop on the default path. */
     sarvam: {
@@ -305,6 +358,65 @@ export function loadConfig() {
        * See docs/05-open-questions.md Q14.
        */
       enabled: opt("ASR_FAILOVER_ENABLED", "false") === "true",
+    },
+
+    /**
+     * Groq — the LLM behind the mobile app's TEXT chat mode, and ONLY that
+     * mode. `ai/src/orchestrator/session.ts` (the voice turn loop) never reads
+     * this block and `createLlm` (ai/src/providers/factories.ts) never
+     * returns a `GroqLlm`: ADR 0003 chose Sarvam-105B for every hop of a
+     * spoken conversation specifically so it stays in India, and that has not
+     * changed. See ai/src/providers/groq-llm.ts and
+     * backend/src/composition/chat.ts, which is the only thing that
+     * constructs one.
+     *
+     * OFF BY DEFAULT, same reasoning as asrFailover just above: enabling it
+     * sends whatever the person TYPED — never their voice, and now an image
+     * they CHOSE to attach — to Groq Cloud, which publishes no India region. A
+     * smaller exposure than the voice path, still the same class of decision,
+     * and a photo from inside somebody's home is the largest thing this block
+     * has sent yet. See docs/05-open-questions.md Q14.
+     */
+    groq: {
+      enabled: opt("GROQ_ENABLED", "false") === "true",
+      apiKey: process.env["GROQ_API_KEY"]?.trim() || null,
+      apiBase: opt("GROQ_API_BASE", "https://api.groq.com/openai/v1"),
+      // `llama-3.3-70b-versatile` — Groq's previous default — has since been
+      // retired from at least some account tiers (measured: a live key got
+      // `model_not_found` for it, 2026-09-19). `openai/gpt-oss-20b` is
+      // confirmed live on that same key. It reasons; see the header of
+      // ai/src/providers/groq-llm.ts for why that is safe to ignore here.
+      model: opt("GROQ_MODEL", "openai/gpt-oss-20b"),
+      /**
+       * The model a message WITH AN IMAGE goes to instead, because the text
+       * one cannot see.
+       *
+       * `qwen/qwen3.8-27b` is the ONLY image-capable chat model on that key's
+       * lineup — measured, 2026-09-19, by reading `input_modalities` from
+       * `GET /v1/models`: every other chat model reports `["text"]` and this
+       * one reports `["text","image"]`. A text-only model handed an
+       * `image_url` part rejects the request, so this is a routing decision
+       * rather than a preference. Re-check that field against your own key
+       * before changing it; Groq's lineup moves.
+       */
+      visionModel: opt("GROQ_VISION_MODEL", "qwen/qwen3.8-27b"),
+      /**
+       * Typed chat shares the voice line's memory: it reads the same profile,
+       * preferences and recent voice exchanges, and what is typed (and what a
+       * photo was described as) is written back for the voice line to know.
+       * See backend/src/composition/chat.ts.
+       *
+       * OFF BY DEFAULT, AND SEPARATE FROM `enabled` ON PURPOSE. `GROQ_ENABLED`
+       * decided that what somebody TYPES may leave India. This one decides that
+       * what they SAID, on a line whose every hop was chosen to stay in India
+       * (ADR 0003), may leave too — distilled facts, conversation summaries and
+       * the last hour's voice exchanges, sent to Groq with every typed message.
+       * A wider exposure than typing, and not something turning chat on should
+       * decide quietly. See docs/05-open-questions.md Q14.
+       *
+       * Ignored unless `enabled`: with chat off nothing reaches Groq at all.
+       */
+      sharedMemory: opt("CHAT_SHARED_MEMORY", "false") === "true",
     },
 
     /** Retrospective wellbeing analysis (ADR 0009). English only, off by

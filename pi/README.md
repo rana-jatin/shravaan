@@ -163,8 +163,14 @@ found (see `pi_client/voice/embedder.py`).
 ## Running
 
 ```bash
-python -m pi_client.main --url ws://<backend-host>:8080 --mic default
+DEVICE_TOKEN=<token from /devices/pair> \
+  python -m pi_client.main --url ws://<backend-host>:8080 --mic default
 ```
+
+`DEVICE_TOKEN` (or `--device-token`) is the token the safety service returned
+when this Pi was paired. The backend opens the session as the device's owner
+and refuses a hello without one, unless it runs with `DEV_TRUSTED_UID` for
+local work, where `--uid` is believed as sent.
 
 `--mic` is the ALSA device name (`arecord -L` to list them). `--no-sensors`
 skips the IMU/climate polling loop. See `--help` for the rest — rates and

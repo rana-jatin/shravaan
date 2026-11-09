@@ -197,6 +197,21 @@ class OwnedAlert(CompanionAlert):
     uid: UUID
 
 
+class CompanionDevice(BaseModel):
+    """
+    Whose device this is, for a companion checking a device token.
+
+    TWO IDS AND NOTHING ELSE. The companion has already verified the token's
+    signature itself; what it cannot know from the token is who the device
+    belongs to NOW, because the token was signed at pairing and is good for a
+    year. `uid` is the owner as of this request, and a device that is revoked,
+    unpaired or unknown is not returned at all — see `resolve_device`.
+    """
+
+    device_id: UUID
+    uid: UUID
+
+
 class AlertAck(BaseModel):
     """
     What the companion learned by asking.

@@ -280,13 +280,14 @@ def test_enrolment_times_out_and_keeps_the_old_voiceprint(tmp_path):
     assert engine.voice.enrolled
 
 
-def test_help_ends_enrolment_and_is_still_help(tmp_path):
+def test_help_while_enrolling_is_help_and_the_gate_decides(tmp_path):
+    # Whether it ends the enrolment depends on what was sent (gate.py).
     engine, scorer, _, _ = make(tmp_path)
     assert engine.start_enrolment() is None
     scorer.say("help", 40, 0.9, 0.1)
-    events = feed(engine, range(70))
-    assert events == [EnrolFailed("help", 0), Help("help", 0.9, events[1].send_from)]
-    assert not engine.enrolling
+    [ev] = feed(engine, range(70))
+    assert ev == Help("help", 0.9, ev.send_from, peak=40)
+    assert engine.enrolling
 
 
 def test_the_device_s_own_voice_is_not_enrolled(tmp_path):

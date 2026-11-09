@@ -43,13 +43,18 @@ and loses nothing: the audio is in the ring.
 WHILE ENROLLING, THE PAIR IS A TAKE, because the person was just asked to say
 the phrase. That has one cost, stated: a real call for help followed within
 1.6 s by the wake phrase, during an enrolment the person started, counts as
-a take, and the microphone stays shut. Help on its own still ends the
-enrolment and opens the stream.
+a take, and the microphone stays shut. Help on its own is reported as help,
+and the gate ends the enrolment when it opens the stream for it.
 
 ENROLMENT TAKES ARE WAKE DETECTIONS. The voiceprint is compared against wake
 clips, so it is made of wake clips, cut the same way (ADR 0015 §8,
 text-dependent). While enrolling, a detection of the wake phrase is a take and
-not a wake. A help phrase ends the enrolment, and is reported as help.
+not a wake.
+
+A HELP NEVER ENDS AN ENROLMENT HERE. Whether it should depends on whether the
+server already heard the words, and only the gate knows what was sent. Found
+live on 2026-09-19: a help this engine ended enrolments for had been heard in
+the stream before the enrolment began. See gate.py.
 """
 
 from __future__ import annotations
@@ -154,11 +159,7 @@ class WakeEngine:
             return [Wake(wake.phrase, round(wake.score, 4), wake.send_from, self._verdict(wake))]
         if helps:
             d = max(helps, key=lambda d: d.score)
-            out: list[Event] = []
-            if self._enrol is not None:
-                out.append(self._end_enrolment("help"))
-            out.append(Help(d.phrase, round(d.score, 4), d.send_from))
-            return out
+            return [Help(d.phrase, round(d.score, 4), d.send_from, d.peak)]
         return []
 
     def frames_since(self, index: int) -> list[bytes]:

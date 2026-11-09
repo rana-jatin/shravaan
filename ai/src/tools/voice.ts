@@ -42,7 +42,9 @@ export const enrolMyVoice: ToolSpec = {
     "pause between each; you will tell them when it is done. If `replacing` is " +
     "true, the voice it knew is replaced. On `started: false`, explain briefly: " +
     "`voice_not_matched` means you cannot change this for them right now; " +
-    "`media_playing` means stop the music first.",
+    "`media_playing` means stop the music first; `try_later` means it has " +
+    "not worked twice in the last few minutes, so suggest trying again later, " +
+    "and do not ask them to say the phrase now.",
   parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
   deadline_ms: INSTANT_MS,
   requires_device: "voice_id",

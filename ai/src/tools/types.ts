@@ -52,7 +52,12 @@ export type EnrolStart =
   | { started: true; takes: number; phrase: string | null; replacing: boolean }
   | {
       started: false;
-      reason: "device_cannot_verify" | "voice_not_matched" | "already_enrolling" | "media_playing";
+      reason:
+        | "device_cannot_verify"
+        | "voice_not_matched"
+        | "already_enrolling"
+        | "media_playing"
+        | "try_later";
     };
 
 /**

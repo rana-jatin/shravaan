@@ -1,0 +1,303 @@
+import { useEffect, useRef } from "react";
+import { useTheme } from "../theme/ThemeContext";
+import { motion, numeric, radius, space, typography } from "../theme/theme";
+import { Button, KeyValueRow, StatusDot, visuallyHidden } from "./primitives";
+import { WatchIcon } from "./icons";
+import { relativeTime } from "../services/format";
+import type { Availability, ConnectionState } from "../types/sensors";
+
+/**
+ * Everything about the band, behind one tap on the header chip.
+ *
+ * WHY THIS EXISTS, AND WHAT IT DELETED. The dashboard used to end with two cards
+ * nobody scrolls to on a good day: a device card ("Wearable connected, last
+ * synced just now") and a data-sources list. Both answer real questions — is it
+ * talking, and where did this number come from — but neither is a question
+ * anybody asks while they are looking at their heart rate. Kept inline they cost
+ * two cards of vertical space on every visit to buy an answer wanted on perhaps
+ * one visit in twenty. Moved in here they cost a chip in the header (brief §10,
+ * §21), and the answer is one tap from anywhere on the screen because the chip
+ * does not scroll away.
+ *
+ * THE DISCONNECTED CASE IS NOT HIDDEN BY THIS. A band that has stopped talking
+ * still puts its own card at the top of the dashboard, above the readings,
+ * because then the state IS the most useful thing on the screen. What moved in
+ * here is the housekeeping, not the alarm.
+ *
+ * IT IS A DIALOG, PROPERLY. `role="dialog"` with `aria-modal`, focus moved in on
+ * open and returned to the chip on close, Escape and the scrim both dismiss. A
+ * sheet that leaves a screen reader loose in the dashboard it is covering is
+ * worse than the two cards it replaced.
+ */
+
+const SOURCES = [
+  { label: "Heart rate", key: "always" },
+  { label: "SpO₂", key: "always" },
+  { label: "Pulse", key: "always" },
+  { label: "Temperature", key: "temperature" },
+  { label: "Steps", key: "always" },
+  { label: "Sleep", key: "sleep" },
+] as const;
+
+export function DeviceSheet({
+  status,
+  lastSyncedAt,
+  batteryPercent,
+  now,
+  availability,
+  busy,
+  onReconnect,
+  onSync,
+  onClose,
+}: {
+  status: ConnectionState;
+  lastSyncedAt: number | null;
+  /** Absent when the band reports none. The row disappears; it never shows 0%. */
+  batteryPercent: number | undefined;
+  now: number;
+  availability: Availability;
+  /** A sync or reconnect is in flight, so both actions report it and neither fires twice. */
+  busy: boolean;
+  onReconnect: () => void;
+  onSync: () => void;
+  onClose: () => void;
+}) {
+  const { colors } = useTheme();
+  const panel = useRef<HTMLDivElement>(null);
+  const restoreTo = useRef<Element | null>(null);
+
+  useEffect(() => {
+    restoreTo.current = document.activeElement;
+    panel.current?.querySelector<HTMLElement>("button")?.focus();
+
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      // Back to the chip that opened it, not to the top of the document.
+      if (restoreTo.current instanceof HTMLElement) restoreTo.current.focus();
+    };
+  }, [onClose]);
+
+  const copy = deviceCopy(status, lastSyncedAt, now);
+  const paired = status !== "no-device";
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Close device details"
+        onClick={onClose}
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 30,
+          background: colors.scrim,
+          border: "none",
+          cursor: "default",
+          animation: `sensor-fade-in ${motion.base}ms linear both`,
+        }}
+      />
+
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Wearable device"
+        data-motion="enter"
+        style={{
+          position: "fixed",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          zIndex: 31,
+          maxWidth: 520,
+          margin: "0 auto",
+          maxHeight: "82dvh",
+          overflowY: "auto",
+          overscrollBehavior: "contain",
+          background: colors.cardRaised,
+          borderTop: `1px solid ${colors.border}`,
+          borderTopLeftRadius: radius.xl,
+          borderTopRightRadius: radius.xl,
+          padding: `${space.x1_5}px ${space.x2}px calc(${space.x3}px + env(safe-area-inset-bottom, 0px))`,
+          boxShadow: "0 -8px 40px rgba(2, 6, 23, 0.4)",
+          animation: `sensor-sheet-in ${motion.slow}ms ${motion.standard} both`,
+        }}
+      >
+        {/* The grab handle. Decorative: the dialog role and the Done button do
+            the real work, and there is no drag gesture behind it to imply. */}
+        <div
+          aria-hidden="true"
+          style={{
+            width: 36,
+            height: 4,
+            borderRadius: radius.pill,
+            background: colors.borderStrong,
+            margin: `0 auto ${space.x2}px`,
+          }}
+        />
+
+        <div style={{ display: "flex", alignItems: "center", gap: space.x1_5 }}>
+          <span
+            aria-hidden="true"
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 13,
+              background: colors.cardSunken,
+              border: `1px solid ${colors.border}`,
+              display: "grid",
+              placeItems: "center",
+              color: colors.textMuted,
+              flex: "0 0 auto",
+            }}
+          >
+            <WatchIcon size={20} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 style={{ ...typography.section, margin: 0, color: colors.text }}>Wearable</h2>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: space.half + 2,
+                ...typography.caption,
+                color: colors.textMuted,
+                marginTop: 2,
+              }}
+            >
+              <StatusDot
+                colour={
+                  status === "connected"
+                    ? colors.live
+                    : status === "no-device"
+                      ? colors.notice
+                      : colors.textFaint
+                }
+                pulse={status === "connected"}
+              />
+              {copy.title}
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            marginTop: space.x2,
+            paddingTop: space.x1,
+            borderTop: `1px solid ${colors.border}`,
+          }}
+        >
+          <KeyValueRow
+            label="Last synced"
+            value={<span style={numeric}>{relativeTime(lastSyncedAt, now)}</span>}
+          />
+          {/* Absent rather than zero: a band that reports no charge has no row,
+              because "0%" is a flat battery and not a missing field. */}
+          {batteryPercent !== undefined && (
+            <KeyValueRow label="Battery" value={<span style={numeric}>{batteryPercent}%</span>} />
+          )}
+          <KeyValueRow label="Sync" value={paired ? "Automatic" : "Not syncing"} />
+        </div>
+
+        <div style={{ display: "flex", gap: space.x1, marginTop: space.x2 }}>
+          {status === "disconnected" || status === "no-device" ? (
+            <Button
+              variant="accent"
+              onPress={onReconnect}
+              loading={busy}
+              loadingLabel="Connecting…"
+              label={status === "no-device" ? "Pair a wearable" : "Reconnect wearable"}
+              hint={
+                status === "no-device"
+                  ? "Pairing is not part of this preview"
+                  : "Tries to reach your band again"
+              }
+            >
+              {status === "no-device" ? "Pair device" : "Reconnect"}
+            </Button>
+          ) : (
+            <Button
+              onPress={onSync}
+              loading={busy}
+              loadingLabel="Syncing…"
+              label="Sync now"
+              hint="Fetches the latest readings from your band"
+            >
+              Sync now
+            </Button>
+          )}
+          <Button onPress={onClose} label="Close device details" hint="Returns to the dashboard">
+            Done
+          </Button>
+        </div>
+
+        <h3
+          style={{
+            ...typography.label,
+            color: colors.textMuted,
+            margin: `${space.x3}px 0 ${space.x1}px`,
+          }}
+        >
+          Where each reading comes from
+        </h3>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            paddingTop: space.x1,
+            borderTop: `1px solid ${colors.border}`,
+          }}
+        >
+          {SOURCES.map((row) => {
+            const available =
+              paired &&
+              (row.key === "always" ||
+                (row.key === "temperature" ? availability.temperature : availability.sleep));
+            return (
+              <KeyValueRow
+                key={row.label}
+                label={row.label}
+                value={
+                  <span style={{ color: available ? colors.text : colors.textFaint }}>
+                    {available ? "Wearable" : "Not available"}
+                  </span>
+                }
+              />
+            );
+          })}
+        </div>
+
+        <p style={{ ...typography.caption, color: colors.textFaint, margin: `${space.x2}px 0 0` }}>
+          Readings come from a wrist-worn band. They are sensor measurements, not clinical ones.
+        </p>
+
+        <span style={visuallyHidden}>{copy.detail}</span>
+      </div>
+    </>
+  );
+}
+
+function deviceCopy(
+  status: ConnectionState,
+  lastSyncedAt: number | null,
+  now: number,
+): { title: string; detail: string } {
+  switch (status) {
+    case "connected":
+      return { title: "Connected", detail: `Last synced ${relativeTime(lastSyncedAt, now)}` };
+    case "syncing":
+      return { title: "Syncing", detail: "This takes a moment" };
+    case "disconnected":
+      return { title: "Not connected", detail: `Last synced ${relativeTime(lastSyncedAt, now)}` };
+    case "no-device":
+      return { title: "No device paired", detail: "Pair a wearable to start recording" };
+  }
+}

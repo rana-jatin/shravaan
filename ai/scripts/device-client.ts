@@ -6,7 +6,7 @@
  * documented at the top of the server.
  *
  *   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
- *   device -> server   json    : hello { uid, sid?, locale_hint?, listen?, voice_id? }
+ *   device -> server   json    : hello { device_token, uid?, sid?, locale_hint?, listen?, voice_id? }
  *                                wake { trigger, phrase?, voice? } | media_ended
  *                                voice_enrolment | voice_forgotten
  *   server -> device   binary  : linear16 PCM @ TTS_SAMPLE_RATE, mono
@@ -15,6 +15,11 @@
  *                                listen | sleep | enrol_voice | forget_voice
  *
  * (backend/src/server.ts carries the same list with each message's fields.)
+ *
+ * `--device-token=` (or DEVICE_TOKEN) is what the safety service returned when
+ * a device was paired. A server that requires tokens — every one that is not
+ * running with DEV_TRUSTED_UID — opens the session as that device's owner and
+ * refuses a hello without one; `--uid` is only believed under DEV_TRUSTED_UID.
  *
  * `--push-to-talk` is the stand-in for a wake word until there is one. It says
  * `listen: "on_wake"` in its hello and sends no audio until Enter is pressed,
@@ -59,6 +64,8 @@ type Args = {
   file: string | null;
   fileRate: number;
   uid: string;
+  /** The pairing token. Required unless the server runs with DEV_TRUSTED_UID. */
+  deviceToken: string | null;
   sid: string | null;
   locale: string | null;
   asrRate: number;
@@ -104,6 +111,7 @@ function parseArgs(argv: string[]): Args {
     // the TTS rate because the obvious file to replay is something we rendered.
     fileRate: num("file-rate", "TTS_SAMPLE_RATE", 24000),
     uid: flags.get("uid") ?? "laptop-dev",
+    deviceToken: flags.get("device-token") ?? (process.env["DEVICE_TOKEN"]?.trim() || null),
     sid: flags.get("sid") ?? null,
     locale: flags.get("locale") ?? null,
     // The rates are the server's, not ours to pick: it decodes what we send at
@@ -544,7 +552,14 @@ type WakeEvent =
       /** A help phrase on the same words: send_from is the help pre-roll. */
       with_help: boolean;
     }
-  | { type: "help"; phrase: string; score: number; send_from: number }
+  | {
+      type: "help";
+      phrase: string;
+      score: number;
+      send_from: number;
+      /** Where the help head peaked. Already sent means already heard. */
+      peak: number;
+    }
   | { type: "enrol_take"; n: number; of: number }
   | { type: "enrolled"; takes: number; weakest_take: number }
   | { type: "enrol_failed"; reason: string; takes: number }
@@ -555,6 +570,31 @@ type WakeVoice = { on: true; enrolled: boolean; model: string } | { on: false; w
 
 /** Frames kept for a wake to send from: a help pre-roll and a detection's lag. */
 const WAKE_RING_FRAMES = 60;
+
+/**
+ * Which frames went to the server: stretches [start, end), newest last, with
+ * no end while the stream is open. A help whose peak is in one was heard, and
+ * is not sent again — see "A HELP THE SERVER ALREADY HEARD" in
+ * pi/pi_client/wake/gate.py, which this follows.
+ */
+class SentFrames {
+  static readonly KEEP = 8;
+  readonly #spans: Array<[number, number | null]> = [];
+
+  opened(start: number): void {
+    this.#spans.push([start, null]);
+    if (this.#spans.length > SentFrames.KEEP) this.#spans.shift();
+  }
+
+  closed(end: number): void {
+    const last = this.#spans.at(-1);
+    if (last && last[1] === null) last[1] = end;
+  }
+
+  has(index: number): boolean {
+    return this.#spans.some(([s, e]) => s <= index && (e === null || index < e));
+  }
+}
 
 /**
  * The wake word, as a child process: `python -m pi_client.wake` (ADR 0015 §6).
@@ -669,6 +709,11 @@ class WakeChild {
     if (this.#ring.length > WAKE_RING_FRAMES) this.#ring.shift();
     this.#next += 1;
     this.#write("A", frame);
+  }
+
+  /** The number the next frame fed will have. */
+  get next(): number {
+    return this.#next;
   }
 
   /** Frames from `index` up to the newest, clamped to what is kept. */
@@ -826,6 +871,7 @@ async function main(): Promise<void> {
   /** The wake engine died: open for good, and answer every sleep with a wake. */
   let detectorDown = false;
   let enrolling = false;
+  const sent = new SentFrames();
 
   const shutdown = (reason: string): void => {
     log("shutting down", { reason });
@@ -841,9 +887,13 @@ async function main(): Promise<void> {
     if (args.voice && !args.pushToTalk) {
       log("--voice does nothing without --push-to-talk: only a wake carries a verdict");
     }
+    if (!args.deviceToken) {
+      log("no device token — the server will refuse this device unless it runs DEV_TRUSTED_UID");
+    }
     ws.send(
       JSON.stringify({
         type: "hello",
+        ...(args.deviceToken ? { device_token: args.deviceToken } : {}),
         uid: args.uid,
         // Reconnecting with a previous sid resumes that thread if the idle
         // window has not lapsed — the continuity slice 4 built.
@@ -868,7 +918,9 @@ async function main(): Promise<void> {
       // was shut. So: the message, the backlog, then live.
       const openFrom = (m: Record<string, unknown>, from: number): void => {
         send(m);
-        if (ws.readyState === ws.OPEN) for (const f of w.since(from)) ws.send(f, { binary: true });
+        const backlog = w.since(from);
+        if (ws.readyState === ws.OPEN) for (const f of backlog) ws.send(f, { binary: true });
+        sent.opened(w.next - backlog.length);
         micOpen = true;
       };
       w.onEvent = (e) => {
@@ -895,10 +947,18 @@ async function main(): Promise<void> {
             break;
           }
           case "help":
-            if (!micOpen) {
-              openFrom({ type: "wake", trigger: "help_phrase", phrase: e.phrase }, e.send_from);
-              log("help phrase heard — opening the stream", { phrase: e.phrase, score: e.score });
+            if (micOpen) break;
+            if (sent.has(e.peak)) {
+              log("help phrase already sent — the server heard it", { score: e.score });
+              break;
             }
+            if (enrolling) {
+              // The stream is opening, so the takes would be streamed.
+              enrolling = false;
+              w.control({ type: "cancel_enrolment", reason: "help" });
+            }
+            openFrom({ type: "wake", trigger: "help_phrase", phrase: e.phrase }, e.send_from);
+            log("help phrase heard — opening the stream", { phrase: e.phrase, score: e.score });
             break;
           case "enrol_take":
             send({ type: "voice_enrolment", status: "take", n: e.n, of: e.of });
@@ -1114,7 +1174,10 @@ async function main(): Promise<void> {
       // word is final either way: a `listen` after a reminder is how the answer
       // gets heard without anybody pressing anything.
       case "listen":
-        if (!micOpen) log("microphone open — the server is listening");
+        if (!micOpen) {
+          log("microphone open — the server is listening");
+          if (wake) sent.opened(wake.next);
+        }
         micOpen = true;
         if (enrolling) {
           // The conversation took the microphone back: the takes would now be
@@ -1129,6 +1192,7 @@ async function main(): Promise<void> {
           ws.send(JSON.stringify({ type: "wake", trigger: "detector_down" }));
           break;
         }
+        if (micOpen && wake) sent.closed(wake.next);
         micOpen = false;
         log(
           wake

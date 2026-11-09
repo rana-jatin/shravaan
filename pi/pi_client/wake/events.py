@@ -23,6 +23,9 @@ class Help:
     phrase: str
     score: float
     send_from: int
+    #: The frame the help head peaked on. If that frame was already sent, the
+    #: server heard the words, and the gate does not send them again (gate.py).
+    peak: int
 
 
 @dataclass(frozen=True)

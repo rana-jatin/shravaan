@@ -123,6 +123,15 @@ const ENROL_COLLECT_MS = 90_000;
  * Apologising for "not hearing clearly" would be wrong about all three.
  */
 const QUIET_ENROLMENT_ENDINGS: ReadonlySet<string> = new Set(["help", "interrupted", "forgotten"]);
+/**
+ * Two enrolments that ended with no voiceprint, and the next is refused until
+ * the older of them is ENROL_RETRY_MS old. Found live on 2026-09-19: an
+ * enrolment that ends reopens the microphone on somebody saying the phrase,
+ * the model hears it and starts another, and that went round three times
+ * before the person gave up. Whatever ends the next one, it goes round twice.
+ */
+const ENROL_MAX_FAILURES = 2;
+const ENROL_RETRY_MS = 10 * 60_000;
 
 export class Session {
   readonly sid: string;
@@ -244,6 +253,8 @@ export class Session {
     {
       state: "idle",
     };
+  /** When recent enrolments ended with no voiceprint. See ENROL_MAX_FAILURES. */
+  #enrolFailures: number[] = [];
   /** `forget_my_voice` calls waiting for the device to say it is done. */
   #forgetWaiters: Array<{
     resolve: (r: { existed: boolean }) => void;
@@ -1301,6 +1312,14 @@ export class Session {
     if (this.#attribution === "someone_else")
       return { started: false, reason: "voice_not_matched" };
     if (this.#enrolment.state !== "idle") return { started: false, reason: "already_enrolling" };
+    const now = Date.now();
+    this.#enrolFailures = this.#enrolFailures.filter((at) => now - at < ENROL_RETRY_MS);
+    if (this.#enrolFailures.length >= ENROL_MAX_FAILURES) {
+      this.#log("info", "voice enrolment refused — it has not worked twice", {
+        failures: this.#enrolFailures.length,
+      });
+      return { started: false, reason: "try_later" };
+    }
     // The ASR sleeps during enrolment, and "band karo" must never need a wake.
     if (this.#media.playing) return { started: false, reason: "media_playing" };
     const timer = setTimeout(() => this.#abandonEnrolment("never_started"), ENROL_START_MS);
@@ -1338,6 +1357,7 @@ export class Session {
     if (e.state === "idle") return;
     clearTimeout(e.timer);
     this.#enrolment = { state: "idle" };
+    this.#enrolFailures.push(Date.now());
     this.#log("warn", "voice enrolment abandoned", { why, state: e.state });
   }
 
@@ -1361,6 +1381,7 @@ export class Session {
 
     if (report.status === "done") {
       this.#voiceId = { ...this.#voiceId, enrolled: true };
+      this.#enrolFailures = [];
       this.#log("info", "voice enrolled on the device", { takes: report.takes, asked });
       if (asked) this.#sayVoiceLine("enrolled");
       return;
@@ -1370,6 +1391,8 @@ export class Session {
       takes: report.takes,
       asked,
     });
+    // Forgetting is the person changing their mind, not enrolment failing.
+    if (asked && report.reason !== "forgotten") this.#enrolFailures.push(Date.now());
     if (asked && !QUIET_ENROLMENT_ENDINGS.has(report.reason)) this.#sayVoiceLine("enrol_failed");
   }
 
@@ -1723,18 +1746,14 @@ export class Session {
   #emitMemWrite(event: Omit<MemWriteEvent, "event_id" | "sid" | "uid" | "at">): void {
     const stream = this.#d.memStream;
     if (!stream) return;
-    // THE OTHER HALF OF THE MEMORY SWITCH. buildMessages stops rendering the
-    // profile; this stops collecting. Here rather than at each of the three
-    // call sites because a fourth one added later would otherwise keep writing
-    // for somebody who asked it to stop, and nothing would notice — what the
-    // user perceives is the prompt, and the prompt would look correct.
+    // Here rather than at each of the three call sites because a fourth one
+    // added later would otherwise keep writing for somebody who asked it to
+    // stop, and nothing would notice — what the user perceives is the prompt,
+    // and the prompt would look correct.
     if (this.#jsonContext?.preferences?.memory_enabled === false) return;
-    // A VISITOR'S WORDS ARE NOT FACTS ABOUT THE PERSON (ADR 0015 §8). Whatever
-    // is said while the device believes someone else woke it never reaches the
-    // distiller — not as a fact, not in the episode summary, not in the mood
-    // signals read from it. Here for the reason the switch above is here. The
-    // close still goes: the episode is the person's turns, not nothing.
-    if (this.#attribution === "someone_else" && event.kind !== "session_closed") return;
+    // The close still goes for a visitor's session: the episode is the
+    // person's turns, not nothing. See #mayRecord.
+    if (event.kind !== "session_closed" && !this.#mayRecord()) return;
 
     const full: MemWriteEvent = {
       event_id: randomUUID(),
@@ -1752,6 +1771,23 @@ export class Session {
         err: err instanceof Error ? err.message : String(err),
       });
     });
+  }
+
+  /**
+   * Whether what was just said may outlive this conversation — as a
+   * `mem:writes` event, or as a line in the recent-exchange bridge that the
+   * person's typed chat reads. ONE predicate for both, so the bridge cannot
+   * become the way round either switch.
+   */
+  #mayRecord(): boolean {
+    // THE OTHER HALF OF THE MEMORY SWITCH. buildMessages stops rendering the
+    // profile; this stops collecting.
+    if (this.#jsonContext?.preferences?.memory_enabled === false) return false;
+    // A VISITOR'S WORDS ARE NOT FACTS ABOUT THE PERSON (ADR 0015 §8). Whatever
+    // is said while the device believes someone else woke it never reaches the
+    // distiller — not as a fact, not in the episode summary, not in the mood
+    // signals read from it — and never reaches the person's chat either.
+    return this.#attribution !== "someone_else";
   }
 
   /**
@@ -1815,16 +1851,21 @@ export class Session {
 
     // For the NEXT turn, if one is due. This turn renders what is already here.
     this.#refreshHealthSnapshot();
+    const now = new Date(this.#nowMs());
+    const timezone = this.#jsonContext?.identity.timezone ?? this.#d.cfg.defaultTimezone;
     const messages = buildMessages(
       this.#turns,
       this.#profile,
       userText,
       this.#jsonContext?.preferences,
-      this.#healthSnapshot
+      this.#healthSnapshot ? { snapshot: this.#healthSnapshot, now, timezone } : null,
+      // Every turn rather than once at open: in-process and synchronous, so it
+      // costs nothing measurable, and a photo sent from the phone in the middle
+      // of a conversation on the Pi is known by the next thing said.
+      this.#d.recent
         ? {
-            snapshot: this.#healthSnapshot,
-            now: new Date(this.#nowMs()),
-            timezone: this.#jsonContext?.identity.timezone ?? this.#d.cfg.defaultTimezone,
+            exchanges: this.#d.recent.list(this.#d.uid, { excludeSids: [this.sid], now }),
+            timezone,
           }
         : null,
     );
@@ -1989,6 +2030,17 @@ export class Session {
         agent_text: reply.trim(),
         language: this.#state.language,
       });
+      // So the typed chat knows what was just said out loud, before the
+      // distiller has decided whether any of it is worth keeping.
+      if (this.#d.recent && this.#mayRecord()) {
+        this.#d.recent.append(this.#d.uid, {
+          sid: this.sid,
+          channel: "voice",
+          at: new Date(this.#nowMs()).toISOString(),
+          user: userText,
+          agent: reply.trim(),
+        });
+      }
     }
 
     /**

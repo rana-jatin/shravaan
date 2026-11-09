@@ -123,16 +123,35 @@ what the reminder says in the meantime.
 
 ## 2. The seam between the two services
 
-### `uid` is assumed to be the safety service's user id
+### A resumed session is not checked against its owner
 
-The companion learns a `uid` from a device `hello` frame. The safety service
-keys everything on its own `users.id`. Nothing guarantees they are the same
-value; the seam simply assumes it, a mismatch is a 404, and the companion
-degrades to "I cannot keep that reading".
+The `uid` used to be whatever a device's `hello` said. Now pairing sets it. The
+hello carries the token `/devices/pair` issued, `backend/` verifies it under
+the safety service's JWT secret, and `GET /companion/devices/{id}` says who
+owns the device (`backend/src/composition/device-auth.ts`). The old entry here
+("`uid` is assumed to be the safety service's user id") is closed, except under
+`DEV_TRUSTED_UID`, which is for local work and believes the hello as before.
 
-The fix is for **pairing** to establish the mapping — which is the same piece
-of work as the caregiver dashboard, since pairing is a thing a caregiver does.
-Documented at `get_elder` in `elderguard-backend/app/api/deps.py`.
+What is still open is `sid`. A hello that names a previous sid resumes that
+thread (`Session.#restore`). The store loads the state and turn window by sid
+alone, and nothing compares `state.user_id` with the uid that was just
+verified. Sids are random and only ever sent to the device that owns them, so
+this needs a leaked sid, from a log line for example. But then any paired
+device could resume someone else's conversation and have their recent turns in
+its prompt. The fix is one comparison in `#restore`, treating a mismatch as a
+fresh session. It is a change to the turn loop and was kept out of the admission
+change on purpose.
+
+### The companion holds the secret that signs caregiver sessions
+
+Admission verifies device tokens locally, so `DEVICE_TOKEN_SECRET` on the
+companion equals `JWT_SECRET_KEY` on the safety service. That key also signs
+`type: "user"` tokens, so whoever reads the companion's environment can mint a
+caregiver session for any account over there. The alternative is to send the
+token to the safety service and have it verify the token as well as resolve
+it: one route, and the secret stays in one process. It was not taken because
+local verification refuses a forged token without a network hop. Revisit if
+the two services ever run on different hosts or under different operators.
 
 ### There is no per-user timezone anywhere
 
@@ -351,3 +370,54 @@ has been observed end to end.
 
 Documented in `.env.example` and marked NOT IMPLEMENTED. `log()` writes every
 line it is given.
+
+---
+
+## 7. The mobile health dashboard
+
+### It reads a mock, and nothing is connected to a band
+
+`mobile/`'s Health tab draws vitals, activity, sleep and trends out of
+`mobile/src/services/mockSensorService.ts`. No wearable, no HTTP, and — the part
+worth knowing — no `elderguard-backend`, which is where this system's real
+readings already live. The seam is `SensorService`
+(`mobile/src/types/sensors.ts`): every component reads that interface and never
+the mock, so a real feed is one more implementation and one argument in
+`useSensorData`. What that swap does **not** settle is whose readings they are.
+The chat endpoint this app already uses has no auth of its own
+(`backend/src/composition/chat.ts` says so in its header), and vitals are not
+something to serve to whoever asks — so the honest order is authentication
+first, feed second.
+
+### Steps and sleep have no source in this system at all
+
+The vitals in `elderguard-backend` are the ones a band already reports. Steps,
+distance, active minutes, sleep duration and sleep stages are not among them —
+nothing in this repo records any of them. Wiring the Health tab to the safety
+service would therefore light up the vitals half and leave the activity and
+sleep halves still reading a mock, which is a worse state than either end of it.
+Deciding where those come from is a product decision (§1), not an integration.
+
+### Light mode stops at the health tab
+
+`theme/theme.ts` has both palettes and the toggle is in the ⋮ menu, but
+`ChatPanel` and `VoicePanel` still draw the hex literals they shipped with. So
+the shell themes its header and tab bar only while Health is open
+(`LEGACY_DARK` in `App.tsx`), because a light shell around a dark chat panel is
+worse than either theme applied whole. Taking those two panels through the
+tokens removes that branch and the constant with it.
+
+### Pulse and temperature have no detail screen
+
+Heart rate, blood oxygen, activity and sleep each open one. Pulse reads as
+corroboration of heart rate and skin temperature moves half a degree across a
+day, so a screen apiece would have been two more taps showing the same shape.
+`SensorChart` takes any series, so adding them is a screen rather than a
+feature.
+
+### The device card's buttons do nothing
+
+"Manage" and "Pair" are inert. Pairing, forgetting and firmware belong to
+whatever real integration replaces the mock, and a button that opens a screen
+nobody has designed is worse than one that admits it is not there yet.
+"Reconnect" does work, because the mock can honestly answer it.

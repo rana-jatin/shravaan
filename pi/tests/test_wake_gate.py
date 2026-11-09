@@ -161,6 +161,69 @@ def test_enrolment_over_the_protocol(tmp_path):
     assert audio_indices(out) == []  # the takes never leave the device
 
 
+def test_help_during_an_enrolment_ends_it_and_opens_the_stream(tmp_path):
+    gate, scorer = make(tmp_path, voice=True)
+    gate.on_server({"type": "enrol_voice", "takes": 3})
+    scorer.say("help", 40, 0.9, 0.2)
+    out = run(gate, range(70))
+    assert jsons(out) == [
+        {"type": "voice_enrolment", "status": "failed", "reason": "help", "takes": 0},
+        {"type": "wake", "trigger": "help_phrase", "phrase": "help"},
+    ]
+    assert audio_indices(out)[0] < 40 and not gate.engine.enrolling
+
+
+def test_a_help_the_server_already_heard_is_not_sent_again(tmp_path):
+    # Live, 2026-09-19: a help is reported 1.6 s after its peak, and these
+    # peaked while the stream was open, then reopened it just after a sleep.
+    gate, scorer = make(tmp_path)
+    gate.on_server({"type": "listen"})
+    scorer.say("help", 40, 0.9, 0.2)
+    run(gate, range(45))
+    gate.on_server({"type": "sleep"})
+    assert run(gate, range(45, 80)) == []
+
+
+def test_a_help_in_a_stream_the_wake_phrase_opened_was_heard(tmp_path):
+    gate, scorer = make(tmp_path)
+    scorer.say("hey-shravaan", 30, 0.9, 0.2)
+    scorer.say("help", 45, 0.9, 0.2)
+    run(gate, range(50))
+    gate.on_server({"type": "sleep"})
+    assert run(gate, range(50, 80)) == []
+
+
+def test_a_help_whose_words_were_not_sent_still_opens_the_stream(tmp_path):
+    gate, scorer = make(tmp_path)
+    gate.on_server({"type": "listen"})
+    run(gate, range(38))
+    gate.on_server({"type": "sleep"})
+    scorer.say("help", 40, 0.9, 0.2)
+    out = run(gate, range(38, 80))
+    assert jsons(out) == [{"type": "wake", "trigger": "help_phrase", "phrase": "help"}]
+
+
+def test_the_companion_reading_the_instructions_does_not_end_the_enrolment(tmp_path):
+    # Live, 2026-09-19: the help head fired on "say Hey Shravaan three times",
+    # coming out of the laptop's speakers while the conversation was streaming,
+    # and ended three enrolments with no takes.
+    gate, scorer = make(tmp_path, voice=True)
+    gate.on_server({"type": "listen"})
+    scorer.say("help", 30, 0.9, 0.2)
+    run(gate, range(40))
+    gate.on_server({"type": "sleep"})
+    gate.on_server({"type": "enrol_voice", "takes": 2})
+    scorer.say("hey-shravaan", 60, 0.9, 0.1)
+    scorer.say("hey-shravaan", 85, 0.9, 0.1)
+    out = run(gate, range(40, 100))
+    assert jsons(out) == [
+        {"type": "voice_enrolment", "status": "take", "n": 1, "of": 2},
+        {"type": "voice_enrolment", "status": "take", "n": 2, "of": 2},
+        {"type": "voice_enrolment", "status": "done", "takes": 2, "weakest_take": 1.0},
+    ]
+    assert audio_indices(out) == []
+
+
 def test_the_server_opening_the_microphone_ends_an_enrolment(tmp_path):
     gate, _ = make(tmp_path, voice=True)
     gate.on_server({"type": "enrol_voice", "takes": 3})

@@ -115,6 +115,28 @@ export interface AlertFeed {
   settle(uid: string, alertId: string, status: "acknowledged" | "resolved"): Promise<void>;
 }
 
+export type DeviceOwner =
+  | { found: true; uid: string }
+  /**
+   * Unknown, revoked, not yet paired or with no owner — the service answers
+   * all four with one 404, and `detail` is its own words for which, kept for
+   * the log line and never spoken.
+   */
+  | { found: false; detail: string };
+
+/**
+ * Who a device speaks for, as of now.
+ *
+ * The other half of checking a device token (`domain/device-token.ts`): the
+ * signature proves we issued it, and only this says whose it still is. THROWS
+ * when the service cannot answer — the caller refuses the connection either
+ * way, but "try again shortly" and "you are not a device we know" are
+ * different things to tell a device.
+ */
+export interface DeviceDirectory {
+  resolveDevice(deviceId: string): Promise<DeviceOwner>;
+}
+
 export type ElderguardOptions = {
   /** `http://safety:8000/api/v1`, without a trailing slash. */
   apiBase: string;
@@ -131,7 +153,7 @@ export type ElderguardOptions = {
 
 const DEFAULT_TIMEOUT_MS = 4000;
 
-export class ElderguardClient implements VitalsSink, AlertFeed, PreferencesSink {
+export class ElderguardClient implements VitalsSink, AlertFeed, PreferencesSink, DeviceDirectory {
   readonly #base: string;
   readonly #key: string;
   readonly #fetch: HttpFetch;
@@ -279,6 +301,29 @@ export class ElderguardClient implements VitalsSink, AlertFeed, PreferencesSink 
     if (res.status === 422) return { saved: false, reason: "rejected" };
     const body = await parse<WirePreferences>(res, "safety service");
     return { saved: true, preferences: parsePreferences(body) ?? {} };
+  }
+
+  async resolveDevice(deviceId: string): Promise<DeviceOwner> {
+    const res = await this.#send(`/companion/devices/${encodeURIComponent(deviceId)}`);
+    if (res.status === 404) {
+      let detail = "not found";
+      try {
+        const body = JSON.parse(await res.text()) as { detail?: unknown };
+        if (typeof body.detail === "string") detail = body.detail.slice(0, 80);
+      } catch {
+        // A 404 from something that is not the service — a proxy, a wrong
+        // base path. Still a refusal; the log just says less.
+      }
+      return { found: false, detail };
+    }
+    const body = await parse<{ device_id?: unknown; uid?: unknown }>(res, "safety service");
+    // THE ONE FIELD THIS WHOLE CHECK EXISTS TO LEARN, so it is not cast. A 200
+    // without a usable uid is the service misbehaving, and it must not become
+    // a session for "undefined".
+    if (typeof body?.uid !== "string" || body.uid.trim() === "") {
+      throw new Error("safety service resolved a device to no uid");
+    }
+    return { found: true, uid: body.uid };
   }
 
   #send(path: string, init: { method?: string; body?: string } = {}): ReturnType<HttpFetch> {

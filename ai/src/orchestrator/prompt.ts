@@ -15,6 +15,7 @@
 import type { ChatMessage } from "../providers/llm-client.ts";
 import type { AgentPreferences, Profile, Turn } from "@sp-i/shared/domain/types.ts";
 import type { HealthSnapshot } from "../domain/vitals.ts";
+import type { Exchange } from "../store/recent-exchanges.ts";
 import { wallClockIn } from "../scheduler/timezone.ts";
 import { SYSTEM_PROMPT } from "./session-deps.ts";
 
@@ -22,6 +23,13 @@ import { SYSTEM_PROMPT } from "./session-deps.ts";
 export type RenderableSnapshot = {
   snapshot: HealthSnapshot;
   now: Date;
+  /** The person's zone, so `at` is the time on their clock. */
+  timezone: string;
+};
+
+/** The person's other conversations, plus the clock to stamp them with. */
+export type RenderableExchanges = {
+  exchanges: readonly Exchange[];
   /** The person's zone, so `at` is the time on their clock. */
   timezone: string;
 };
@@ -34,12 +42,13 @@ export type RenderableSnapshot = {
  * flattened single value (docs/02-data-contracts.md section 2.4).
  *
  * The system message is assembled in DURABILITY ORDER — the stable prompt, then
- * what the person chose, then what we inferred about them, then (where a
- * deployment opted in) the health snapshot — because that is also cache order.
- * Preferences change a few times in a lifetime, the profile changes every
- * session and the snapshot every turn, so this order extends the
- * byte-identical prefix Sarvam prices at roughly a third instead of stranding
- * it behind something that moves.
+ * what the person chose, then what we inferred about them, then what they said
+ * in their other conversations this last hour, then (where a deployment opted
+ * in) the health snapshot — because that is also cache order. Preferences
+ * change a few times in a lifetime, the profile every session, the other
+ * conversations whenever the person uses another channel, and the snapshot
+ * every turn, so this order extends the byte-identical prefix Sarvam prices at
+ * roughly a third instead of stranding it behind something that moves.
  */
 export function buildMessages(
   turns: readonly Turn[],
@@ -47,6 +56,7 @@ export function buildMessages(
   userText: string,
   preferences?: AgentPreferences | null,
   health?: RenderableSnapshot | null,
+  recent?: RenderableExchanges | null,
 ): ChatMessage[] {
   const history = [...turns]
     .reverse()
@@ -75,6 +85,10 @@ export function buildMessages(
         SYSTEM_PROMPT +
         preferencesBlock(preferences) +
         (remembering ? profileBlock(profile) : "") +
+        // Under the same switch as the profile: yesterday and the last hour
+        // are both memory, and "memory off" that still carried what was typed
+        // ten minutes ago into this conversation would not be off.
+        (remembering && recent ? recentExchangesBlock(recent.exchanges, recent.timezone) : "") +
         // LAST, because it is the least durable thing here: the readings move
         // between turns and `minutes_ago` moves every turn, so anything after
         // it would fall out of the cached prefix with it.
@@ -147,9 +161,12 @@ export function profileBlock(profile: Profile | null): string {
       `Left unfinished last time:\n${p.open_threads.map((t) => `- ${t.text}`).join("\n")}`,
     );
   }
-  if (p.recent_episodes.length > 0) {
+  // An episode whose distillation came back empty has nothing to say, and a
+  // bare "- " line reads to the model as something it forgot.
+  const episodes = p.recent_episodes.filter((e) => e.summary.trim() !== "");
+  if (episodes.length > 0) {
     parts.push(
-      `Recently:\n${p.recent_episodes
+      `Recently:\n${episodes
         .slice(0, 3)
         .map((e) => `- ${e.summary}`)
         .join("\n")}`,
@@ -161,6 +178,45 @@ export function profileBlock(profile: Profile | null): string {
     `\n\n${parts.join("\n\n")}\n\n` +
     `Draw on this only when it is genuinely relevant. Do not recite it, and do not ` +
     `open by listing what you remember — that is unsettling rather than warm.`
+  );
+}
+
+/**
+ * What the person said to us elsewhere in the last hour, verbatim — the typed
+ * chat, as seen from a voice call, and the other way round.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * The gap between said and remembered: see the header of
+ * store/recent-exchanges.ts for why the profile cannot carry this.
+ *
+ * "you said" RATHER THAN "the chat said". It is one companion on two channels,
+ * and the person experiences it that way. A model told that a different
+ * assistant described the photo would hedge about it ("the other assistant
+ * thought…") where the person expects it simply to know.
+ *
+ * A PHOTO IS A MARKER AND A DESCRIPTION, never the picture. The model reading
+ * this may not be able to see, and the description is what it can use.
+ *
+ * The standing instruction is profileBlock's, for profileBlock's reason: a
+ * companion that opens a call with "I see you were just asking about your
+ * tablets" has been reading over someone's shoulder.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export function recentExchangesBlock(exchanges: readonly Exchange[], timezone: string): string {
+  if (exchanges.length === 0) return "";
+
+  const lines = exchanges.map((e) => {
+    const where = e.channel === "chat" ? "typed chat" : "voice call";
+    const said = [e.user !== "" ? `they said "${e.user}"` : "", e.image ? "they sent a photo" : ""]
+      .filter(Boolean)
+      .join(" and ");
+    return `- ${clockTime(e.at, timezone)}, ${where}: ${said}; you replied "${e.agent}"`;
+  });
+
+  return (
+    `\n\nEarlier this hour, in their other conversations with you:\n${lines.join("\n")}\n\n` +
+    `This is the same person. If they refer to any of it, pick it up naturally as ` +
+    `something you already know. Do not recite it or bring it up yourself.`
   );
 }
 
@@ -264,6 +320,20 @@ function localStamp(at: string, timezone: string): string {
     return `${w.year}-${pad(w.month)}-${pad(w.day)} ${pad(w.hour)}:${pad(w.minute)}`;
   } catch {
     return `${instant.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  }
+}
+
+/**
+ * `10:42` on the person's clock. No date: everything this stamps is from the
+ * last hour. Same UTC fallback as `localStamp`, for the same reason.
+ */
+function clockTime(at: string, timezone: string): string {
+  const instant = new Date(at);
+  try {
+    const w = wallClockIn(instant, timezone);
+    return `${pad(w.hour)}:${pad(w.minute)}`;
+  } catch {
+    return `${instant.toISOString().slice(11, 16)} UTC`;
   }
 }
 

@@ -1,0 +1,329 @@
+import { useCallback, useRef, useState } from "react";
+import { useTheme } from "../theme/ThemeContext";
+import { motion, space } from "../theme/theme";
+import { useNow, useSensorData, type SensorFeed } from "../hooks/useSensorData";
+import { ActivityCard } from "../components/ActivityCard";
+import { AnomalyCard } from "../components/AnomalyCard";
+import { DeviceCard } from "../components/DeviceCard";
+import { DeviceSheet } from "../components/DeviceSheet";
+import { HealthHeader } from "../components/HealthHeader";
+import { HeroSnapshot } from "../components/HeroSnapshot";
+import { PullToRefresh } from "../components/PullToRefresh";
+import { Reveal } from "../components/motion";
+import { SectionLabel } from "../components/primitives";
+import { SensorSkeleton } from "../components/SensorSkeleton";
+import { SleepCard } from "../components/SleepCard";
+import { TrendGrid } from "../components/TrendCard";
+import { VitalsGrid } from "../components/VitalsGrid";
+import { haptics } from "../services/haptics";
+import { ActivityDetailScreen } from "./ActivityDetailScreen";
+import { HeartRateDetailScreen } from "./HeartRateDetailScreen";
+import { SleepDetailScreen } from "./SleepDetailScreen";
+import { SpO2DetailScreen } from "./SpO2DetailScreen";
+import type { MetricId, SensorService } from "../types/sensors";
+
+/**
+ * The health tab: the overview, and the four screens it opens.
+ *
+ * THE ORDER IS THE ARGUMENT (brief §1). Connection, snapshot, vitals, activity,
+ * sleep, trends — most urgent first, most detailed last, so somebody who reads
+ * only the top third has read the part that matters. Trends are last because a
+ * week's average is never the answer to "how am I right now".
+ *
+ * THREE LEVELS, NOT ONE (§2). Level 1 is the hero and the two vital cards: the
+ * few figures worth reading in the first three seconds, set large. Level 2 is
+ * the supporting strip inside the vitals section and the small rows at the foot
+ * of the activity and sleep cards — context, at caption size, not cards. Level 3
+ * is everything on the four detail screens: hourly data, min/max/average,
+ * weekly history, the sensor's own caveats. Nothing from Level 3 is on this
+ * screen, which is the entire reason this screen fits on a phone.
+ *
+ * WHAT LEFT THIS FILE, AND WHY. The device card and the data-sources card used
+ * to close the scroll. Both now live in `DeviceSheet`, one tap behind the header
+ * chip — they answered real questions, but not questions anybody asks while
+ * looking at their heart rate, and inline they cost two cards on every visit to
+ * serve perhaps one visit in twenty (§21).
+ *
+ * THE DEVICE CARD STILL MOVES, THOUGH. Disconnected or unpaired, it comes back
+ * — above everything, at the top of the scroll — because in that state the
+ * readings below it are old and the reason they are old is the most useful thing
+ * on the screen. It is the one card whose position is a function of state, and
+ * that is deliberate rather than a layout accident.
+ *
+ * ONE FEED FOR THE WHOLE TAB. `useSensorData()` is called here and passed down,
+ * so the detail screens read the same live snapshot the cards do and there is
+ * one subscription rather than five.
+ */
+
+/**
+ * Whose dashboard this is. A real deployment reads the name from the preferences
+ * the person chose, which live in Postgres on the care service and arrive on
+ * `JsonContext.preferences` — the same "call me Amma" that survives a restart.
+ * Hardcoded here because this tab has no session yet.
+ */
+const PERSON = "Jatin";
+
+/** How far the dashboard scrolls before the header contracts. */
+const COMPACT_AFTER = 24;
+
+type Route =
+  | { name: "dashboard" }
+  | { name: "heartRate" }
+  | { name: "spo2" }
+  | { name: "activity" }
+  | { name: "sleep" };
+
+export function HealthDashboardScreen({ service }: { service?: SensorService }) {
+  // The feed is a parameter so this screen can be rendered against a stub — the
+  // same reason every provider in this repo takes its client rather than
+  // reaching for one. The app passes nothing and gets the mock.
+  const feed = useSensorData(service);
+  const [route, setRoute] = useState<Route>({ name: "dashboard" });
+  // Survives the overview unmounting while a detail screen is open, so closing
+  // one returns to the card it was opened from rather than to the top (§16).
+  const scrollTop = useRef(0);
+
+  const open = useCallback((name: Route["name"]) => {
+    haptics.impact();
+    setRoute({ name } as Route);
+  }, []);
+  const back = useCallback(() => setRoute({ name: "dashboard" }), []);
+
+  if (route.name !== "dashboard") {
+    return (
+      // Keyed on the route so React remounts — and so the entrance animation
+      // replays — when one detail screen is opened directly after another.
+      <div
+        key={route.name}
+        data-motion="enter"
+        style={{
+          height: "100%",
+          animation: `sensor-push-in ${motion.base}ms ${motion.standard} both`,
+        }}
+      >
+        {route.name === "heartRate" && <HeartRateDetailScreen feed={feed} onBack={back} />}
+        {route.name === "spo2" && <SpO2DetailScreen feed={feed} onBack={back} />}
+        {route.name === "activity" && <ActivityDetailScreen feed={feed} onBack={back} />}
+        {route.name === "sleep" && <SleepDetailScreen feed={feed} onBack={back} />}
+      </div>
+    );
+  }
+
+  return <Overview feed={feed} onOpen={open} scrollTop={scrollTop} />;
+}
+
+function Overview({
+  feed,
+  onOpen,
+  scrollTop,
+}: {
+  feed: SensorFeed;
+  onOpen: (route: Route["name"]) => void;
+  scrollTop: React.MutableRefObject<number>;
+}) {
+  const { colors } = useTheme();
+  // Ticks on its own so "last synced 18 min ago" keeps ageing while the feed is
+  // silent — which is exactly the state where nothing else would re-render.
+  const clock = useNow();
+  const now = Math.max(clock, feed.snapshot?.timestamp ?? 0);
+
+  const [compact, setCompact] = useState(scrollTop.current > COMPACT_AFTER);
+  const [deviceOpen, setDeviceOpen] = useState(false);
+
+  const unpaired = feed.status === "disconnected" || feed.status === "no-device";
+
+  /**
+   * NOTHING PAIRED MEANS NO HISTORY EITHER.
+   *
+   * `service.series()` answers for any metric and any range whether or not a
+   * band is connected — it is a record of the past, and the past does not stop
+   * existing when the device does. But on THIS screen, with nothing paired,
+   * there is no record to show: every live figure is a dash, and a sparkline or
+   * a "today's range 55–96 bpm" beside a column of dashes is history from
+   * nowhere. So the series are withheld here, once, rather than each card being
+   * trusted to remember. (A disconnected band is different: it has readings from
+   * earlier today, and they are the reason the dashboard still has something to
+   * say.)
+   */
+  const paired = feed.status !== "no-device";
+  const heartRate = paired ? feed.today.heartRate : undefined;
+
+  /**
+   * The anomaly card is shown only when the hero is not already saying it.
+   *
+   * The hero IS the heart rate, and it already carries the delta in its chip
+   * ("23 bpm above your recent average"). A card underneath repeating the same
+   * figure, the same comparison and the same tap target is the screen telling
+   * somebody the same thing three times in 300px — which reads as insistence,
+   * and insistence about a vital sign is the one register this product must not
+   * reach for. For any other metric the card is the only place the deviation
+   * appears, so it stays.
+   */
+  const showAnomalyCard = feed.anomaly !== null && feed.anomaly.metric !== "heartRate";
+
+  const activity = paired ? feed.service.activity("today").today : null;
+  const night = paired ? feed.service.lastNight() : null;
+
+  function onScroll(top: number) {
+    scrollTop.current = top;
+    // Hysteresis, not a single threshold: a page resting within a pixel or two
+    // of the boundary would otherwise flip the header back and forth on every
+    // small scroll, which is the one animation nobody can ignore.
+    setCompact((was) => (was ? top > COMPACT_AFTER / 2 : top > COMPACT_AFTER));
+  }
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        minHeight: 0,
+        background: colors.background,
+      }}
+    >
+      <HealthHeader
+        name={PERSON}
+        status={feed.status}
+        lastSyncedAt={feed.lastSyncedAt}
+        now={now}
+        availability={feed.availability}
+        compact={compact}
+        // `refreshing` and not `status === "syncing"`: the mock opens in the
+        // syncing state, so the wider condition made the pill announce "Updated
+        // just now" on every single load, before anybody had asked for
+        // anything. `refreshing` is true for exactly the two things somebody
+        // started — a pull-to-refresh and a reconnect — which is what a report
+        // of a sync is for. The first read is reported by the skeletons.
+        syncing={feed.refreshing}
+        onOpenDevice={() => setDeviceOpen(true)}
+        actions={{
+          onSync: () => void feed.refresh(),
+          onSetStatus: (status) => feed.setScenario({ status }),
+          onToggleTemperature: () =>
+            feed.setScenario({ temperature: !feed.availability.temperature }),
+          onToggleSleep: () => feed.setScenario({ sleep: !feed.availability.sleep }),
+        }}
+      />
+
+      <PullToRefresh
+        onRefresh={() => void feed.refresh()}
+        refreshing={feed.refreshing}
+        onScroll={onScroll}
+        restoreTo={scrollTop.current}
+      >
+        <main
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: space.x3,
+            padding: space.x2,
+            maxWidth: 520,
+            margin: "0 auto",
+          }}
+        >
+          {feed.loading ? (
+            <SensorSkeleton />
+          ) : (
+            <>
+              {unpaired && (
+                <Reveal index={0}>
+                  <DeviceCard
+                    status={feed.status}
+                    lastSyncedAt={feed.lastSyncedAt}
+                    now={now}
+                    busy={feed.refreshing}
+                    onReconnect={() => void feed.reconnect()}
+                  />
+                </Reveal>
+              )}
+
+              <Reveal index={unpaired ? 1 : 0}>
+                <HeroSnapshot
+                  heartRate={feed.snapshot?.heartRate ?? null}
+                  baseline={feed.baselines.heartRate ?? null}
+                  points={heartRate?.points ?? []}
+                  status={feed.status}
+                  lastSyncedAt={feed.lastSyncedAt}
+                  now={now}
+                  anomaly={feed.anomaly}
+                  onOpen={() => onOpen("heartRate")}
+                />
+              </Reveal>
+
+              {showAnomalyCard && feed.anomaly !== null && (
+                <Reveal index={2}>
+                  <AnomalyCard
+                    anomaly={feed.anomaly}
+                    onOpen={() => onOpen(feed.anomaly?.metric === "spo2" ? "spo2" : "heartRate")}
+                  />
+                </Reveal>
+              )}
+
+              <Reveal index={3}>
+                <VitalsGrid
+                  snapshot={feed.snapshot}
+                  baselines={feed.baselines}
+                  seriesToday={
+                    paired
+                      ? {
+                          spo2: feed.today.spo2?.points ?? [],
+                          pulseRate: feed.today.pulseRate?.points ?? [],
+                        }
+                      : {}
+                  }
+                  heartRateRange={{
+                    min: heartRate?.min ?? null,
+                    max: heartRate?.max ?? null,
+                  }}
+                  status={feed.status}
+                  lastSyncedAt={feed.lastSyncedAt}
+                  now={now}
+                  hasTemperature={feed.availability.temperature}
+                  anomalyMetric={feed.anomaly?.metric ?? null}
+                  onOpenMetric={(metric: MetricId) =>
+                    onOpen(metric === "spo2" ? "spo2" : "heartRate")
+                  }
+                />
+              </Reveal>
+
+              <Reveal index={4} as="section" aria-label="Activity">
+                <SectionLabel>Activity</SectionLabel>
+                <ActivityCard day={activity} available={paired} onOpen={() => onOpen("activity")} />
+              </Reveal>
+
+              <Reveal index={5} as="section" aria-label="Sleep">
+                <SectionLabel>Sleep</SectionLabel>
+                <SleepCard night={night} onOpen={() => onOpen("sleep")} />
+              </Reveal>
+
+              {/* Trends are a week of the person's own record. With nothing
+                  paired there is no record, and a week's averages rendered
+                  beside four dashes would be four numbers from nowhere. */}
+              {paired && (
+                <Reveal index={6} as="section" aria-label="Trends">
+                  <SectionLabel>This week</SectionLabel>
+                  <TrendGrid trends={feed.service.trends()} />
+                </Reveal>
+              )}
+            </>
+          )}
+        </main>
+      </PullToRefresh>
+
+      {deviceOpen && (
+        <DeviceSheet
+          status={feed.status}
+          lastSyncedAt={feed.lastSyncedAt}
+          batteryPercent={feed.batteryPercent}
+          now={now}
+          availability={feed.availability}
+          busy={feed.refreshing}
+          onReconnect={() => void feed.reconnect()}
+          onSync={() => void feed.refresh()}
+          onClose={() => setDeviceOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

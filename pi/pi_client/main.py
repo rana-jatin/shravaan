@@ -2,7 +2,7 @@
 at the top of ai/scripts/device-client.ts (the laptop stand-in for this):
 
   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
-  device -> server   json    : { type: "hello", uid, sid?, locale_hint?, listen?, voice_id? }
+  device -> server   json    : { type: "hello", device_token, uid?, sid?, locale_hint?, listen?, voice_id? }
                                wake | voice_enrolment | voice_forgotten
   server -> device   binary  : linear16 PCM @ TTS_SAMPLE_RATE, mono
   server -> device   json    : ready | notice | clear_audio | session_closed
@@ -10,6 +10,12 @@ at the top of ai/scripts/device-client.ts (the laptop stand-in for this):
                                listen | sleep | enrol_voice | forget_voice
 
 (backend/src/server.ts carries the full list, with each message's fields.)
+
+`--device-token` (DEVICE_TOKEN) is the token the safety service returned when
+this device was paired (`POST /devices/pair`). The server verifies it and opens
+the session as whoever owns the device; without one it answers
+`session_closed` with `reason: "unauthorized"` and this client exits. `--uid`
+only matters to a server running with DEV_TRUSTED_UID, for local work.
 
 `--wake` runs the wake word on this device (pi_client/wake/, ADR 0015): the
 hello says `listen: "on_wake"`, and nothing leaves the house until somebody
@@ -65,7 +71,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     port = os.environ.get("PORT", "8080").strip() or "8080"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=f"ws://127.0.0.1:{port}")
-    parser.add_argument("--uid", default="pi-dev")
+    parser.add_argument("--uid", default="pi-dev", help="believed only under DEV_TRUSTED_UID")
+    parser.add_argument(
+        "--device-token",
+        default=os.environ.get("DEVICE_TOKEN") or None,
+        help="the token /devices/pair returned for this device; DEVICE_TOKEN",
+    )
     parser.add_argument("--sid", default=None)
     parser.add_argument("--locale", default=None)
     parser.add_argument("--mic", default="default", help="ALSA input device name")
@@ -553,6 +564,13 @@ async def run(args: argparse.Namespace) -> None:
     async with websockets.connect(args.url) as ws:
         log("connected", url=args.url)
         hello: dict[str, object] = {"type": "hello", "uid": args.uid}
+        if args.device_token:
+            hello["device_token"] = args.device_token
+        else:
+            # Not fatal here: a server under DEV_TRUSTED_UID takes the uid as
+            # sent. Anywhere else the answer is session_closed, and this line
+            # is the one that says why.
+            log("no device token -- the server will refuse this device unless it trusts uids")
         if args.sid:
             hello["sid"] = args.sid
         if args.locale:

@@ -116,15 +116,15 @@ async def get_elder(uid: str, db: AsyncSession = Depends(get_db)) -> User:
     """
     The person the companion is talking to, as this service knows them.
 
-    ⚠ THE COMPANION'S `uid` IS ASSUMED TO BE THIS SERVICE'S USER ID. That
-    assumption is the seam's weakest joint and is written down rather than
-    hidden: the companion's uid arrives in a device `hello` frame and nothing
-    yet guarantees it matches a row here. A uid that is not a UUID, or names
-    nobody, is a 404 — so the companion degrades to "I cannot store that" and
-    says so, instead of writing somebody else's reading.
-
-    The proper fix is for pairing to establish the mapping, which is the same
-    work as the caregiver dashboard and is not done.
+    THE COMPANION'S `uid` IS THIS SERVICE'S USER ID BECAUSE PAIRING MADE IT
+    SO. A device's `hello` carries the token `/devices/pair` issued it; the
+    companion verifies that token under the same JWT secret and asks
+    `/companion/devices/{device_id}` who owns the device, and that owner is the
+    uid that arrives here. The exception is a companion running with
+    DEV_TRUSTED_UID, for local work, which still passes on whatever the device
+    claimed — so a uid that is not a UUID, or names nobody, is still a 404, and
+    the companion degrades to "I cannot store that" instead of writing somebody
+    else's reading.
     """
     try:
         user_id = UUID(uid)

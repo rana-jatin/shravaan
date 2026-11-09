@@ -22,6 +22,7 @@ import type {
 import type { HealthSnapshot } from "../domain/vitals.ts";
 import type { SaveOutcome } from "../providers/elderguard.ts";
 import type { SessionStore } from "../store/session-store.ts";
+import type { RecentExchanges } from "../store/recent-exchanges.ts";
 import type { MemWriteStream } from "../memory/stream.ts";
 import type { LongTermStore } from "../memory/long-term-store.ts";
 import type { HoldingAudio } from "../audio/holding-audio.ts";
@@ -78,6 +79,13 @@ export type SessionDeps = {
    * tools report an empty memory rather than failing.
    */
   longTerm?: LongTermStore | undefined;
+  /**
+   * The person's other conversations this last hour — the typed chat, mostly.
+   * Read on every turn into the prompt and appended after every reply, under
+   * the same switches as `mem:writes`. Omit and each conversation knows only
+   * itself and the profile, which is what every session did before it.
+   */
+  recent?: RecentExchanges | undefined;
   /** Fetches JSON context from our backend. Read-only to the agent. */
   fetchContext?: ((uid: string) => Promise<JsonContext | null>) | undefined;
   /**

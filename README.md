@@ -40,7 +40,7 @@ npm run device         # mic in, speaker out (needs ffmpeg)
 | `npm run format` | prettier (Markdown excluded, see `.prettierignore`). |
 
 Any script also runs against one package: `npm run <script> -w ai`, `-w backend`,
-`-w shared`, `-w frontend`.
+`-w shared`, `-w frontend`, `-w mobile`.
 
 `npm run verify:*` scripts (tools, asr, care, alert) call live providers with
 real keys and are deliberately outside `check`.
@@ -65,6 +65,53 @@ pip install -r requirements-dev.txt
 pytest                 # 142 tests, in-memory SQLite and a fake Redis
 uvicorn app.main:app   # needs Postgres and Redis; see its README
 ```
+
+---
+
+## Mobile app
+
+`mobile/` is a phone-first companion UI, chat by default:
+
+```bash
+npm run mobile   # dev server on :5174, reachable from a phone on the same LAN
+```
+
+Three tabs. **Chat** is typed text, answered by Groq
+(`GROQ_ENABLED=true` + `GROQ_API_KEY` in `.env` — see `.env.example`) through a
+new `backend` endpoint (`POST /api/chat/text`,
+[`backend/src/composition/chat.ts`](backend/src/composition/chat.ts)) that has
+nothing to do with the voice turn loop. **Voice** opens the same device
+WebSocket `frontend/` and the Pi speak, and runs the unmodified Sarvam
+ASR/LLM/TTS pipeline — switching tabs does not change what answers a spoken
+question. Groq is off by default and, like every non-Sarvam hop in this repo,
+opt-in for residency: see the note on `GROQ_ENABLED` in `.env.example` and
+`docs/05-open-questions.md` Q14.
+
+The two are one companion when you want them to be. With `CHAT_SHARED_MEMORY=true`
+(and, for local work, `DEV_TRUSTED_UID=true`), the app sends the same id from both
+tabs and the server gives them one memory: tell the chat your daughter's name, or
+show it a photo of your tablets, then switch to Voice and ask. It is a separate
+opt-in because it sends what was said on the voice line to Groq too.
+
+**Health** is a wearable dashboard — vitals, activity, sleep, trends, and a
+detail screen behind each — and it talks to no backend at all. Its readings come
+from a local mock (`mobile/src/services/mockSensorService.ts`) that is
+deterministic by construction: history is a hash of (day, slot) rather than a
+random sequence, so a chart is the same chart on every render. Every component
+reads the `SensorService` interface in `mobile/src/types/sensors.ts` and nothing
+else, so pointing the tab at a real band is one more implementation of that
+interface and one argument in `useSensorData`. The UI states a real feed
+produces — disconnected, unpaired, a sensor the band lacks, a night with no
+record — are forced from the ⋮ menu so they can be reviewed without one.
+
+Nothing in that tab judges a reading. It compares a number with the same
+person's recent numbers ("higher than your recent average") and says where it
+came from; the bands that decide whether a vital sign is out of range live in
+`elderguard-backend` and nowhere else.
+
+It has no auth of its own on the chat endpoint and no server-side history —
+see the header of `backend/src/composition/chat.ts`. A prototype, same as
+`frontend/`, not a finished product surface.
 
 ---
 
@@ -124,8 +171,8 @@ answered in the wrong voice. See
 ## Layout
 
 An npm workspaces monorepo. `shared → ai → backend` points one way and never
-back; `frontend`, `pi` and `elderguard-backend` talk to `backend` over a
-protocol, never by importing it.
+back; `frontend`, `mobile`, `pi` and `elderguard-backend` talk to `backend`
+over a protocol, never by importing it.
 
 ```
 shared/     config loading, cross-cutting types, the http contract, backoff
@@ -141,6 +188,8 @@ ai/         the turn loop and everything it reaches
   memory/        mem:writes consumer, distiller, care-signal analyser
 backend/    server.ts (protocol, boot, lifecycle) + composition/ (the DI root)
 frontend/   React + Vite dashboard starter
+mobile/     React + Vite phone UI — Groq text chat, Sarvam voice mode,
+            health dashboard over a mock wearable feed
 pi/         Python — the device: mic, speaker, sensors
 elderguard-backend/  Python — telemetry, anomaly bands, alerts, identity
 ```
@@ -188,10 +237,11 @@ The list below is what hasn't been *built* yet:
   the daily check-in are configured out loud, through the model, which is
   backwards for a feature whose point is the family's peace of mind. The
   caregiver dashboard is where it belongs and does not exist.
-- **The companion's `uid` is assumed to be the safety service's user id.** It
-  arrives on a device `hello` frame and nothing guarantees it names a row over
-  there; an unknown one degrades to "I cannot keep that". Pairing should
-  establish the mapping.
+- **A resumed session is not checked against its owner.** A device's uid now
+  comes from its pairing token, not from what it says (`DEVICE_TOKEN_SECRET`).
+  But a hello that names a previous `sid` resumes that thread without checking
+  the thread was the same person's, so a paired device that learned somebody
+  else's sid could read their recent turns.
 - **A hardware SOS reaches the family but not the person.** The safety service
   emails immediately; the device standing next to them says nothing, because
   that alert belongs in the emergency capability's reviewed acknowledgement

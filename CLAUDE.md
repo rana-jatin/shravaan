@@ -15,7 +15,14 @@ streams PCM to the `backend` server over a WebSocket; `backend` calls into the
 `ai` package, which runs ASR → LLM → TTS and streams audio back. It speaks 11
 Indian languages, remembers across days, and lets you switch language
 mid-conversation. `frontend/` is a companion control dashboard, still a
-wiring-proof starter.
+wiring-proof starter. `mobile/` is a phone-facing companion app: typed chat by
+default, answered by Groq rather than the voice pipeline, with a Voice mode
+that hands off to the same Sarvam ASR/LLM/TTS pipeline everything else in this
+file describes, and a Health tab — vitals, activity, sleep and trends from a
+wearable — which talks to no backend at all and reads a deterministic local
+mock instead. Chat and voice are two models but can be one memory: with
+`CHAT_SHARED_MEMORY` on, what is typed (or photographed) in one is known in the
+other.
 
 It also reminds somebody about their tablets, asks how they are once a day,
 keeps the readings they say out loud, and tells their family when nobody
@@ -24,16 +31,16 @@ already ingests telemetry from a wearable band and checks it against anomaly
 bands — the companion talks to it rather than keeping a second copy of anyone's
 health record.
 
-An npm workspaces monorepo: `shared`, `ai`, `backend`, `frontend` are npm
-packages (`package.json` each); `pi/` and `elderguard-backend/` are separate
-Python packages (their own `pyproject.toml`), not npm workspace members. See
-**Repo layout** below.
+An npm workspaces monorepo: `shared`, `ai`, `backend`, `frontend`, `mobile` are
+npm packages (`package.json` each); `pi/` and `elderguard-backend/` are
+separate Python packages (their own `pyproject.toml`), not npm workspace
+members. See **Repo layout** below.
 
 TypeScript on Node ≥ 22.6, run directly with `--experimental-strip-types`.
 **There is no build step in `shared`/`ai`/`backend`.** No bundler, no `dist/`,
-no transpile. `tsc` is a checker, not a compiler (`noEmit`). `frontend/` is a
-normal Vite app and does bundle for production — that constraint is about the
-Node packages, not the browser one.
+no transpile. `tsc` is a checker, not a compiler (`noEmit`). `frontend/` and
+`mobile/` are normal Vite apps and do bundle for production — that constraint
+is about the Node packages, not the two browser ones.
 
 ---
 
@@ -47,6 +54,8 @@ ai/        the turn-loop pipeline — orchestrator, ASR/LLM/TTS providers,
            escalation ladder. Nearly every test lives here.
 backend/   server.ts (protocol/socket lifecycle) + composition/ (the DI root)
 frontend/  React + Vite + TS dashboard starter
+mobile/    React + Vite + TS phone UI — Groq text chat, Sarvam voice mode,
+           and a health dashboard over a mock sensor feed
 pi/        Python — the real device: mic in/speaker out, onboard sensors
 elderguard-backend/
            Python — telemetry from the band, the anomaly bands, alerts, and
@@ -91,13 +100,18 @@ npm run format     # prettier (format:check to verify)
 npm run dev        # the backend server, on :8080 (npm run dev -w backend)
 npm run device     # the laptop device client: mic in, speaker out (npm run device -w ai, needs ffmpeg)
 npm run frontend   # the dashboard dev server (npm run dev -w frontend)
+npm run mobile     # the mobile app dev server, on :5174 (npm run dev -w mobile)
 ```
 
 Any script also runs directly against one package: `npm run <script> -w ai`,
-`-w backend`, `-w shared`, `-w frontend`. `pi/` is not npm — see `pi/README.md`.
+`-w backend`, `-w shared`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
+`pi/README.md`.
 
 `npm run verify:*` scripts (now `-w ai`) talk to live providers and need real
-keys. They are deliberately outside `check`.
+keys. They are deliberately outside `check`. `verify:vision` is the exception
+to `-w ai`: it lives in `backend/scripts/` because it sends the chat
+endpoint's own prompts, and its test photos are drawn first by
+`python backend/scripts/vision-fixtures/make.py`.
 
 **Run `npm run check` before every commit.** Not `npm test` alone: the lint and
 format gates catch a different class of problem, and a commit that skips them
@@ -213,6 +227,15 @@ paraphrase the numbers away.
   while thirteen tests failed for exactly that reason. Both now go through
   `testConfig()` (`ai/test/helpers.ts`), and eslint rejects the cast — so a
   config rename fails the build at the fixture instead of at runtime.
+- **The server will not boot until you say how devices are admitted.** Set
+  `DEVICE_TOKEN_SECRET` (the safety service's `JWT_SECRET_KEY`, plus
+  `VITALS_API_*`) or `DEV_TRUSTED_UID=true`, never both. With a secret, a hello
+  must carry the device's pairing token. The uid is whoever
+  `/companion/devices/{id}` says owns that device, and `hello.uid` is ignored.
+  While the safety service is unreachable every device is refused
+  (`auth_unavailable`): this call fails closed where every other call to that
+  service degrades. `DEV_TRUSTED_UID` believes the hello as sent, for local work
+  and the test suite. See `backend/src/composition/device-auth.ts`.
 - **`LOG_LEVEL` does nothing.** It is documented in `.env.example` and marked
   NOT IMPLEMENTED. `log()` writes every line it is given.
 - **`DEVICE_FRAME_MS` and `MUSIC_DUCK_VOLUME` are read by the device clients**
@@ -257,7 +280,12 @@ paraphrase the numbers away.
   deliberately says nothing about language or pace. A standing "speak Tamil"
   would fight gates 2 and 3 on every code-mixed turn, and a model told to speak
   slowly writes shorter sentences rather than talking slower. There are tests
-  asserting both absences.
+  asserting both absences. The typed chat does not name one either, and a
+  photo sent with no caption is therefore answered in English: naming the
+  language was built and measured, and moved the script without making the
+  writing trustworthy — a Hindi reply about a medicine ended in Turkish. See
+  `IMAGE_ONLY_PROMPT` in `backend/src/composition/chat-photo.ts` for the
+  numbers and what would change it.
 - **Nothing tells anybody their reading looked wrong.** Vitals results carry a
   number, a unit and a time, and there is a test asserting they carry nothing
   else — a tool result is handed to a language model and spoken aloud in the
@@ -341,11 +369,63 @@ paraphrase the numbers away.
   (ADR 0015 W-2). The voiceprint never leaves the device; the server only ever
   sees `{ match, score, model }`, and "learn my voice" is off unless
   `VOICE_ENROLMENT_ENABLED` (consent is ADR 0015 open question 3).
+- **The mobile Health tab reads a mock, not the safety service.** Vitals,
+  activity, sleep and trends in `mobile/` come from
+  `mobile/src/services/mockSensorService.ts` — no WebSocket, no HTTP, no
+  `elderguard-backend`. It is deterministic on purpose (history is a hash of
+  (day, slot), so a chart is reproducible and `Math.random()` appears nowhere
+  in it), and the seam for a real band is the `SensorService` interface in
+  `mobile/src/types/sensors.ts`: every component reads that and nothing else,
+  so swapping the feed is one implementation plus one argument to
+  `useSensorData`. The tab compares a reading against the same person's recent
+  readings and never against a band — the bands live in the Python service and
+  nowhere else, and that rule does not stop at the server.
+- **Typed chat and the voice line share a memory only under
+  `CHAT_SHARED_MEMORY`** — off by default, separate from `GROQ_ENABLED`,
+  because it sends what was SAID on the India-resident line to Groq (docs/05
+  Q14). When on, `backend/src/composition/chat.ts` admits the caller with the
+  socket's own `DeviceAuth` (so under `DEVICE_TOKEN_SECRET` a bare uid gets the
+  memoryless chat, never a claimed memory), renders the same
+  `preferencesBlock`/`profileBlock` the voice prompt does, and writes every
+  exchange to `mem:writes` under a server-minted `chat:<uuid>` sid. A photo is
+  remembered as what the vision model said about it, never as the picture.
+  Both channels also read and write a **recent-exchange bridge**
+  (`ai/src/store/recent-exchanges.ts`): the last hour, verbatim, so "what did I
+  just show you?" works on the next voice turn, before the distiller has
+  decided anything. It is in-process even with `REDIS_URL`, and obeys the same
+  two switches as `mem:writes` — memory off, and a visitor's voice.
+- **A chat conversation ends by going quiet.** HTTP has no hang-up, so its
+  `session_closed` fires after `TTL.SESSION_SECONDS` idle, when the same person
+  opens a new chat screen, or at shutdown. Until then it has no episode; the
+  bridge's hour is what covers that gap.
+- **The vision model misreads and invents label lines, and the prompt is
+  built around that.** Measured with `npm run verify:vision` (numbers in its
+  header): it read an expiry date wrong in 3 of 5 replies at the old photo
+  size, added "(Dose: 1 tablet)" to a carton that says no such thing, and
+  took Groq's tiles of one photo for several. So `IMAGE_RULES`
+  (`chat-photo.ts`) says one photo, read only what is printed, never what a
+  medicine is for or how much unless printed, check the pack, and ask for a
+  closer photo; and the phone sends 1536px, smoothed. A change to any of
+  those is a change to measure, not to reason about — rerun the probe.
+- **A photo's printed words outlive its reply, briefly.** The vision model
+  writes them after a `[[PRINTED TEXT]]` marker; `splitPrinted` hides them
+  from the person and `PhotoNotes` keeps them, per conversation, for the
+  chat's idle window, so "and the expiry?" goes to the text model with the
+  words rather than re-sending a picture against a key that allows about
+  three a minute. Never kept for somebody with memory switched off, and never
+  written to `mem:writes` or the bridge.
+
 - **`frontend/` and `pi/` are wiring-proof starters, not products.** The
   frontend shows connection status against the device protocol; `pi_client`
   does the mic/speaker/sensor plumbing with mock fallbacks off-device. Neither
   makes a product decision (what the dashboard shows, which sensors ship) —
-  those are still open. The one exception is fall detection on the Pi's IMU
+  those are still open. `mobile/` is a step further along — it makes the
+  product decision of a chat-first UI with a voice tab — but shares the same
+  starter caveat: unauthenticated text chat (`backend/src/composition/chat.ts`
+  says so in its own header), and the transcript lives in the browser tab and
+  nowhere else — what the server keeps is the shared memory above, not the
+  conversation. The one exception is fall
+  detection on the Pi's IMU
   (`pi_client/fall/`, ADR 0014), which assumes the Pi is worn at the waist and
   imports its preprocessing from `SisFall_model/src` rather than a copy. Its
   parity tests (`cd pi && python -m pytest`) are outside `npm run check`.

@@ -3,7 +3,7 @@
  *
  * Protocol (device <-> server):
  *   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
- *   device -> server   json    : { type: "hello", uid, sid?, locale_hint?, listen?, voice_id? }
+ *   device -> server   json    : { type: "hello", device_token, uid?, sid?, locale_hint?, listen?, voice_id? }
  *                                { type: "wake", trigger, phrase?, voice? } -- woken; streaming now
  *                                { type: "media_ended" }     -- playback finished
  *                                { type: "voice_enrolment", status, n?, of?, takes?, reason? }
@@ -12,7 +12,7 @@
  *   server -> device   json    : { type: "clear_audio" }        -- flush playback NOW
  *                                { type: "ready", sid }
  *                                { type: "notice", key, language } -- nothing left to say it with
- *                                { type: "session_closed", reason }
+ *                                { type: "session_closed", reason } -- also a refused hello
  *                                { type: "play_media", source, ... } -- start music
  *                                { type: "stop_media" }              -- stop it
  *                                { type: "set_media_volume", volume }
@@ -20,6 +20,16 @@
  *                                { type: "sleep" }   -- stop streaming it
  *                                { type: "enrol_voice", takes } -- learn the voice from the wake phrase
  *                                { type: "forget_voice" }       -- delete the voiceprint
+ *
+ * THE UID IS THE TOKEN'S, NOT THE HELLO'S. `device_token` is what the safety
+ * service issued the device when it was paired; the server verifies it under
+ * the same secret, asks that service who owns the device, and opens the
+ * session as that person. A hello without one, or with one that fails either
+ * check, gets `session_closed` with `reason: "unauthorized"` — or
+ * `"auth_unavailable"` when the safety service did not answer — and the socket
+ * closes (1008 / 1013). `uid` is ignored unless the server runs with
+ * DEV_TRUSTED_UID, which believes it as sent and is for local work only. See
+ * composition/device-auth.ts.
  *
  * WAITING FOR A WAKE IS OPT-IN. A device that sends `listen: "on_wake"` in its
  * hello holds its microphone until somebody wakes it, and nothing leaves the
@@ -63,6 +73,7 @@
  * See docs/adr/0007-audio-front-end.md
  */
 
+import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { loadConfig } from "@sp-i/shared/config/env.ts";
@@ -78,6 +89,8 @@ import { pendingCopyReview } from "@sp-i/ai/copy/fillers.ts";
 import { Session } from "@sp-i/ai/orchestrator/session.ts";
 import { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
 import { HoldingAudio } from "@sp-i/ai/audio/holding-audio.ts";
+import { buildChatHandler } from "./composition/chat.ts";
+import { buildDeviceAuth } from "./composition/device-auth.ts";
 import { buildMemory } from "./composition/memory.ts";
 import { buildEscalationStore, startEscalationRunner } from "./composition/escalation.ts";
 import { buildScheduleStore, startScheduler } from "./composition/scheduler.ts";
@@ -116,6 +129,10 @@ export function start(): ServerHandle {
 
   const cfg = loadConfig();
 
+  // Before anything is built that would have to be torn down: a server that
+  // cannot tell who a device is must not start, and the error names the fix.
+  const deviceAuth = buildDeviceAuth(cfg, log);
+
   const pending = [
     ...pendingNativeReview().map((p) => p.language),
     ...pendingCopyReview().map((p) => p.language),
@@ -127,7 +144,7 @@ export function start(): ServerHandle {
     });
   }
 
-  const { store, memStream, longTerm, worker } = buildMemory(cfg, log);
+  const { store, memStream, longTerm, worker, recent } = buildMemory(cfg, log);
 
   // Before the capabilities, because a capability writes reminders into one and
   // closes ladders in the other from inside a tool call. Nothing is opened or
@@ -159,6 +176,39 @@ export function start(): ServerHandle {
     note: "sarvam-105b tool-calling verified 2026-08-29 — npm run verify:tools",
   });
 
+  // The mobile app's typed-chat mode. Not the voice `Session` — see the header
+  // of composition/chat.ts for why — but, under CHAT_SHARED_MEMORY, the same
+  // memory: so after buildMemory, and after the capabilities, because the
+  // safety service's context arrives as one of their contributions.
+  const chat = buildChatHandler(cfg, log, {
+    deviceAuth,
+    store,
+    memStream,
+    recent,
+    fetchContext: capabilities.contributions.fetchContext,
+  });
+  log(cfg.groq.enabled ? "info" : "warn", "mobile text chat", {
+    enabled: cfg.groq.enabled,
+    model: cfg.groq.model,
+    residency: cfg.groq.enabled
+      ? "ENABLED: typed chat text is sent to Groq Cloud, which publishes no India region"
+      : "disabled by default; enabling relocates typed text out of India (docs/05 Q14)",
+  });
+  // Its own line, because it is its own decision: see cfg.groq.sharedMemory.
+  if (cfg.groq.sharedMemory) {
+    log("warn", "chat shares the voice line's memory", {
+      CHAT_SHARED_MEMORY: true,
+      ...(cfg.groq.enabled
+        ? {
+            residency:
+              "ENABLED: remembered facts, conversation summaries and the last hour of voice " +
+              "exchanges are sent to Groq Cloud with every typed message from an admitted user",
+            identity: `chat admits a user the way the socket does (${deviceAuth.mode})`,
+          }
+        : { effect: "none — ignored because GROQ_ENABLED is not true" }),
+    });
+  }
+
   // After the capabilities, because both dispatch to them. Silent and inert
   // until one of them registers a handler — the two are independent, and a
   // capability may reasonably want reminders without escalation.
@@ -187,7 +237,15 @@ export function start(): ServerHandle {
       : "disabled by default; enabling relocates audio out of India (docs/05 Q14)",
   });
 
-  const wss = new WebSocketServer({ port: cfg.port });
+  // One socket for both surfaces: the device WebSocket upgrades on it exactly
+  // as it did when `WebSocketServer` opened its own listener, and the mobile
+  // app's chat POST rides the same port as a plain HTTP request. Splitting
+  // them across two ports would be one more thing a deployment has to open.
+  const httpServer: HttpServer = createServer((req, res) => {
+    void chat.handle(req, res);
+  });
+  const wss = new WebSocketServer({ server: httpServer });
+  httpServer.listen(cfg.port);
   log("info", "listening", {
     port: cfg.port,
     speakable: SPEAKABLE.length,
@@ -195,9 +253,97 @@ export function start(): ServerHandle {
     ttsRate: cfg.audio.ttsSampleRate,
     store: cfg.redisUrl ? "redis" : "memory",
   });
+  // Sarvam is India-resident; this hop is only as resident as its host. A
+  // decision recorded in docs/05 Q14 — test data only — said where an operator
+  // reads it, not only in a document.
+  if (cfg.railwayRegion) {
+    log("warn", "hosted outside India", {
+      region: cfg.railwayRegion,
+      effect: "voice audio and conversation state pass through and are held in this region",
+      decision: "test data only until this moves in-country — docs/05 Q14",
+    });
+  }
 
   wss.on("connection", (ws: WebSocket) => {
     let session: Session | null = null;
+    // Set on the first hello, not when its session exists: admission is a
+    // network hop now, and a second hello sent while the first is being checked
+    // must not open a second session.
+    let helloSeen = false;
+
+    // Everything below this used to run synchronously inside the message
+    // handler. It still runs once per socket; it just waits for the safety
+    // service first. Audio and control frames that arrive meanwhile meet a null
+    // session and are dropped, as they always were before a hello.
+    const admit = async (msg: Record<string, unknown>): Promise<void> => {
+      const who = await deviceAuth.admit(msg);
+      // The device hung up while we were asking about it.
+      if (ws.readyState !== ws.OPEN) return;
+
+      if (!who.ok) {
+        log("warn", "device refused", { reason: who.reason, detail: who.detail });
+        ws.send(JSON.stringify({ type: "session_closed", reason: who.reason }));
+        // 1013 is "try again later"; 1008 is "policy violation", i.e. no.
+        ws.close(who.reason === "auth_unavailable" ? 1013 : 1008, who.reason);
+        return;
+      }
+      if (who.deviceId !== null) {
+        const claimed = typeof msg["uid"] === "string" ? msg["uid"] : null;
+        log("info", "device admitted", {
+          device_id: who.deviceId,
+          // Only when it disagrees, and not refused for it: the token is the
+          // truth, and a stale --uid on a Pi is a config mistake to fix.
+          ...(claimed !== null && claimed !== who.uid ? { hello_uid_ignored: claimed } : {}),
+        });
+      }
+
+      session = new Session({
+        cfg,
+        store,
+        memStream,
+        tools,
+        longTerm,
+        // The last hour of this person's typed chat, and where this call's own
+        // exchanges go for the chat to read. See store/recent-exchanges.ts.
+        recent,
+        holdingAudio,
+        // The alerter and `fetchContext`, each absent when the capability
+        // that supplies it is unconfigured — which leaves the alarm path
+        // inert rather than half-working, and leaves a session with no JSON
+        // context rather than an unverified one. See the boot log above.
+        //
+        // `fetchContext` carried a `// wire your backend here` comment here
+        // from the first commit. The safety service is now on the other end
+        // of it: see ai/src/capabilities/vitals.ts. Without it, a session
+        // runs with no identity and entitlement-gated tools are withheld
+        // rather than offered unverified.
+        ...capabilities.contributions,
+        // The owner of the device the token names, or — only under
+        // DEV_TRUSTED_UID — whatever the hello said.
+        uid: who.uid,
+        // A device reconnecting with its previous sid resumes that thread,
+        // provided the idle window has not lapsed.
+        sid: typeof msg["sid"] === "string" ? msg["sid"] : undefined,
+        localeHint: typeof msg["locale_hint"] === "string" ? msg["locale_hint"] : undefined,
+        // Anything but the one opt-in value is a device that streams all day,
+        // which is what every device did before this field existed.
+        listen: msg["listen"] === "on_wake" ? "on_wake" : "always",
+        voiceId: parseVoiceIdHello(msg["voice_id"]),
+        log,
+        device: {
+          sendAudio: (pcm) => {
+            if (ws.readyState === ws.OPEN) ws.send(pcm, { binary: true });
+          },
+          sendControl: (m) => {
+            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
+          },
+          close: () => ws.close(),
+        },
+      });
+      ws.send(JSON.stringify({ type: "ready", sid: session.sid }));
+      sessions.add(session);
+      void session.start();
+    };
 
     ws.on("message", (data: Buffer, isBinary: boolean) => {
       if (isBinary) {
@@ -242,48 +388,16 @@ export function start(): ServerHandle {
         return;
       }
 
-      if (msg["type"] === "hello" && session === null) {
-        session = new Session({
-          cfg,
-          store,
-          memStream,
-          tools,
-          longTerm,
-          holdingAudio,
-          // The alerter and `fetchContext`, each absent when the capability
-          // that supplies it is unconfigured — which leaves the alarm path
-          // inert rather than half-working, and leaves a session with no JSON
-          // context rather than an unverified one. See the boot log above.
-          //
-          // `fetchContext` carried a `// wire your backend here` comment here
-          // from the first commit. The safety service is now on the other end
-          // of it: see ai/src/capabilities/vitals.ts. Without it, a session
-          // runs with no identity and entitlement-gated tools are withheld
-          // rather than offered unverified.
-          ...capabilities.contributions,
-          uid: String(msg["uid"] ?? "anonymous"),
-          // A device reconnecting with its previous sid resumes that thread,
-          // provided the idle window has not lapsed.
-          sid: typeof msg["sid"] === "string" ? msg["sid"] : undefined,
-          localeHint: typeof msg["locale_hint"] === "string" ? msg["locale_hint"] : undefined,
-          // Anything but the one opt-in value is a device that streams all day,
-          // which is what every device did before this field existed.
-          listen: msg["listen"] === "on_wake" ? "on_wake" : "always",
-          voiceId: parseVoiceIdHello(msg["voice_id"]),
-          log,
-          device: {
-            sendAudio: (pcm) => {
-              if (ws.readyState === ws.OPEN) ws.send(pcm, { binary: true });
-            },
-            sendControl: (m) => {
-              if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
-            },
-            close: () => ws.close(),
-          },
+      if (msg["type"] === "hello" && !helloSeen) {
+        helloSeen = true;
+        void admit(msg).catch((err: unknown) => {
+          // `admit` itself never rejects; this is building the session failing,
+          // which used to be a synchronous throw out of this handler.
+          log("error", "session did not open", {
+            err: err instanceof Error ? err.message : String(err),
+          });
+          ws.close(1011, "internal_error");
         });
-        ws.send(JSON.stringify({ type: "ready", sid: session.sid }));
-        sessions.add(session);
-        void session.start();
       }
     });
 
@@ -307,6 +421,11 @@ export function start(): ServerHandle {
       capabilities.dispose();
       void scheduler.stop().catch(() => {});
       void escalation.stop().catch(() => {});
+      // Before the drain below, so every open chat conversation's close is in
+      // it. That only survives the process once mem:writes is the Redis stream
+      // docs/02 specifies; in-process it goes with the rest of the backlog, as
+      // a voice session's close does.
+      chat.close();
       // One last drain attempt. A buffered backlog dies with the process — that
       // is what "bounded in-process buffer" means, and it is stated plainly in
       // docs/adr/0008-degradation-policy.md rather than discovered.
@@ -317,6 +436,9 @@ export function start(): ServerHandle {
       // only escapes because it force-exits on a timer.
       void store.close().catch(() => {});
       wss.close();
+      // wss was handed httpServer rather than opening its own listener, so
+      // closing it does not free the port — that is this call's job.
+      httpServer.close();
     },
   };
 }

@@ -291,6 +291,28 @@ default egress.
 Both belong in the same conversation as the failover flag, and both are answerable
 independently of it: a deployment can run news-only and stay fully India-resident.
 
+**Widened by the mobile app's typed chat, in two steps.** `GROQ_ENABLED=true` sends what the
+person *types*, and any photo they attach, to Groq Cloud, which publishes no India region —
+the voice path never touches it. `CHAT_SHARED_MEMORY=true` goes further, and is a separate
+flag because it is a separate decision: it gives the chat the voice line's memory, so every
+typed message from an admitted user also carries distilled facts, conversation summaries and
+the last hour of their **voice** exchanges, verbatim. That is the first time words said on
+the India-resident line leave the country as a matter of course rather than during an outage.
+Both are off by default, and the server states each at boot. The flow the other way — typed
+chat distilled by Sarvam into the shared memory — stays in-country.
+
+**Hosting, decided 2026-09-20: Railway Singapore, test data only.** Every point above is about
+a hop *out of* the server. The server itself is a hop too: it holds the whole audio stream on
+its way to Sarvam, Redis holds the conversation, and the safety service's Postgres holds the
+health record. Railway, the host chosen for the first deployment, has four regions and none
+in India ([regions](https://docs.railway.com/reference/deployment-regions)). The nearest is
+`asia-southeast1` (Singapore), and that is where the prototype runs, **on test accounts
+only**. It must move to an in-country host before a real person's voice or readings reach it.
+The server says so at boot (`hosted outside India`, from `RAILWAY_REPLICA_REGION`), and
+[`deploy/README.md`](../deploy/README.md) repeats it. It also costs latency: every Sarvam
+round trip now crosses the Bay of Bengal, which [docs/03](03-latency-budget.md) did not
+budget for.
+
 ---
 
 ## Resolved during research

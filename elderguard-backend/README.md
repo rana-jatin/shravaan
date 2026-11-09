@@ -41,6 +41,7 @@ variable, rather than falling open.
 | `GET /companion/alerts/{uid}` | Alerts nobody has dealt with, oldest first. |
 | `POST /companion/alerts/{uid}/{alert_id}/ack` | Settle one, once the companion has asked. |
 | `GET /companion/context/{uid}` | Who the device is talking to. Carries no health data. |
+| `GET /companion/devices/{device_id}` | Whose device this is — `{device_id, uid}` — or a 404 if it is unknown, revoked, unpaired or ownerless. How the companion turns a verified device token into a uid. |
 
 **The arrow points one way.** The companion calls this service and this service
 never calls back — no inbound authentication to build on the Node side, no
@@ -51,8 +52,13 @@ out-of-range reading and the wrong one for an SOS. That is why `POST
 /alerts/sos` still emails immediately and the companion's ladder is the second,
 slower thing that also happens.
 
-**`uid` is assumed to be this service's user id.** It arrives on a device
-`hello` frame and nothing yet guarantees it names a row here; an unknown one is
-a 404 and the companion degrades to saying it cannot keep the reading. Pairing
-should establish that mapping, and does not — the same open work as the
-caregiver dashboard.
+**`uid` is this service's user id, because pairing says so.** A device's
+`hello` to the companion carries the token `/devices/pair` returned. The
+companion verifies it under this service's `JWT_SECRET_KEY` (its
+`DEVICE_TOKEN_SECRET`) and asks `/companion/devices/{device_id}` who owns the
+device, and that owner is the uid every other route here receives. So the
+companion needs the same `JWT_SECRET_KEY` — which also signs caregiver
+sessions, so it is a second place that secret lives. The exception is a
+companion started with `DEV_TRUSTED_UID`, for local work, which still believes
+whatever uid the device sends; an unknown one is a 404 and it degrades to
+saying it cannot keep the reading.

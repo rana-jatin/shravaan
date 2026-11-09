@@ -7,6 +7,9 @@
  */
 
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import WebSocket from "ws";
 import type { ServerHandle } from "../src/server.ts";
@@ -18,6 +21,9 @@ describe("device transport", () => {
   before(async () => {
     process.env["SARVAM_API_KEY"] = "test-key-not-used-for-network-calls";
     process.env["PORT"] = String(PORT);
+    // The protocol, not admission — that is the suite below. These devices
+    // say who they are and are believed, as every device was before tokens.
+    process.env["DEV_TRUSTED_UID"] = "true";
     const { start } = await import("../src/server.ts");
     handle = start();
   });
@@ -95,6 +101,162 @@ describe("device transport", () => {
     }
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(ws.readyState, WebSocket.OPEN);
+    ws.close();
+  });
+});
+
+/**
+ * Admission, end to end: a real server, a real `ElderguardClient`, and a
+ * stand-in for the safety service on loopback that answers the one question
+ * admission asks — whose device is this — plus the context fetch that proves
+ * which uid the session actually opened as.
+ */
+describe("device admission", () => {
+  const AUTH_PORT = 18098;
+  const SECRET = "server-test-secret-at-least-32-characters";
+  const KEY = "server-test-companion-key";
+  const DEVICE = "0b6f5c3e-1d2a-4b8c-9e7f-a1b2c3d4e5f6";
+  const REVOKED = "9c8b7a6f-5e4d-4c3b-8a29-18f7e6d5c4b3";
+  const OWNER = "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+
+  let authHandle: ServerHandle;
+  let safety: Server;
+  let safetyDown = false;
+  const seen: string[] = [];
+
+  function mint(claims: Record<string, unknown>, secret = SECRET): string {
+    const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const signed = `${part({ alg: "HS256", typ: "JWT" })}.${part(claims)}`;
+    return `${signed}.${createHmac("sha256", secret).update(signed).digest("base64url")}`;
+  }
+  const exp = () => Math.floor(Date.now() / 1000) + 3600;
+  const deviceToken = (sub = DEVICE) => mint({ sub, type: "device", exp: exp() });
+
+  /** Connects, says hello, and reports how the server answered. */
+  async function hello(fields: Record<string, unknown>): Promise<{
+    frames: Record<string, unknown>[];
+    closeCode: number | null;
+  }> {
+    const ws = new WebSocket(`ws://127.0.0.1:${AUTH_PORT}`);
+    const frames: Record<string, unknown>[] = [];
+    ws.on("message", (d) => frames.push(JSON.parse(d.toString()) as Record<string, unknown>));
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    ws.send(JSON.stringify({ type: "hello", listen: "on_wake", ...fields }));
+    const closeCode = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 1500);
+      ws.on("close", (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    if (ws.readyState === WebSocket.OPEN) ws.close();
+    return { frames, closeCode };
+  }
+
+  before(async () => {
+    safety = createServer((req, res) => {
+      const url = req.url ?? "";
+      seen.push(url);
+      const json = (status: number, body: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      if (req.headers["x-companion-key"] !== KEY) return json(401, { detail: "key" });
+      if (url.startsWith("/api/v1/companion/devices/")) {
+        if (safetyDown) return json(503, { detail: "down" });
+        const id = decodeURIComponent(url.slice("/api/v1/companion/devices/".length));
+        if (id === DEVICE) return json(200, { device_id: DEVICE, uid: OWNER });
+        if (id === REVOKED) return json(404, { detail: "Device is revoked" });
+        return json(404, { detail: "No such device" });
+      }
+      if (url === "/api/v1/companion/alerts") return json(200, []);
+      return json(404, { detail: "No such user" });
+    });
+    await new Promise<void>((r) => safety.listen(0, "127.0.0.1", () => r()));
+
+    process.env["PORT"] = String(AUTH_PORT);
+    delete process.env["DEV_TRUSTED_UID"];
+    process.env["DEVICE_TOKEN_SECRET"] = SECRET;
+    process.env["VITALS_API_BASE"] =
+      `http://127.0.0.1:${(safety.address() as AddressInfo).port}/api/v1`;
+    process.env["VITALS_API_KEY"] = KEY;
+    const { start } = await import("../src/server.ts");
+    authHandle = start();
+  });
+
+  after(() => {
+    authHandle?.shutdown();
+    safety?.close();
+    for (const k of ["DEVICE_TOKEN_SECRET", "VITALS_API_BASE", "VITALS_API_KEY"]) {
+      delete process.env[k];
+    }
+  });
+
+  it("opens the session as the device's owner, not as the uid the hello claims", async () => {
+    seen.length = 0;
+    const { frames, closeCode } = await hello({
+      device_token: deviceToken(),
+      uid: "somebody-else-entirely",
+    });
+    assert.equal(closeCode, null, "an admitted device stays connected");
+    assert.equal(frames[0]?.["type"], "ready");
+    // The session asked the safety service who it is talking to. That question
+    // names the owner, and the claimed uid appears nowhere.
+    assert.ok(seen.includes(`/api/v1/companion/context/${OWNER}`), seen.join(", "));
+    assert.ok(!seen.some((u) => u.includes("somebody-else-entirely")), seen.join(", "));
+  });
+
+  it("refuses a hello with no token, and says so before closing", async () => {
+    const { frames, closeCode } = await hello({ uid: OWNER });
+    assert.deepEqual(frames, [{ type: "session_closed", reason: "unauthorized" }]);
+    assert.equal(closeCode, 1008);
+  });
+
+  for (const [what, token] of [
+    [
+      "signed with another secret",
+      () => mint({ sub: DEVICE, type: "device", exp: exp() }, "x".repeat(40)),
+    ],
+    ["that has expired", () => mint({ sub: DEVICE, type: "device", exp: 1_000_000 })],
+    ["that is a caregiver's session", () => mint({ sub: OWNER, type: "user", exp: exp() })],
+    ["for a revoked device", () => deviceToken(REVOKED)],
+    ["for a device the service has never heard of", () => deviceToken("unknown-device")],
+  ] as const) {
+    it(`refuses a token ${what}`, async () => {
+      const { frames, closeCode } = await hello({ device_token: token() });
+      assert.deepEqual(frames, [{ type: "session_closed", reason: "unauthorized" }]);
+      assert.equal(closeCode, 1008);
+    });
+  }
+
+  it("refuses rather than guesses when the safety service cannot answer", async () => {
+    safetyDown = true;
+    try {
+      const { frames, closeCode } = await hello({ device_token: deviceToken() });
+      assert.deepEqual(frames, [{ type: "session_closed", reason: "auth_unavailable" }]);
+      assert.equal(closeCode, 1013);
+    } finally {
+      safetyDown = false;
+    }
+  });
+
+  it("opens one session for two hellos sent before the first is admitted", async () => {
+    seen.length = 0;
+    const ws = new WebSocket(`ws://127.0.0.1:${AUTH_PORT}`);
+    const types: unknown[] = [];
+    ws.on("message", (d) =>
+      types.push((JSON.parse(d.toString()) as Record<string, unknown>)["type"]),
+    );
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    const frame = JSON.stringify({ type: "hello", listen: "on_wake", device_token: deviceToken() });
+    ws.send(frame);
+    ws.send(frame);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(
+      types.filter((t) => t === "ready"),
+      ["ready"],
+    );
+    assert.equal(seen.filter((u) => u.startsWith("/api/v1/companion/devices/")).length, 1);
     ws.close();
   });
 });

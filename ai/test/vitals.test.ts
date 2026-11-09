@@ -300,6 +300,32 @@ describe("the safety service client", () => {
     const { fetch } = fakeService([{ status: 503 }, { status: 503 }, { status: 503 }]);
     await assert.rejects(() => client(fetch).snapshot("u1", 24), /HTTP 503/);
   });
+
+  it("resolves a device to its owner, escaping the id into the path", async () => {
+    const { fetch, calls } = fakeService([{ status: 200, body: { device_id: "d/1", uid: "u1" } }]);
+    assert.deepEqual(await client(fetch).resolveDevice("d/1"), { found: true, uid: "u1" });
+    assert.equal(calls[0]!.url, "http://safety.local/api/v1/companion/devices/d%2F1");
+    assert.equal(calls[0]!.init?.headers?.["x-companion-key"], "k");
+  });
+
+  it("reads a device nobody vouches for as data, keeping the service's reason", async () => {
+    const { fetch } = fakeService([
+      { status: 404, body: { detail: "Device is revoked" } },
+      { status: 404, body: "<html>not the service</html>" },
+    ]);
+    const c = client(fetch);
+    assert.deepEqual(await c.resolveDevice("d1"), { found: false, detail: "Device is revoked" });
+    assert.deepEqual(await c.resolveDevice("d1"), { found: false, detail: "not found" });
+  });
+
+  it("throws, rather than admitting anybody, when a device cannot be resolved", async () => {
+    // Admission turns a throw into `auth_unavailable` and refuses the device.
+    // A 200 with no uid must land there too — never a session for "undefined".
+    const { fetch } = fakeService([{ status: 503 }, { status: 200, body: { device_id: "d1" } }]);
+    const c = client(fetch);
+    await assert.rejects(() => c.resolveDevice("d1"), /HTTP 503/);
+    await assert.rejects(() => c.resolveDevice("d1"), /no uid/);
+  });
 });
 
 // ---------------------------------------------------------------------------

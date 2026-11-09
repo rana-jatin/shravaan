@@ -23,7 +23,9 @@ STDOUT is one JSON object per line:
   { type: "ready", phrases, help, provenance, voice }
   { type: "unavailable", reason }          then exit 3: the client streams all day
   { type: "wake", phrase, score, send_from, voice, with_help }
-  { type: "help", phrase, score, send_from }
+  { type: "help", phrase, score, send_from, peak }
+                                           never ends an enrolment: the client
+                                           decides, from what it sent (gate.py)
   { type: "enrol_take", n, of } | { type: "enrolled", takes, weakest_take }
   { type: "enrol_failed", reason, takes }
   { type: "forgotten", existed }
@@ -66,7 +68,7 @@ def event_json(ev: Event) -> dict[str, object]:
             "with_help": ev.with_help,
         }
     if isinstance(ev, Help):
-        return {"type": "help", "phrase": ev.phrase, "score": ev.score, "send_from": ev.send_from}
+        return {"type": "help", "phrase": ev.phrase, "score": ev.score, "send_from": ev.send_from, "peak": ev.peak}
     if isinstance(ev, EnrolTake):
         return {"type": "enrol_take", "n": ev.n, "of": ev.of}
     if isinstance(ev, Enrolled):
