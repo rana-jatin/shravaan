@@ -7,6 +7,8 @@
  * runtime as a dropped connection.
  */
 
+import { isLogLevel, LOG_LEVELS, type LogLevel } from "../domain/log.ts";
+
 const ASR_ALLOWED_RATES = [8000, 16000] as const;
 const TTS_MAX_STREAMING_RATE = 24000;
 
@@ -50,6 +52,48 @@ function list(name: string): string[] {
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter((s) => s !== "");
+}
+
+/**
+ * LOG_LEVEL, or null when unset. Null writes every line, which is what an
+ * unset LOG_LEVEL has always done. A value that is not a level is refused here
+ * rather than read as "everything": somebody who set it meant to filter.
+ */
+function logLevel(): LogLevel | null {
+  const v = process.env["LOG_LEVEL"]?.trim().toLowerCase();
+  if (!v) return null;
+  if (!isLogLevel(v)) {
+    throw new Error(`LOG_LEVEL must be one of ${LOG_LEVELS.join(", ")}. Got "${v}".`);
+  }
+  return v;
+}
+
+/**
+ * CORS_ALLOWED_ORIGINS: "*" when unset, which is what every HTTP response has
+ * said since the chat endpoint existed. Otherwise a comma-separated list of
+ * origins, each checked here, so a typo (a trailing slash, a path) fails the
+ * boot rather than silently refusing every browser.
+ */
+function corsOrigins(): "*" | string[] {
+  const raw = (process.env["CORS_ALLOWED_ORIGINS"] ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter((o) => o !== "");
+  if (raw.length === 0 || raw.includes("*")) return "*";
+  for (const o of raw) {
+    let origin: string | null = null;
+    try {
+      origin = new URL(o).origin;
+    } catch {
+      // fall through to the error below
+    }
+    if (origin !== o) {
+      throw new Error(
+        `CORS_ALLOWED_ORIGINS entries must be bare origins like https://app.example.com. Got "${o}".`,
+      );
+    }
+  }
+  return raw;
 }
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -180,6 +224,10 @@ export function loadConfig() {
      */
     memWriteBufferCapacity: num("MEM_WRITE_BUFFER", 500),
     port: num("PORT", 8080),
+    /** Lines below this are not written. Null (unset) writes all of them. */
+    logLevel: logLevel(),
+    /** Browser origins the HTTP endpoints answer. See transport/http.ts. */
+    corsOrigins: corsOrigins(),
 
     /**
      * Where this process runs, when the platform says: Railway sets

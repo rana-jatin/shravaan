@@ -24,7 +24,6 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { nodeFetch } from "@sp-i/shared/providers/http.ts";
 import { answeredSinceAsked } from "./asked-at.ts";
 import {
   copyKeysFor,
@@ -56,7 +55,11 @@ export const vitalsCapability: Capability = {
 
   isConfigured: (cfg) => cfg.vitals.apiBase !== null && cfg.vitals.apiKey !== null,
 
-  register(registry, { cfg, log, escalations, sessions, now }, contributions): CapabilityReport {
+  register(
+    registry,
+    { cfg, log, escalations, sessions, now, fetch },
+    contributions,
+  ): CapabilityReport {
     const apiBase = cfg.vitals.apiBase;
     const apiKey = cfg.vitals.apiKey;
     // `isConfigured` already said both are present; this is the narrowing, and
@@ -78,7 +81,7 @@ export const vitalsCapability: Capability = {
     const client = new ElderguardClient({
       apiBase,
       apiKey,
-      fetch: nodeFetch(),
+      fetch,
       timeoutMs: cfg.vitals.timeoutMs,
     });
 

@@ -31,13 +31,13 @@ already ingests telemetry from a wearable band and checks it against anomaly
 bands — the companion talks to it rather than keeping a second copy of anyone's
 health record.
 
-An npm workspaces monorepo: `shared`, `ai`, `backend`, `frontend`, `mobile` are
-npm packages (`package.json` each); `pi/` and `elderguard-backend/` are
+An npm workspaces monorepo: `protocol`, `shared`, `ai`, `backend`, `frontend`,
+`mobile` are npm packages (`package.json` each); `pi/` and `elderguard-backend/` are
 separate Python packages (their own `pyproject.toml`), not npm workspace
 members. See **Repo layout** below.
 
 TypeScript on Node ≥ 22.6, run directly with `--experimental-strip-types`.
-**There is no build step in `shared`/`ai`/`backend`.** No bundler, no `dist/`,
+**There is no build step in `protocol`/`shared`/`ai`/`backend`.** No bundler, no `dist/`,
 no transpile. `tsc` is a checker, not a compiler (`noEmit`). `frontend/` and
 `mobile/` are normal Vite apps and do bundle for production — that constraint
 is about the Node packages, not the two browser ones.
@@ -47,12 +47,16 @@ is about the Node packages, not the two browser ones.
 ## Repo layout
 
 ```
+protocol/  the device wire protocol: types, parsers, and one JSON example of
+           every message. Imports nothing, so a browser can use it too
 shared/    config loading, cross-cutting types, the http fetch contract,
            retry-with-backoff (three packages reach it)
 ai/        the turn-loop pipeline — orchestrator, ASR/LLM/TTS providers,
            tools, capabilities, memory, session store, the scheduler and the
            escalation ladder. Nearly every test lives here.
-backend/   server.ts (protocol/socket lifecycle) + composition/ (the DI root)
+backend/   server.ts (boot order) + composition/ (the DI root) + transport/
+           (the HTTP router, health checks, and the device gateway with its
+           WebSocket adapter)
 frontend/  React + Vite + TS dashboard starter
 mobile/    React + Vite + TS phone UI — Groq text chat, Sarvam voice mode,
            and a health dashboard over a mock sensor feed
@@ -72,15 +76,16 @@ One direction, no inbound auth on a WebSocket server, and an unreachable
 service degrades to "I cannot keep that reading" rather than half a state
 machine. See `ai/src/providers/elderguard.ts` and that package's README.
 
-`shared → ai → backend` is one-way: `ai` never imports from `backend`, and
-`shared` never imports from either. Cross-package imports are bare specifiers
+`protocol → shared → ai → backend` is one-way: `ai` never imports from
+`backend`, `shared` never imports from either, and `protocol` imports nothing. Cross-package imports are bare specifiers
 (`@sp-i/shared/config/env.ts`, `@sp-i/ai/orchestrator/session.ts`) resolved
 through each package's `package.json#exports` — a wildcard mapping straight to
 `.ts` sources, not a build. `frontend` and `pi` talk to `backend` only over
-the device WebSocket protocol documented at the top of
-`ai/scripts/device-client.ts`; neither imports Node-side code.
+the device WebSocket protocol in `protocol/src/device.ts`; neither imports
+Node-side code. The Pi is held to it by its own test of the fixtures in
+`protocol/fixtures/device/`.
 
-Almost everything that isn't `server.ts`/`composition/` lives in `ai/` —
+Almost everything that isn't `server.ts`/`composition/`/`transport/` lives in `ai/` —
 including `store/` (session working memory), because `orchestrator/session.ts`
 depends on it directly. That's not a compromise; it's what the import graph
 actually looks like. `docs/01-architecture.md` predates the package split and
@@ -104,7 +109,7 @@ npm run mobile     # the mobile app dev server, on :5174 (npm run dev -w mobile)
 ```
 
 Any script also runs directly against one package: `npm run <script> -w ai`,
-`-w backend`, `-w shared`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
+`-w backend`, `-w shared`, `-w protocol`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
 `pi/README.md`.
 
 `npm run verify:*` scripts (now `-w ai`) talk to live providers and need real
@@ -153,7 +158,8 @@ run a turn, reach the model, or read a transcript.
 | `tools/` | `ai/` | The model's function-calling surface. |
 | `orchestrator/` | `ai/` | The turn loop. Depends on interfaces, never on concrete providers. |
 | `composition/` | `backend/` | The only place that picks implementations. |
-| `server.ts` | `backend/` | Protocol, boot order, socket lifecycle. |
+| `transport/` | `backend/` | Sockets and requests in, service calls out. No product logic: an adapter parses, admits and dispatches. |
+| `server.ts` | `backend/` | Boot order, and mounting the transports. |
 
 `domain/` importing from `providers/` is a smell. `domain/radio-catalogue.ts`
 was the one instance — it did network I/O from inside `domain/` — and now lives
@@ -167,8 +173,10 @@ gone. Keep it that way; a cycle usually means a type is defined next to one of
 its producers instead of next to its consumer. The package boundaries add a
 second way to get this wrong: `ai/` reaching into `backend/` (even by mistake,
 via a relative path escaping the package) would create a cycle with
-`backend → ai`. There is no lint rule enforcing this yet — it's a discipline,
-not a guarantee.
+`backend → ai`. ESLint enforces the package direction now, relative paths
+included (`no-restricted-imports` in `eslint.config.js`), along with
+`domain/` never reaching `providers/` or `store/`. Type-only cycles inside a
+package are still a discipline, not a guarantee.
 
 ---
 
@@ -236,8 +244,9 @@ paraphrase the numbers away.
   (`auth_unavailable`): this call fails closed where every other call to that
   service degrades. `DEV_TRUSTED_UID` believes the hello as sent, for local work
   and the test suite. See `backend/src/composition/device-auth.ts`.
-- **`LOG_LEVEL` does nothing.** It is documented in `.env.example` and marked
-  NOT IMPLEMENTED. `log()` writes every line it is given.
+- **`LOG_LEVEL` filters only when set.** Unset writes every line, as the server
+  always did; an unknown value refuses to boot. A logger passed to `start()`
+  is not filtered (`shared/src/domain/log.ts`).
 - **`DEVICE_FRAME_MS` and `MUSIC_DUCK_VOLUME` are read by the device clients**
   (`ai/scripts/device-client.ts` and `pi/pi_client/main.py`), not the server.
 - **`HOLDING_AUDIO_DIR` defaults to `../ai/assets/holding`**, relative to

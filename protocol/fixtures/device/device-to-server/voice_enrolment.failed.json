@@ -1,0 +1,6 @@
+{
+  "type": "voice_enrolment",
+  "status": "failed",
+  "reason": "no_detector",
+  "takes": 0
+}

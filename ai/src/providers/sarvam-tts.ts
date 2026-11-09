@@ -38,7 +38,13 @@
  */
 
 import { EventEmitter } from "node:events";
-import WebSocket from "ws";
+import {
+  nodeWsConnect,
+  WS_OPEN,
+  type WsConnect,
+  type WsData,
+  type WsSocket,
+} from "./ws-connect.ts";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import { SOCKET_RECONNECT, delayFor, type BackoffPolicy } from "@sp-i/shared/domain/backoff.ts";
 import type { TtsClient, TtsEvents, TtsOptions } from "./tts-client.ts";
@@ -62,7 +68,8 @@ const QUEUE_MAX_AGE_MS = 3000;
 const QUEUE_MAX_ITEMS = 24;
 
 export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
-  #ws: WebSocket | null = null;
+  #ws: WsSocket | null = null;
+  readonly #connectWs: WsConnect;
   #keepalive: NodeJS.Timeout | null = null;
   #reconnectTimer: NodeJS.Timeout | null = null;
   #configured = false;
@@ -73,15 +80,22 @@ export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
   readonly #policy: BackoffPolicy;
   #opts: TtsOptions;
 
-  constructor(cfg: Config, opts: TtsOptions, policy: BackoffPolicy = SOCKET_RECONNECT) {
+  /** `connectWs` is the socket seam (./ws-connect.ts). Tests pass a fake. */
+  constructor(
+    cfg: Config,
+    opts: TtsOptions,
+    policy: BackoffPolicy = SOCKET_RECONNECT,
+    connectWs: WsConnect = nodeWsConnect,
+  ) {
     super();
+    this.#connectWs = connectWs;
     this.#cfg = cfg;
     this.#opts = opts;
     this.#policy = policy;
   }
 
   get connected(): boolean {
-    return this.#ws?.readyState === WebSocket.OPEN;
+    return this.#ws?.readyState === WS_OPEN;
   }
 
   connect(): void {
@@ -98,7 +112,7 @@ export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
     // after each flush, which #onMessage has always known how to read.
     url.searchParams.set("send_completion_event", "true");
 
-    const ws = new WebSocket(url, {
+    const ws = this.#connectWs(url, {
       headers: { "api-subscription-key": this.#cfg.sarvam.apiKey },
     });
     this.#ws = ws;
@@ -267,7 +281,7 @@ export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
     if (spoke) this.flush();
   }
 
-  #onMessage(raw: WebSocket.RawData): void {
+  #onMessage(raw: WsData): void {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(raw.toString()) as Record<string, unknown>;
@@ -324,7 +338,7 @@ export class SarvamTts extends EventEmitter<TtsEvents> implements TtsClient {
   }
 
   #send(payload: Record<string, unknown>): void {
-    if (this.#ws?.readyState !== WebSocket.OPEN) return;
+    if (this.#ws?.readyState !== WS_OPEN) return;
     this.#ws.send(JSON.stringify(payload));
   }
 }

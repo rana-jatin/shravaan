@@ -12,6 +12,7 @@
  * and docs/07-defect-register.md section 9.
  */
 
+import type { ServerToDevice } from "@sp-i/protocol/device.ts";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type {
   AgentPreferencesPatch,
@@ -31,9 +32,16 @@ import type { VoiceIdStatus } from "../tools/types.ts";
 import type { EmergencyAlerter } from "../tools/emergency.ts";
 import type { AsrFactory, LlmFactory, TtsFactory } from "../providers/factories.ts";
 
+/**
+ * The device, as a session sees it. No socket here: whatever carries the
+ * frames (today the WebSocket in backend/src/server.ts) implements this.
+ *
+ * `sendControl` takes the protocol's own union, so a message the protocol does
+ * not define is a compile error here rather than a frame no client handles.
+ */
 export type DeviceLink = {
   sendAudio(pcm: Buffer): void;
-  sendControl(msg: Record<string, unknown>): void;
+  sendControl(msg: ServerToDevice): void;
   close(reason: string): void;
 };
 

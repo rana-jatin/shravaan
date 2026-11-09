@@ -1,0 +1,10 @@
+{
+  "type": "hello",
+  "device_token": "<device token from /devices/pair>",
+  "uid": "pi-dev",
+  "listen": "on_wake",
+  "voice_id": {
+    "enrolled": true,
+    "phrase": "Hey Shravaan"
+  }
+}

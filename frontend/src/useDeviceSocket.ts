@@ -2,14 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MicStreamer, PcmPlayer } from "./pcmAudio";
 
 /**
- * Speaks the device <-> server protocol documented at the top of
- * ai/scripts/device-client.ts:
- *
- *   device -> server   json    : { type: "hello", uid, sid?, locale_hint? }
- *   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
- *   server -> device   json    : ready | notice | clear_audio | session_closed
- *                                play_media | stop_media | set_media_volume
- *   server -> device   binary  : linear16 PCM @ TTS_SAMPLE_RATE, mono
+ * Speaks part of the device protocol in protocol/src/device.ts. It sends
+ * `hello` with a uid and no `device_token`, so only a server running
+ * DEV_TRUSTED_UID admits it; it streams the microphone all day (no
+ * `listen: "on_wake"`); and of what the server sends it acts on `ready`,
+ * `clear_audio` and `session_closed`.
  *
  * play_media / stop_media / set_media_volume are logged, not acted on — this
  * is a voice-turn tester, not a media player. See device-client.ts's

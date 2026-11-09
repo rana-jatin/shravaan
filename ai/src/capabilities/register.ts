@@ -13,6 +13,7 @@
  */
 
 import type { Config } from "@sp-i/shared/config/env.ts";
+import { nodeFetch, type HttpFetch } from "@sp-i/shared/providers/http.ts";
 import { ToolRegistry } from "../tools/registry.ts";
 import { MemoryScheduleStore } from "../scheduler/memory-schedule-store.ts";
 import type { ScheduleStore } from "../scheduler/types.ts";
@@ -77,6 +78,8 @@ export type RegisterOptions = {
   sessions?: SessionRegistry;
   /** The clock a capability acting between turns should read. */
   now?: () => number;
+  /** Outbound HTTP for every client a capability builds. Defaults to the global fetch. */
+  fetch?: HttpFetch | undefined;
 };
 
 export function registerCapabilities(
@@ -95,6 +98,7 @@ export function registerCapabilities(
   // gets "nobody", which is exactly true of a wiring with no server attached.
   const sessions = opts.sessions ?? new SessionRegistry();
   const now = opts.now ?? Date.now;
+  const fetch = opts.fetch ?? nodeFetch();
 
   const tools = new ToolRegistry();
   const contributions: SessionContributions = {};
@@ -121,7 +125,7 @@ export function registerCapabilities(
     try {
       const report = capability.register(
         tools,
-        { cfg, log, schedules, escalations, sessions, now },
+        { cfg, log, schedules, escalations, sessions, now, fetch },
         contributions,
       );
       reports.push(report);

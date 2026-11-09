@@ -1,0 +1,236 @@
+# 09 — Architecture audit, and the plan for the transport layer
+
+Audited 2026-11-09 on `restructure-v2` (uncommitted working tree). The goal
+was: any component reachable over an HTTP API or a WebSocket without
+rewriting it, while keeping the design modular.
+
+**Status, 2026-11-09:** Phases 0–3 are done and uncommitted on top of
+checkpoint `b27b5b3`. F2, F3, F5, F8, F10 and F13 are fixed. F1 is fixed for
+the server, the Pi and every protocol comment; the two browser clients still
+hand-roll their sockets until Phase 7. F9 is partly fixed (see 2.2). Next is
+Phase 4, the chat WebSocket.
+
+## 1. Verdict
+
+**The core is already modular. The edges, where it meets a transport, are
+not.** Capabilities, providers, stores and the turn loop all sit behind
+interfaces and are injected. What is not behind an interface:
+
+- the **wire protocol**, which is a comment and five hand-written copies;
+- the **inbound transports**, which are a WebSocket handler written inline in
+  `server.ts` and an HTTP "router" that is really the chat handler;
+- the **composition root**, which reads `process.env` itself and cannot be
+  given fakes;
+- **identity**, which only knows about a device's hello.
+
+So this does not need a rewrite. It needs a **ports-and-adapters layer at the
+edges**: one typed protocol, a transport layer that turns sockets and requests
+into calls on transport-agnostic services, and a composition root that can be
+built with fakes. Nothing in this plan touches `Session`'s internals except
+typing one method.
+
+## 2. What is already right — keep it
+
+| Seam | Where | Why it matters for this plan |
+|---|---|---|
+| Capability plugins | `ai/src/capabilities/` | One file per feature; `isConfigured` → `register` → report. Phase 6 extends this seam instead of inventing another. |
+| Provider ports | `providers/asr-client.ts`, `tts-client.ts`, `llm-client.ts`, `factories.ts` | The turn loop never names a vendor. |
+| HTTP contract | `shared/src/providers/http.ts` (`HttpFetch`) | Outbound HTTP is injectable and retries GETs only. Phase 2 gives WebSockets the same thing. |
+| Device port | `DeviceLink` in `orchestrator/session-deps.ts:34` | `Session` has no idea it is on a WebSocket. Phase 3 builds on this. |
+| Proactive door | `orchestrator/session-registry.ts` (`LiveSession`) | Background loops can say one sentence and nothing else. |
+| Safety-service ports | `VitalsSink`, `AlertFeed`, `PreferencesSink`, `DeviceDirectory` in `providers/elderguard.ts` | Narrow on purpose; one client implements all four. |
+| Health feed port | `SensorService` in `mobile/src/types/sensors.ts` | Swapping the mock for a real feed is one class. |
+
+## 3. Findings
+
+Severity is about how much it blocks "reachable over an API or a socket", not
+about whether anything is broken today.
+
+| # | Finding | Evidence | Severity |
+|---|---|---|---|
+| F1 | **The device protocol has no type and five implementations.** The spec is a comment; the server sends `Record<string, unknown>`. The copies have already drifted: the frontend and mobile headers document `hello { uid }` with no `device_token` or `listen`; the Pi ignores the media messages. A renamed field fails at runtime, on one client. | `backend/src/server.ts:1-74`, `session-deps.ts:36`, `ai/scripts/device-client.ts`, `frontend/src/useDeviceSocket.ts:8`, `mobile/src/useDeviceSocket.ts:9`, `pi/pi_client/main.py:248-267` | High |
+| F2 | **WebSocket dispatch is written inline in `server.ts`.** Admission, session building, the registry and an `if` chain over `msg.type` are all in one closure. A second transport (another path, a test harness, MQTT for the Pi) means copying it. | `backend/src/server.ts:267-412` | High |
+| F3 | **There is no HTTP router.** Every request goes to `chat.handle`, which does CORS, `OPTIONS`, 404s and dispatches `/api/chat/speak`. A new endpoint means editing the chat handler. CORS is hard-coded to `*`. The voice backend has no health endpoint, and its Dockerfile has no `HEALTHCHECK`. | `server.ts:244-246`, `composition/chat.ts:376-401`, `backend/Dockerfile` | High |
+| F4 | **The phone has no credential.** `DeviceAuth.admit` takes a hello record; chat makes up a hello to call it. The only credential is a device token, and mobile sends only a self-chosen `uid`. With `DEVICE_TOKEN_SECRET` set, mobile voice is refused and mobile chat runs without memory. The safety service already issues user access tokens. | `composition/device-auth.ts:58`, `chat.ts:332`, `mobile/src/useDeviceSocket.ts:90`, `mobile/src/chatApi.ts:83`, `elderguard-backend/app/core/security.py:81` | High (for any real deployment) |
+| F5 | **The composition root cannot be injected.** `start()` takes no arguments and reads `process.env`. The backend test suite sets env vars and, despite a key named `test-key-not-used-for-network-calls`, opens a real WebSocket to Sarvam's TTS endpoint (seen in this audit's run as `tts … Unexpected server response: 403`). That breaks the "no credentials, no network" rule. | `server.ts:125-130`, `backend/test/server.test.ts:22-28` | Medium-high |
+| F6 | **Capabilities cannot expose an API.** They contribute tools, session contributions and scheduler/escalation handlers, but no routes and no events. Medication cannot show its schedules to a dashboard; nothing can push "a reminder went unanswered" to a browser. | `capabilities/types.ts` (`CapabilityReport`) | Medium-high |
+| F7 | **Chat logic is fused to HTTP.** 813 lines mix validation, identity, recall, prompt building, the Groq call, threads and memory writes with status codes. Groq streams, but the reply is buffered and sent in one piece, and a streaming transport would have to duplicate all of it. | `composition/chat.ts:376-583`, buffering at `:513-519` | Medium |
+| F8 | **Outbound WebSockets are not injectable.** HTTP has `HttpFetch`, but the three socket providers call `new WebSocket` directly, so their framing has no tests at the socket layer. | `providers/sarvam-asr.ts:65`, `sarvam-tts.ts:101`, `deepgram-asr.ts:89` | Medium |
+| F9 | **One service, several clients.** `ElderguardClient` is built separately by device auth and by the vitals capability, with no single place that owns "the client for service X" (timeouts, a breaker). | `device-auth.ts:178`, `capabilities/vitals.ts:78`; also `memory.ts:98`, `chat.ts:295` | Medium-low |
+| F10 | **Compose doesn't connect the two services.** It sets `SHRAVAAN_API_URL`, which nothing reads; the code reads `VITALS_API_BASE`/`VITALS_API_KEY`. | `docker-compose.yml:18` | Medium (5-minute fix) |
+| F11 | **Browser code is forked, and not linted or tested.** `pcmAudio.ts`, `useDeviceSocket.ts` and `languages.ts` exist in both `frontend/` and `mobile/` and have drifted (mobile's player has `sampleRate`, `resume`, `remainingMs`). ESLint ignores both packages, and `npm test` runs neither. Mobile is 9.1k lines. | `eslint.config.js:31-32`, root `package.json` workspaces | Medium |
+| F12 | **No ops event stream.** Live sessions, degradations and scheduler/escalation steps exist only as log lines. A dashboard cannot subscribe to them. | `server.ts` `log(...)` throughout | Medium |
+| F13 | **The logger type exists four times, and `LOG_LEVEL` does nothing.** | `composition/types.ts:9`, `CapabilityLog`, `WatcherLog`, `SessionDeps.log` | Low |
+| F14 | **One config file knows every feature.** `shared/src/config/env.ts` is 1052 lines, so adding a capability still means editing `shared`. | `shared/src/config/env.ts` | Low-medium |
+| F15 | **Several pieces assume a single process.** `SessionRegistry`, the recent-exchange bridge, `ChatThreads`, `PhotoNotes`, `SpeechTokens` and the in-process `mem:writes` all live in memory. With a second replica, a ticker on replica A cannot reach a session open on replica B. This is not a bug at one replica, but it caps any later gateway split. | `docs/08-follow-ups.md` §3-4 | Low now |
+
+**Baseline at audit time.** `npm run check` **fails** at `format:check` on 5
+files (`backend/test/chat-speech.test.ts`, `mobile/src/{chatApi.ts,
+SpeakButton.tsx, useDeviceSocket.ts, VoicePanel.tsx}`). Lint and typecheck
+pass. Tests: ai 1316 pass / 3 skipped, backend 97 pass. The working tree has
+45 modified files and about 70 untracked ones, none committed.
+
+## 4. Target shape
+
+```
+            ADAPTERS (backend/src/transport/)          SERVICES (transport-agnostic)
+  ┌─────────────────────────────────────────┐   ┌─────────────────────────────────┐
+  WS  /device ──► ws-device ──► DeviceGateway ──► Session        (DeviceLink port)
+  HTTP POST /api/chat/text ─┐                 │   │
+  WS   /chat ───────────────┴──────────────────► ChatService    (LLM + memory ports)
+  HTTP /api/cap/<name>/...  ──────────────────► capability routes
+  WS   /events  ◄──────────────────────────────── OpsEvent bus   (no transcripts, no readings)
+  HTTP GET  /healthz /readyz
+  └──── every adapter resolves a Credential → Principal through ONE Auth port ────┘
+
+  outbound:  HttpFetch (exists) + WsConnect (new) → every provider
+  contract:  @sp-i/protocol — types + parsers + JSON fixtures, imported by the
+             server, frontend, mobile, the laptop client; the Pi tests against the fixtures
+```
+
+Rules this adds, each enforced by a tool rather than by a paragraph:
+
+1. **`@sp-i/protocol` imports nothing**, and is compiled with no Node types,
+   so it stays safe to import in a browser.
+2. **A transport adapter contains no product logic.** It parses, authenticates
+   and maps to a service call. If two adapters would need the same `if`, that
+   `if` belongs in the service.
+3. **There are no anonymous capability routes.** Every route gets a resolved
+   `Principal`, and an unconfigured capability has no route: it returns 404,
+   the same rule as for tools.
+4. **Ops events never carry what anybody said or a reading's value.** A test
+   on the event union enforces this, the same way the vitals tests do.
+5. **Import direction is linted:** `protocol ← shared ← ai ← backend`, and
+   browser packages may import only `protocol` and the web client.
+
+## 5. The plan
+
+Every step is small, ends with `npm run check` green, and keeps external
+behaviour the same unless it is marked **⚑ behaviour change**. Size is S (under
+half a day), M (1–2 days) or L (3+ days).
+
+### Phase 0 — Baseline (S)
+
+| Step | Change | Check |
+|---|---|---|
+| 0.1 | `npm run format` on the five files; add `__pycache__/` to `.gitignore`. | `npm run check` green |
+| 0.2 | Commit the current `restructure-v2` working tree as a checkpoint, so each refactor below is its own reviewable diff. **Done: `b27b5b3`**, rana-jatin as sole author. | `git status` clean |
+| 0.3 | ⚑ `docker-compose.yml`: replace `SHRAVAAN_API_URL` with `VITALS_API_BASE: http://shravaan-api:8000` and pass `VITALS_API_KEY` through (F10). | `docker compose config` |
+| 0.4 | Boot the server against a synthetic `.env` (`DEV_TRUSTED_UID=true`, dummy keys) and save the boot log to compare against after Phases 2 and 3. | log saved |
+
+### Phase 1 — One protocol (M) — **done 2026-11-09**
+
+Both boot logs are identical to the Phase 0 baseline. Two changes from the
+plan as first written: `PROTOCOL_VERSION` was left out because nothing would
+read it yet, and the chat types moved to Phase 4, where the chat WebSocket
+gives them a second user.
+
+| Step | Change | Check |
+|---|---|---|
+| 1.1 | New workspace `protocol/` (`@sp-i/protocol`, `exports: ./* → ./src/*`, no dependencies, tsconfig without `node` types). `src/device.ts`: discriminated unions `DeviceToServer` (hello, wake, media_ended, voice_enrolment, voice_forgotten) and `ServerToDevice` (ready, notice, clear_audio, session_closed, play_media, stop_media, set_media_volume, listen, sleep, enrol_voice, forget_voice). | typecheck |
+| 1.2 | In the same file: `parseDeviceMessage` (lenient field by field, as the server always read a frame) and `parseServerMessage` (strict, for clients), returning `{ ok: false, reason }` rather than throwing. The wire parsers (`parseVoiceVerdict`, `parseEnrolmentReport`, `parseVoiceIdHello`) moved here with their comments and are re-exported from `ai/src/domain/attribution.ts`. `server.ts` dispatches on the parsed union with a `switch`. | existing voice-id/attribution tests and `server.test.ts` pass unchanged |
+| 1.3 | Type `DeviceLink.sendControl(msg: ServerToDevice)` and `MediaController`'s sink. The compiler lists all 12 send sites. | typecheck |
+| 1.4 | Golden fixtures `protocol/fixtures/device/*.json`, one per message. A TS test parses each one. A new `pi/tests/test_protocol_fixtures.py` asserts the Pi either handles every server→device type or lists it as ignored, so the media gap shows up as data instead of a log line. | `npm test`, `cd pi && python -m pytest` |
+| 1.5 | ESLint `no-restricted-imports` for the import-direction rule (rule 5), plus CLAUDE.md's "`domain/` never imports `providers/`". This turns the documented discipline into a failing check. | `npm run lint` |
+| 1.6 | `server.ts`'s header points to `protocol/src/device.ts` as the spec; its WHY paragraphs stay where they are. CLAUDE.md's repo layout gains `protocol/`. | — |
+
+### Phase 2 — An injectable composition root (M) — **done 2026-11-09**
+
+Done before the transport refactor because it makes that refactor testable
+without the network. Both boot logs are identical to the Phase 0 baseline.
+
+| Step | Change | Check |
+|---|---|---|
+| 2.1 | `start(overrides?: BootOverrides)` with `cfg`, `log`, `makeAsr`, `makeTts`, `makeLlm`, `fetch` and `chatLlm`. Defaults are today's behaviour. The provider fakes moved from `ai/test/helpers.ts` to `ai/src/testing/fake-providers.ts` (re-exported, plus `fakeProviders()`) so the backend suite can use them. `server.test.ts` boots on them and no longer reaches Sarvam (F5). | backend 97/97 with no `tts … 403` in the output |
+| 2.2 | **Partly done.** One `HttpFetch` now flows from `start()` through `CapabilityContext.fetch` to vitals, weather, news, music and the iCal calendars, as well as to device admission and care signals. **Not done:** sharing one `ElderguardClient` between device auth and vitals. The client is stateless, and device auth must be built before the capabilities and fail the boot, so sharing it costs more than it saves until something stateful (a breaker) sits in front of the service. Google Calendar and the mail API still take the wider `typeof fetch` and default on their own. | two capability tests prove the injected fetch reaches the safety service |
+| 2.3 | `ai/src/providers/ws-connect.ts` (not `shared`: only `ai` opens sockets): `WsConnect` and the narrow `WsSocket` the providers use. Sarvam ASR/TTS and Deepgram take it, defaulting to `ws`. Seven framing tests for `SarvamAsr` against a fake socket (F8). | `ai/test/sarvam-asr.test.ts` |
+| 2.4 | `shared/src/domain/log.ts`: one `Log` type (`CapabilityLog`, `TickerLog`, `RunnerLog`, `WatcherLog` and backend's `Log` are aliases) and `atLevel`. `LOG_LEVEL` works: unset writes everything as before, and an unknown value refuses to boot (F13). | `ai/test/log.test.ts`; `LOG_LEVEL=warn` boot shows warn lines only |
+
+### Phase 3 — The inbound transport layer (L) — **done 2026-11-09**
+
+The basic boot log is identical to the baseline. The full profile adds exactly
+one line, the planned CORS warning. Behaviour changes, all small: `GET
+/healthz` and `GET /readyz` exist; CORS `Allow-Methods` now reads `GET, POST,
+OPTIONS` because GET routes are mounted; a handler that throws is a 500
+instead of an unhandled rejection that would end the process; and
+`CORS_ALLOWED_ORIGINS` can narrow CORS (unset is `*`, as before).
+
+| Step | Change | Check |
+|---|---|---|
+| 3.1 | `backend/src/transport/http.ts`: a dependency-free router (exact method + exact path), `respond`, `readBody`, `readJsonObject`, and CORS from `CORS_ALLOWED_ORIGINS`, validated at boot. It warns at boot when `*` is combined with device tokens. Everything chat used to do for every path is kept: CORS on 404s, OPTIONS → 204, unknown path or wrong method → 404. | `backend/test/http-router.test.ts` (8) |
+| 3.2 | `ChatHandler` exposes `routes` (`handleText`, `handleSpeak`) instead of `handle`, and server.ts mounts them. The chat tests mount through the router; their assertions did not change (F3). | `chat.test.ts`, `chat-speech.test.ts` green |
+| 3.3 | ⚑ `backend/src/transport/health.ts`: `/healthz` is the event loop answering. `/readyz` is 503 only once shutdown starts; a degraded store or buffering `mem:writes` is reported but does not make the server unready (ADR 0008). It names nobody and counts nothing. `HEALTHCHECK` in `backend/Dockerfile`, and a healthcheck on the compose `voice-backend`. | `server.test.ts` |
+| 3.4 | `backend/src/transport/device-gateway.ts`: `createDeviceGateway(...).attach(conn)`, where `conn` is `{ sendAudio, sendControl, close, isOpen }` and the result is `{ audio, text, closed }`. Admission, session building, the registry and the dispatch moved here from `server.ts` with their comments (F2). | `backend/test/device-gateway.test.ts` (8), no socket |
+| 3.5 | `backend/src/transport/ws-device.ts` (the `ws` adapter) and `transport/upgrade.ts` (upgrade routing by path). `/device` names the device socket, and every unclaimed path is still it, so existing clients on `/` work unchanged. `server.ts` is 385 lines, down from 489. | `server.test.ts`: `/device`, `/` and `/anything?x=1` all open a session |
+
+### Phase 4 — Chat as a service, then a second transport for it (M)
+
+| Step | Change | Check |
+|---|---|---|
+| 4.1 | Extract `ai/src/chat/service.ts`: `ChatService.reply(req, principal) → AsyncIterable<ChatEvent>`, where `ChatEvent` is `delta \| done { reply, speak?, shared? } \| error { code }`. `ChatThreads`, `PhotoNotes`, `SpeechTokens` and the prompts move with it, **with their measurement comments verbatim**. Identity becomes a port, so `ai/` still never imports `backend/` (F7). | new service unit tests |
+| 4.2 | The HTTP adapter collects events into today's JSON body, so responses are unchanged byte for byte. | `chat.test.ts` unchanged and green |
+| 4.3 | ⚑ A chat WebSocket on upgrade path `/chat` (decided: WebSocket, not SSE), carrying the same service and the same events. Client → server `{ type: "chat", id, message, history?, image?, thread? }`; server → client `delta` / `done` / `error`, each tagged with `id`, typed in `@sp-i/protocol`. The mobile app can opt in behind a flag. This proves one component can serve two transports with no logic copied between them. | adapter test with an in-memory socket |
+
+### Phase 5 — Identity that isn't a hello (M)
+
+| Step | Change | Check |
+|---|---|---|
+| 5.1 | A `Credential` union, `{ kind: "device", token } \| { kind: "user", token } \| { kind: "claimed", uid }`, and `Auth.admit(cred) → Admission`. Adapters extract it: a WS hello gives device or claimed; HTTP gives `Authorization: Bearer`, then the body. The made-up hello in `chat.ts:332` goes away. Behaviour is identical. | `device-auth.test.ts` unchanged and green |
+| 5.2 | **Not built: phones do not log in** (decided 2026-11-09). The mobile app keeps sending a claimed uid, so F4 stands: under `DEVICE_TOKEN_SECRET`, mobile voice is refused and chat has no memory, exactly as today. 5.1's `Credential` union is where a phone credential would plug in later without touching any adapter. | — |
+
+### Phase 6 — Capabilities expose APIs and events (M)
+
+| Step | Change | Check |
+|---|---|---|
+| 6.1 | `CapabilityReport.routes?: CapabilityRoute[]`, `{ method, path, handler(principal, body) }`, mounted under `/api/cap/<name>/`. Always authenticated (rule 3); no route when unconfigured. First consumer: a read-only `GET /api/cap/medication/schedules` for the dashboard (F6). | capability tests: route present iff configured |
+| 6.2 | `ai/src/events/`: a typed `OpsEvent` union (session_opened/closed, degraded/recovered, proactive_spoken/refused, escalation_step, capability_registered), emitted next to the existing log lines. A test asserts that no event type has a text, transcript or value field (rule 4) (F12). | new tests |
+| 6.3 | ⚑ A WebSocket on `/events` (operator credential), the same transport as chat, so the stack carries one streaming technology rather than two. The frontend shows live sessions and degradations instead of only its own socket. | adapter test |
+
+### Phase 7 — One web client, linted and tested (M)
+
+| Step | Change | Check |
+|---|---|---|
+| 7.1 | `clients/web` (`@sp-i/web-client`): a framework-free `DeviceSocket` typed by the protocol, `PcmPlayer` and `MicStreamer` (mobile's fork is the superset), the chat and speech clients, and the language list. `frontend/` and `mobile/` keep thin React hooks over it (F11). | both apps build |
+| 7.2 | An ESLint block for the browser packages (react-hooks), and `node:test` tests for the pure parts: the odd-byte carry in `speechApi`, protocol handling, `ChatApiError.retryable`. All of it added to `npm run check`. | `npm run check` |
+| 7.3 | Each client declares the `ServerToDevice` types it implements, and the fixture test from 1.4 checks the declaration. | `npm test` |
+| 7.4 | ⚑ **The phone's own sensors feed the Health tab** (decided 2026-11-09). A `PhoneSensorService` behind the existing `SensorService` interface uses what the browser exposes: `DeviceMotionEvent` (accelerometer, gyroscope) for activity and a step estimate, and the Battery Status API for the device card where it exists. Heart rate, SpO2 and sleep have no browser API, so they report **unavailable** rather than mocked, by the same rule as tools: never show what cannot be measured. The mock stays for development. ⚠ A web page receives motion events only while it is visible, so background step counting would need a native wrapper (for example Capacitor with Health Connect or HealthKit). | unit tests for the step estimator on recorded traces |
+
+### Phase 8 — Later, when the need is real
+
+- **8.1 Split `env.ts` by concern** into `shared/src/config/sections/*.ts`.
+  `Config` keeps its shape, and the boot-log diff must show no change (F14).
+- **8.2 More than one replica:** `SessionRegistry` routed over Redis pub/sub
+  ("say this to uid"), `RedisMemWriteStream` wired in (docs/08 §3), and the
+  recent-exchange bridge moved to Redis. Until then, the boot log should say
+  "single replica only" (F15).
+- **8.3 Alert push without breaking the one-direction rule:** the companion
+  opens an SSE subscription to the safety service. The connection is still
+  outbound, like polling. It becomes a second `AlertFeed`, with polling kept
+  as the fallback.
+- **8.4 Band readings on the phone:** an `HttpSensorService` showing what the
+  wearable sent to the safety service. This needs a user-facing read endpoint
+  there, which does not exist yet (its routes are `companion/*`, `auth`,
+  `devices`, `preferences` and telemetry ingest), and a phone credential (5.2).
+  7.4 covers what the phone measures itself.
+
+## 6. Decisions (settled 2026-11-09)
+
+1. **Checkpoint commit (0.2):** yes, with rana-jatin as the only author and no
+   co-author trailer, now or on any later commit.
+2. **Phone identity (5.2):** phones do not log in. The phone's own available
+   sensors feed the Health tab instead (7.4).
+3. **Chat streaming (4.3):** a WebSocket. The ops event stream (6.3) uses one
+   as well, so there is one streaming transport.
+
+## 7. Deliberately not in this plan
+
+- **Splitting `Session`.** It is one machine on purpose (CLAUDE.md). This plan
+  types `sendControl` and otherwise does not touch it.
+- **An HTTP framework.** The router is about 100 lines, and a framework adds
+  dependencies to a Node package that has no build step. Revisit past about
+  15 routes.
+- **Tools as an HTTP API.** A tool runs inside a conversation: it uses
+  `SessionToolHost`, the language and the entitlements, and calling it from
+  outside would skip the speakability gates. Capability routes (6.1) are the
+  API surface instead.
+- **Changing the one-direction rule with the safety service.** 8.3 keeps it.

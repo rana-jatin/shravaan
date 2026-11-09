@@ -6,4 +6,4 @@
  * own module so the builders do not have to import each other for it.
  */
 
-export type Log = (level: string, msg: string, extra?: Record<string, unknown>) => void;
+export type { Log } from "@sp-i/shared/domain/log.ts";

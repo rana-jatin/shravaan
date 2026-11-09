@@ -1,0 +1,4 @@
+{
+  "type": "session_closed",
+  "reason": "device_disconnected"
+}

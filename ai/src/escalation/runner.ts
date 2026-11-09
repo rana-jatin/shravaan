@@ -33,6 +33,7 @@
 import { acknowledgeOpen } from "./acknowledge.ts";
 import { reduce } from "./ladder.ts";
 import type { Escalation, EscalationStore, Ladder } from "./types.ts";
+import type { Log } from "@sp-i/shared/domain/log.ts";
 
 /** What a capability does when one of its reminders needs saying or escalating. */
 export type EscalationHandler = {
@@ -91,7 +92,7 @@ export type EscalationHandler = {
   settled?(escalation: Escalation): Promise<void>;
 };
 
-export type RunnerLog = (level: string, msg: string, extra?: Record<string, unknown>) => void;
+export type RunnerLog = Log;
 
 export type EscalationRunnerOptions = {
   store: EscalationStore;

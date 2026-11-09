@@ -34,12 +34,13 @@
 
 import type { Occurrence, ScheduleStore } from "./types.ts";
 import { dueBetween } from "./occurrences.ts";
+import type { Log } from "@sp-i/shared/domain/log.ts";
 
 /** What a capability does when one of its schedules comes due. */
 export type OccurrenceHandler = (occurrence: Occurrence) => Promise<void> | void;
 
 /** Structurally the logger backend/server.ts builds and hands down. */
-export type TickerLog = (level: string, msg: string, extra?: Record<string, unknown>) => void;
+export type TickerLog = Log;
 
 export type TickerOptions = {
   store: ScheduleStore;

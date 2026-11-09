@@ -15,7 +15,12 @@ services:
     env_file: .env
     environment:
       REDIS_URL: redis://redis:6379/0
-      SHRAVAAN_API_URL: http://shravaan-api:8000
+      # The safety service, by its compose name. This used to be
+      # SHRAVAAN_API_URL, which nothing reads, so the companion in this stack
+      # never reached the service beside it. VITALS_API_KEY still comes from
+      # .env and must equal COMPANION_API_KEY on the other side; set both, or
+      # the companion runs without vitals, preferences or identity.
+      VITALS_API_BASE: http://shravaan-api:8000/api/v1
     ports:
       - "8080:8080"
     depends_on:
@@ -23,6 +28,19 @@ services:
         condition: service_healthy
       shravaan-api:
         condition: service_healthy
+    # /readyz, so compose reports this service healthy only once it is taking
+    # conversations. See backend/src/transport/health.ts.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   shravaan-api:
     build:

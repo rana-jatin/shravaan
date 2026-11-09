@@ -2,8 +2,10 @@
  * Device transport smoke test.
  *
  * Proves the device <-> server protocol handshake works. Does NOT exercise the
- * Sarvam providers — those need a live key, and slice 0 has to validate the
- * socket contract before anything can be asserted about them.
+ * Sarvam providers: the server boots on the fakes in ai/src/testing, so no
+ * test here opens a socket to anybody but the server under test. Before
+ * `start()` took overrides, every run reached Sarvam's TTS endpoint with a
+ * dummy key and was answered 403.
  */
 
 import assert from "node:assert/strict";
@@ -12,6 +14,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import WebSocket from "ws";
+import { fakeProviders } from "@sp-i/ai/testing/fake-providers.ts";
 import type { ServerHandle } from "../src/server.ts";
 
 const PORT = 18099;
@@ -19,13 +22,14 @@ let handle: ServerHandle;
 
 describe("device transport", () => {
   before(async () => {
+    // Required by loadConfig, and now honestly never sent anywhere.
     process.env["SARVAM_API_KEY"] = "test-key-not-used-for-network-calls";
     process.env["PORT"] = String(PORT);
     // The protocol, not admission — that is the suite below. These devices
     // say who they are and are believed, as every device was before tokens.
     process.env["DEV_TRUSTED_UID"] = "true";
     const { start } = await import("../src/server.ts");
-    handle = start();
+    handle = start(fakeProviders());
   });
 
   after(() => {
@@ -102,6 +106,37 @@ describe("device transport", () => {
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(ws.readyState, WebSocket.OPEN);
     ws.close();
+  });
+
+  it("is the device socket on /device, and on any path nobody else claimed", async () => {
+    // Every existing client connects to `/`; the named path is new. Both must
+    // open a session, or a Pi in somebody's house stops working on upgrade.
+    for (const path of ["/device", "/", "/anything?x=1"]) {
+      const ws = new WebSocket(`ws://127.0.0.1:${PORT}${path}`);
+      const type = await new Promise<unknown>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no ready on ${path}`)), 3000);
+        ws.on("open", () => ws.send(JSON.stringify({ type: "hello", uid: "u-path" })));
+        ws.on("message", (d) => {
+          clearTimeout(timer);
+          resolve((JSON.parse(d.toString()) as Record<string, unknown>)["type"]);
+        });
+      });
+      assert.equal(type, "ready", path);
+      ws.close();
+    }
+  });
+
+  it("answers liveness and readiness on the same port, saying nothing about anybody", async () => {
+    const live = await fetch(`http://127.0.0.1:${PORT}/healthz`);
+    assert.equal(live.status, 200);
+    assert.deepEqual(await live.json(), { status: "ok" });
+
+    const ready = await fetch(`http://127.0.0.1:${PORT}/readyz`);
+    assert.equal(ready.status, 200);
+    assert.deepEqual(await ready.json(), {
+      status: "ready",
+      degraded: { store: false, mem_writes_buffering: false },
+    });
   });
 });
 
@@ -181,7 +216,7 @@ describe("device admission", () => {
       `http://127.0.0.1:${(safety.address() as AddressInfo).port}/api/v1`;
     process.env["VITALS_API_KEY"] = KEY;
     const { start } = await import("../src/server.ts");
-    authHandle = start();
+    authHandle = start(fakeProviders());
   });
 
   after(() => {

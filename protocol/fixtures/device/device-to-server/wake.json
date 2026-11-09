@@ -1,0 +1,10 @@
+{
+  "type": "wake",
+  "trigger": "wake_word",
+  "phrase": "hey-shravaan",
+  "voice": {
+    "match": true,
+    "score": 0.82,
+    "model": "campplus"
+  }
+}

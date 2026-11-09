@@ -1,0 +1,8 @@
+{
+  "type": "play_media",
+  "volume": 70,
+  "source": "radio",
+  "title": "Vividh Bharati",
+  "language": "hi-IN",
+  "urls": ["https://radio.example/primary.mp3", "https://radio.example/backup.mp3"]
+}

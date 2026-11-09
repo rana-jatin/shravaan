@@ -118,6 +118,131 @@ export default tseslint.config(
     },
   },
 
+  /**
+   * Which package may import which, as a failing check rather than a
+   * paragraph: protocol ← shared ← ai ← backend.
+   *
+   * CLAUDE.md stated this for months as "a discipline, not a guarantee". It
+   * held, but nothing would have said so the first time it did not. A relative
+   * path escaping a package is the easy way to break it, because it skips
+   * `package.json#exports` entirely, so those are caught as well as the bare
+   * `@sp-i/...` specifiers.
+   *
+   * One block per package rather than one rule with overrides: a later block
+   * REPLACES an earlier block's options for the same rule, so ai/src/domain
+   * has to restate ai's own restriction.
+   */
+  {
+    files: ["protocol/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/*"],
+              message: "protocol imports nothing: browsers, the server and the Pi all read it.",
+            },
+            {
+              regex: "^(\\.\\./){2,}",
+              message: "This path escapes the protocol package. protocol imports nothing.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Sources only: the tests read fixtures from disk with node:fs.
+    files: ["protocol/src/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/*", "node:*"],
+              message:
+                "protocol imports nothing, Node included: two browser apps import this package.",
+            },
+            {
+              regex: "^(\\.\\./){2,}",
+              message: "This path escapes the protocol package. protocol imports nothing.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["shared/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/ai/*", "@sp-i/backend/*", "@sp-i/frontend/*", "@sp-i/mobile/*"],
+              message: "shared imports only @sp-i/protocol. ai and backend depend on it.",
+            },
+            {
+              regex: "^(\\.\\./)+(ai|backend|frontend|mobile)/",
+              message: "This path escapes shared into another package.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["ai/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/backend/*", "@sp-i/frontend/*", "@sp-i/mobile/*"],
+              message: "ai never imports backend: backend imports ai, and that would be a cycle.",
+            },
+            {
+              regex: "^(\\.\\./)+(backend|frontend|mobile)/",
+              message: "This path escapes ai into another package.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // CLAUDE.md: "domain/ importing from providers/ is a smell". domain is pure,
+    // and providers and store are everything that leaves the process.
+    files: ["ai/src/domain/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/backend/*", "@sp-i/frontend/*", "@sp-i/mobile/*"],
+              message: "ai never imports backend: backend imports ai, and that would be a cycle.",
+            },
+            {
+              regex: "^(\\.\\./)+(backend|frontend|mobile)/",
+              message: "This path escapes ai into another package.",
+            },
+            {
+              regex: "^(\\.\\./)+(providers|store)/",
+              message:
+                "domain/ is pure: no I/O. Move the code that needs a provider out of domain/, " +
+                "as radio-catalogue.ts was.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   {
     // Tests reach into internals and build deliberately malformed payloads.
     files: ["**/test/**/*.ts", "**/scripts/**/*.ts"],

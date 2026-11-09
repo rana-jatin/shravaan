@@ -8,6 +8,7 @@
     "node": ">=22.6.0"
   },
   "workspaces": [
+    "protocol",
     "shared",
     "ai",
     "backend",

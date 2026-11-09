@@ -33,7 +33,7 @@ export const calendarCapability: Capability = {
     Boolean(cfg.calendar.googleServiceAccountJson) ||
     Boolean(cfg.calendar.googleApiKey),
 
-  register(registry, { cfg, log }): CapabilityReport {
+  register(registry, { cfg, log, fetch }): CapabilityReport {
     const sources: CalendarSource[] = [];
 
     for (const [label, url] of Object.entries(cfg.calendar.feeds)) {
@@ -44,7 +44,7 @@ export const calendarCapability: Capability = {
         });
         continue;
       }
-      sources.push(icalSource(label, url));
+      sources.push(icalSource(label, url, fetch));
     }
     if (cfg.calendar.feedsDropped.length > 0) {
       log("error", "CALENDAR_FEEDS has unreadable segments — a URL is likely truncated", {

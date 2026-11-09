@@ -31,8 +31,9 @@
 import { openEscalation } from "../escalation/ladder.ts";
 import type { EscalationStore } from "../escalation/types.ts";
 import type { AlertFeed, OwnedAlert } from "../providers/elderguard.ts";
+import type { Log } from "@sp-i/shared/domain/log.ts";
 
-export type WatcherLog = (level: string, msg: string, extra?: Record<string, unknown>) => void;
+export type WatcherLog = Log;
 
 export type AlertWatcherOptions = {
   feed: AlertFeed;

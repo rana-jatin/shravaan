@@ -22,6 +22,7 @@
     "w0:render": "node --experimental-strip-types --env-file=../.env scripts/w0-render.ts"
   },
   "dependencies": {
+    "@sp-i/protocol": "*",
     "@sp-i/shared": "*",
     "astronomy-engine": "2.1.19",
     "ioredis": "^6.0.0",

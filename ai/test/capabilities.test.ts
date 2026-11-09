@@ -17,6 +17,7 @@ import type { Capability, CapabilityContext, CapabilityReport } from "../src/cap
 import { MemoryScheduleStore } from "../src/scheduler/memory-schedule-store.ts";
 import { MemoryEscalationStore } from "../src/escalation/memory-escalation-store.ts";
 import { DEFAULT_LADDER } from "../src/escalation/types.ts";
+import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
 import { testConfig } from "./helpers.ts";
 
 /** A capability that records what it was asked to do. */
@@ -480,6 +481,44 @@ describe("capabilities and the scheduler", () => {
 
     assert.notEqual(a[0]!.schedules, a[1]!.schedules);
     assert.notEqual(a[0]!.escalations, a[1]!.escalations);
+  });
+
+  it("hands every capability the fetch it was given, and the global one otherwise", () => {
+    const given: CapabilityContext[] = [];
+    const record = fakeCapability("medication", {
+      register: (_registry, ctx): CapabilityReport => {
+        given.push(ctx);
+        return { name: "medication", registered: true, tools: [], detail: {} };
+      },
+    });
+    const mine: HttpFetch = async () => new Response("{}");
+
+    registerCapabilities(testConfig(), undefined, { capabilities: [record], fetch: mine });
+    registerCapabilities(testConfig(), undefined, { capabilities: [record] });
+
+    assert.equal(given[0]!.fetch, mine);
+    assert.equal(given[1]!.fetch, globalThis.fetch);
+  });
+
+  it("reaches the safety service through the injected fetch, not the global one", async () => {
+    // The seam end to end: vitals builds its client from ctx.fetch, and the
+    // context it contributes to every Session goes out through it.
+    const seen: string[] = [];
+    const fetch: HttpFetch = async (url) => {
+      seen.push(url);
+      return new Response("not found", { status: 404 });
+    };
+    const wiring = registerCapabilities(
+      testConfig({ vitals: { apiBase: "http://safety.local/api/v1", apiKey: "k" } }),
+      undefined,
+      { fetch },
+    );
+    try {
+      assert.equal(await wiring.contributions.fetchContext?.("u-1"), null);
+      assert.ok(seen.includes("http://safety.local/api/v1/companion/context/u-1"), seen.join(", "));
+    } finally {
+      wiring.dispose();
+    }
   });
 
   it("registers no occurrence handlers at all today", () => {

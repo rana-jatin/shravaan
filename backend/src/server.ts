@@ -1,25 +1,10 @@
 /**
  * Device-facing WebSocket server.
  *
- * Protocol (device <-> server):
- *   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
- *   device -> server   json    : { type: "hello", device_token, uid?, sid?, locale_hint?, listen?, voice_id? }
- *                                { type: "wake", trigger, phrase?, voice? } -- woken; streaming now
- *                                { type: "media_ended" }     -- playback finished
- *                                { type: "voice_enrolment", status, n?, of?, takes?, reason? }
- *                                { type: "voice_forgotten", existed }
- *   server -> device   binary  : linear16 PCM @ TTS_SAMPLE_RATE, mono
- *   server -> device   json    : { type: "clear_audio" }        -- flush playback NOW
- *                                { type: "ready", sid }
- *                                { type: "notice", key, language } -- nothing left to say it with
- *                                { type: "session_closed", reason } -- also a refused hello
- *                                { type: "play_media", source, ... } -- start music
- *                                { type: "stop_media" }              -- stop it
- *                                { type: "set_media_volume", volume }
- *                                { type: "listen" }  -- stream the microphone
- *                                { type: "sleep" }   -- stop streaming it
- *                                { type: "enrol_voice", takes } -- learn the voice from the wake phrase
- *                                { type: "forget_voice" }       -- delete the voiceprint
+ * THE PROTOCOL IS `protocol/src/device.ts`: every message in both directions,
+ * typed, with one example of each in `protocol/fixtures/device/`. It used to
+ * be listed here and copied into every client, and the copies drifted. What
+ * stays here is why the server behaves as it does.
  *
  * THE UID IS THE TOKEN'S, NOT THE HELLO'S. `device_token` is what the safety
  * service issued the device when it was paired; the server verifies it under
@@ -76,31 +61,62 @@
 import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 
-import { loadConfig } from "@sp-i/shared/config/env.ts";
+import { loadConfig, type Config } from "@sp-i/shared/config/env.ts";
+import { atLevel } from "@sp-i/shared/domain/log.ts";
+import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
+import type { AsrFactory, LlmFactory, TtsFactory } from "@sp-i/ai/providers/factories.ts";
 import { assertMatrixIntegrity, SPEAKABLE } from "@sp-i/ai/domain/languages.ts";
 import { redundancyProfile } from "@sp-i/ai/domain/asr-failover.ts";
-import {
-  parseEnrolmentReport,
-  parseVoiceIdHello,
-  parseVoiceVerdict,
-} from "@sp-i/ai/domain/attribution.ts";
 import { pendingNativeReview } from "@sp-i/ai/copy/refusals.ts";
 import { pendingCopyReview } from "@sp-i/ai/copy/fillers.ts";
-import { Session } from "@sp-i/ai/orchestrator/session.ts";
 import { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
 import { HoldingAudio } from "@sp-i/ai/audio/holding-audio.ts";
-import { buildChatHandler } from "./composition/chat.ts";
+import { buildChatHandler, type ChatLlm } from "./composition/chat.ts";
 import { buildDeviceAuth } from "./composition/device-auth.ts";
 import { buildMemory } from "./composition/memory.ts";
 import { buildEscalationStore, startEscalationRunner } from "./composition/escalation.ts";
 import { buildScheduleStore, startScheduler } from "./composition/scheduler.ts";
 import { CAPABILITIES, externalSummary, registerCapabilities } from "./composition/tools.ts";
+import type { Log } from "./composition/types.ts";
+import { createDeviceGateway } from "./transport/device-gateway.ts";
+import { healthRoutes } from "./transport/health.ts";
+import { createRouter } from "./transport/http.ts";
+import { routeUpgrades } from "./transport/upgrade.ts";
+import { attachWebSocketDevice } from "./transport/ws-device.ts";
 
-function log(level: string, msg: string, extra: Record<string, unknown> = {}): void {
+function stdoutLog(level: string, msg: string, extra: Record<string, unknown> = {}): void {
   const line = { t: new Date().toISOString(), level, msg, ...extra };
   process.stdout.write(`${JSON.stringify(line)}
 `);
 }
+
+/**
+ * What a caller may hand `start` in place of the real thing. Every field is
+ * optional, and leaving one out is the deployment: config from the
+ * environment, stdout for the log, Sarvam for voice, Groq for chat, and the
+ * global `fetch` for every HTTP client composition builds.
+ *
+ * WHY THIS EXISTS. `start()` took nothing, so the backend suite could only set
+ * `process.env` and boot the real thing, and that opened a WebSocket to
+ * Sarvam's TTS endpoint on every test run with a key named
+ * "test-key-not-used-for-network-calls" (it was used, and got a 403). The
+ * turn loop's rule, that every I/O boundary is injectable, stopped one level
+ * short of the process that builds it. See docs/09 step 2.1.
+ */
+export type BootOverrides = {
+  cfg?: Config;
+  log?: Log;
+  /** Handed to every Session. */
+  makeAsr?: AsrFactory;
+  /** Handed to every Session, and to chat's read-aloud. */
+  makeTts?: TtsFactory;
+  /** Handed to every Session, and to the memory distiller. */
+  makeLlm?: LlmFactory;
+  /** For every HTTP client composition builds: admission, care signals, capabilities. */
+  fetch?: HttpFetch;
+  /** The typed chat's model. */
+  chatLlm?: ChatLlm;
+};
 
 export type ServerHandle = {
   wss: WebSocketServer;
@@ -122,16 +138,19 @@ export type ServerHandle = {
  * have not changed; they are just nameable now, and reachable from a test
  * without a WebSocket server.
  */
-export function start(): ServerHandle {
+export function start(overrides: BootOverrides = {}): ServerHandle {
   // Fail fast on a malformed matrix. A typo here becomes a user hearing nothing,
   // which is the one failure this whole subsystem exists to prevent.
   assertMatrixIntegrity();
 
-  const cfg = loadConfig();
+  const cfg = overrides.cfg ?? loadConfig();
+  // LOG_LEVEL filters what reaches stdout. A caller's own logger is its own business.
+  const log = overrides.log ?? atLevel(cfg.logLevel, stdoutLog);
+  const { makeAsr, makeTts, makeLlm, fetch } = overrides;
 
   // Before anything is built that would have to be torn down: a server that
   // cannot tell who a device is must not start, and the error names the fix.
-  const deviceAuth = buildDeviceAuth(cfg, log);
+  const deviceAuth = buildDeviceAuth(cfg, log, fetch);
 
   const pending = [
     ...pendingNativeReview().map((p) => p.language),
@@ -144,7 +163,14 @@ export function start(): ServerHandle {
     });
   }
 
-  const { store, memStream, longTerm, worker, recent } = buildMemory(cfg, log);
+  const {
+    store,
+    memStream,
+    longTerm,
+    worker,
+    recent,
+    health: memoryHealth,
+  } = buildMemory(cfg, log, { makeLlm, fetch });
 
   // Before the capabilities, because a capability writes reminders into one and
   // closes ladders in the other from inside a tool call. Nothing is opened or
@@ -166,6 +192,7 @@ export function start(): ServerHandle {
     schedules,
     escalations,
     sessions,
+    fetch,
   });
   const { tools } = capabilities;
 
@@ -186,6 +213,8 @@ export function start(): ServerHandle {
     memStream,
     recent,
     fetchContext: capabilities.contributions.fetchContext,
+    llm: overrides.chatLlm,
+    makeTts,
   });
   log(cfg.groq.enabled ? "info" : "warn", "mobile text chat", {
     enabled: cfg.groq.enabled,
@@ -237,14 +266,59 @@ export function start(): ServerHandle {
       : "disabled by default; enabling relocates audio out of India (docs/05 Q14)",
   });
 
-  // One socket for both surfaces: the device WebSocket upgrades on it exactly
-  // as it did when `WebSocketServer` opened its own listener, and the mobile
-  // app's chat POST rides the same port as a plain HTTP request. Splitting
-  // them across two ports would be one more thing a deployment has to open.
-  const httpServer: HttpServer = createServer((req, res) => {
-    void chat.handle(req, res);
+  // One port for both surfaces: the device WebSocket upgrades on it, and the
+  // mobile app's chat POST rides it as a plain HTTP request. Splitting them
+  // across two ports would be one more thing a deployment has to open.
+  //
+  // HTTP goes through a router now (transport/http.ts), where it used to go
+  // straight to the chat handler, which did its own routing. Chat is two
+  // routes on it; the health checks are two more.
+  let shuttingDown = false;
+  const router = createRouter({ cors: cfg.corsOrigins, log });
+  router.mount(chat.routes);
+  router.mount(healthRoutes({ memory: memoryHealth, shuttingDown: () => shuttingDown }));
+  const httpServer: HttpServer = createServer((req, res) => void router.handle(req, res));
+  if (cfg.corsOrigins === "*" && deviceAuth.mode === "verified") {
+    log("warn", "CORS allows any origin", {
+      CORS_ALLOWED_ORIGINS: "unset",
+      effect: "any web page can call the chat endpoints from a browser",
+      fix: "set CORS_ALLOWED_ORIGINS to the app's origin",
+    });
+  }
+
+  // Every device connection goes through the gateway, which knows nothing
+  // about WebSockets (transport/device-gateway.ts); ws-device.ts is the
+  // adapter. What is the same for every session is decided here, once.
+  const devices = createDeviceGateway({
+    log,
+    deviceAuth,
+    sessions,
+    session: {
+      cfg,
+      store,
+      memStream,
+      tools,
+      longTerm,
+      // The last hour of this person's typed chat, and where this call's own
+      // exchanges go for the chat to read. See store/recent-exchanges.ts.
+      recent,
+      holdingAudio,
+      // The alerter, `fetchContext` and the rest, each absent when the
+      // capability that supplies it is unconfigured. See the gateway.
+      ...capabilities.contributions,
+      log,
+      // The provider seam. Undefined is the real Sarvam clients.
+      makeAsr,
+      makeTts,
+      makeLlm,
+    },
   });
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({ noServer: true });
+  wss.on("connection", (ws: WebSocket) => attachWebSocketDevice(ws, devices, log));
+  // `/device` names it, and every path nobody else claims is it too: that is
+  // where every existing client connects. See transport/upgrade.ts.
+  routeUpgrades(httpServer, { "/device": wss }, wss);
+
   httpServer.listen(cfg.port);
   log("info", "listening", {
     port: cfg.port,
@@ -264,156 +338,11 @@ export function start(): ServerHandle {
     });
   }
 
-  wss.on("connection", (ws: WebSocket) => {
-    let session: Session | null = null;
-    // Set on the first hello, not when its session exists: admission is a
-    // network hop now, and a second hello sent while the first is being checked
-    // must not open a second session.
-    let helloSeen = false;
-
-    // Everything below this used to run synchronously inside the message
-    // handler. It still runs once per socket; it just waits for the safety
-    // service first. Audio and control frames that arrive meanwhile meet a null
-    // session and are dropped, as they always were before a hello.
-    const admit = async (msg: Record<string, unknown>): Promise<void> => {
-      const who = await deviceAuth.admit(msg);
-      // The device hung up while we were asking about it.
-      if (ws.readyState !== ws.OPEN) return;
-
-      if (!who.ok) {
-        log("warn", "device refused", { reason: who.reason, detail: who.detail });
-        ws.send(JSON.stringify({ type: "session_closed", reason: who.reason }));
-        // 1013 is "try again later"; 1008 is "policy violation", i.e. no.
-        ws.close(who.reason === "auth_unavailable" ? 1013 : 1008, who.reason);
-        return;
-      }
-      if (who.deviceId !== null) {
-        const claimed = typeof msg["uid"] === "string" ? msg["uid"] : null;
-        log("info", "device admitted", {
-          device_id: who.deviceId,
-          // Only when it disagrees, and not refused for it: the token is the
-          // truth, and a stale --uid on a Pi is a config mistake to fix.
-          ...(claimed !== null && claimed !== who.uid ? { hello_uid_ignored: claimed } : {}),
-        });
-      }
-
-      session = new Session({
-        cfg,
-        store,
-        memStream,
-        tools,
-        longTerm,
-        // The last hour of this person's typed chat, and where this call's own
-        // exchanges go for the chat to read. See store/recent-exchanges.ts.
-        recent,
-        holdingAudio,
-        // The alerter and `fetchContext`, each absent when the capability
-        // that supplies it is unconfigured — which leaves the alarm path
-        // inert rather than half-working, and leaves a session with no JSON
-        // context rather than an unverified one. See the boot log above.
-        //
-        // `fetchContext` carried a `// wire your backend here` comment here
-        // from the first commit. The safety service is now on the other end
-        // of it: see ai/src/capabilities/vitals.ts. Without it, a session
-        // runs with no identity and entitlement-gated tools are withheld
-        // rather than offered unverified.
-        ...capabilities.contributions,
-        // The owner of the device the token names, or — only under
-        // DEV_TRUSTED_UID — whatever the hello said.
-        uid: who.uid,
-        // A device reconnecting with its previous sid resumes that thread,
-        // provided the idle window has not lapsed.
-        sid: typeof msg["sid"] === "string" ? msg["sid"] : undefined,
-        localeHint: typeof msg["locale_hint"] === "string" ? msg["locale_hint"] : undefined,
-        // Anything but the one opt-in value is a device that streams all day,
-        // which is what every device did before this field existed.
-        listen: msg["listen"] === "on_wake" ? "on_wake" : "always",
-        voiceId: parseVoiceIdHello(msg["voice_id"]),
-        log,
-        device: {
-          sendAudio: (pcm) => {
-            if (ws.readyState === ws.OPEN) ws.send(pcm, { binary: true });
-          },
-          sendControl: (m) => {
-            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
-          },
-          close: () => ws.close(),
-        },
-      });
-      ws.send(JSON.stringify({ type: "ready", sid: session.sid }));
-      sessions.add(session);
-      void session.start();
-    };
-
-    ws.on("message", (data: Buffer, isBinary: boolean) => {
-      if (isBinary) {
-        session?.pushAudio(data);
-        return;
-      }
-
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(data.toString()) as Record<string, unknown>;
-      } catch {
-        log("warn", "device sent non-JSON control frame");
-        return;
-      }
-
-      // Playback finished on the device. The session gates listening on a media
-      // flag, so a track that ends without reporting it leaves the user unheard.
-      if (msg["type"] === "media_ended") {
-        session?.mediaEnded();
-        return;
-      }
-
-      // Only meaningful to a session whose device said `listen: "on_wake"`;
-      // any other ignores it.
-      if (msg["type"] === "wake") {
-        session?.wake(
-          typeof msg["trigger"] === "string" ? msg["trigger"] : "unspecified",
-          parseVoiceVerdict(msg["voice"]),
-        );
-        return;
-      }
-
-      // The device's own account of enrolling or forgetting a voice. Only a
-      // session whose device said `voice_id` in its hello acts on either.
-      if (msg["type"] === "voice_enrolment") {
-        const report = parseEnrolmentReport(msg);
-        if (report) session?.voiceEnrolment(report);
-        return;
-      }
-      if (msg["type"] === "voice_forgotten") {
-        session?.voiceForgotten(msg["existed"] === true);
-        return;
-      }
-
-      if (msg["type"] === "hello" && !helloSeen) {
-        helloSeen = true;
-        void admit(msg).catch((err: unknown) => {
-          // `admit` itself never rejects; this is building the session failing,
-          // which used to be a synchronous throw out of this handler.
-          log("error", "session did not open", {
-            err: err instanceof Error ? err.message : String(err),
-          });
-          ws.close(1011, "internal_error");
-        });
-      }
-    });
-
-    ws.on("close", () => {
-      // Removed before close(), so nothing can be handed a session that is
-      // already tearing down its sockets. The registry prunes closed sessions
-      // on read as well — a session can end without the socket doing so.
-      if (session) sessions.remove(session.sid);
-      session?.close("device_disconnected");
-    });
-    ws.on("error", (err) => log("error", "device socket", { err: err.message }));
-  });
-
   return {
     wss,
     shutdown() {
+      // First, so /readyz says so while the rest winds down.
+      shuttingDown = true;
       worker.stop();
       // Capability-owned timers — the radio catalogue refresh is the only one
       // today. Unreferenced, so it never held the process open, but a test that
@@ -436,8 +365,8 @@ export function start(): ServerHandle {
       // only escapes because it force-exits on a timer.
       void store.close().catch(() => {});
       wss.close();
-      // wss was handed httpServer rather than opening its own listener, so
-      // closing it does not free the port — that is this call's job.
+      // wss takes its upgrades from httpServer rather than opening its own
+      // listener, so closing it does not free the port — that is this call's job.
       httpServer.close();
     },
   };
@@ -447,7 +376,7 @@ export function start(): ServerHandle {
 if (process.argv[1] && import.meta.filename === process.argv[1]) {
   const handle = start();
   const shutdown = () => {
-    log("info", "shutting down");
+    stdoutLog("info", "shutting down");
     handle.shutdown();
     setTimeout(() => process.exit(0), 100).unref();
   };

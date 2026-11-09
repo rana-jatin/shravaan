@@ -1,0 +1,6 @@
+{
+  // The tests read fixtures from disk, so they get Node's types. The sources
+  // they import are still checked without them by ../tsconfig.json.
+  "extends": "../../tsconfig.base.json",
+  "include": ["./**/*.ts"]
+}

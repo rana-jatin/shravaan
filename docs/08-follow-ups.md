@@ -366,10 +366,10 @@ date is said as expected. What is known not to be covered:
 Every provider outage in the suite is a fake throwing on cue. No real outage
 has been observed end to end.
 
-### `LOG_LEVEL` does nothing
+### ~~`LOG_LEVEL` does nothing~~ (done 2026-11-09)
 
-Documented in `.env.example` and marked NOT IMPLEMENTED. `log()` writes every
-line it is given.
+Implemented in `shared/src/domain/log.ts`: unset writes every line as before,
+and an unknown value refuses to boot. See docs/09 step 2.4.
 
 ---
 

@@ -13,6 +13,7 @@ import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
 import { RedisSessionStore } from "@sp-i/ai/store/redis-store.ts";
 import { GuardedSessionStore } from "@sp-i/ai/store/guarded-store.ts";
 import type { SessionStore } from "@sp-i/ai/store/session-store.ts";
+import type { BreakerState } from "@sp-i/ai/domain/circuit-breaker.ts";
 import { InMemoryRecentExchanges, type RecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
 import { InMemoryMemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { BufferedMemWriteStream } from "@sp-i/ai/memory/buffered-stream.ts";
@@ -24,8 +25,9 @@ import {
   createCareSignalsAnalyser,
   type SignalsAnalyser,
 } from "@sp-i/ai/memory/care-signals-analyser.ts";
-import { SarvamLlm } from "@sp-i/ai/providers/sarvam-llm.ts";
+import { createLlm, type LlmFactory } from "@sp-i/ai/providers/factories.ts";
 import { DeepgramRead } from "@sp-i/ai/providers/deepgram-read.ts";
+import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
 import type { Log } from "./types.ts";
 
 export type MemoryStack = {
@@ -35,16 +37,32 @@ export type MemoryStack = {
   worker: MemoryWorker;
   /** The last hour across voice and typed chat. See store/recent-exchanges.ts. */
   recent: RecentExchanges;
+  /**
+   * What `GET /readyz` reports. Both are degraded states the companion is built
+   * to run through (ADR 0008), so neither makes the server unready: they say
+   * what an operator is looking at, not whether to send traffic.
+   */
+  health: () => { store: BreakerState; memWritesBuffering: boolean };
 };
 
-export function buildMemory(cfg: Config, log: Log): MemoryStack {
+/**
+ * `makeLlm` is the distiller's model and `fetch` the care-signals client's
+ * HTTP; both default to the real thing. They are how `start()` boots with no
+ * network (BootOverrides in server.ts).
+ */
+export function buildMemory(
+  cfg: Config,
+  log: Log,
+  deps: { makeLlm?: LlmFactory | undefined; fetch?: HttpFetch | undefined } = {},
+): MemoryStack {
   // Behind a circuit breaker so a Redis outage costs one round trip, not one per
   // call per turn. The degraded path was always specified; the breaker is what
   // makes it arrive on time. See src/store/guarded-store.ts
-  const store: SessionStore = new GuardedSessionStore(
+  const guarded = new GuardedSessionStore(
     cfg.redisUrl ? new RedisSessionStore(cfg.redisUrl) : new MemorySessionStore(),
     { log },
   );
+  const store: SessionStore = guarded;
 
   if (!cfg.redisUrl) {
     log("warn", "no REDIS_URL — using in-process working memory", {
@@ -78,7 +96,7 @@ export function buildMemory(cfg: Config, log: Log): MemoryStack {
   // block in src/config/env.ts for the three reasons why that is the default.
   let signals: SignalsAnalyser | null = null;
   if (cfg.careSignals.enabled) {
-    signals = createCareSignalsAnalyser(new DeepgramRead(cfg), {
+    signals = createCareSignalsAnalyser(new DeepgramRead(cfg, deps.fetch), {
       deadlineMs: cfg.careSignals.deadlineMs,
       intentConfidence: cfg.careSignals.intentConfidence,
       log,
@@ -95,7 +113,7 @@ export function buildMemory(cfg: Config, log: Log): MemoryStack {
     stream: memStream,
     longTerm,
     sessions: store,
-    distiller: new LlmDistiller(new SarvamLlm(cfg)),
+    distiller: new LlmDistiller((deps.makeLlm ?? createLlm)(cfg)),
     ...(signals ? { signals } : {}),
     options: { log, blockMs: 1000 },
   });
@@ -111,5 +129,12 @@ export function buildMemory(cfg: Config, log: Log): MemoryStack {
   // under CHAT_SHARED_MEMORY, by the typed chat.
   const recent = new InMemoryRecentExchanges();
 
-  return { store, memStream, longTerm, worker, recent };
+  return {
+    store,
+    memStream,
+    longTerm,
+    worker,
+    recent,
+    health: () => ({ store: guarded.breakerState, memWritesBuffering: memStream.buffering }),
+  };
 }

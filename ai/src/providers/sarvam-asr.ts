@@ -14,7 +14,13 @@
  */
 
 import { EventEmitter } from "node:events";
-import WebSocket from "ws";
+import {
+  nodeWsConnect,
+  WS_OPEN,
+  type WsConnect,
+  type WsData,
+  type WsSocket,
+} from "./ws-connect.ts";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { AsrClient, AsrEvents, AsrTranscript } from "./asr-client.ts";
 
@@ -43,14 +49,17 @@ type TranscriptEvent = AsrTranscript;
 
 export class SarvamAsr extends EventEmitter<AsrEvents> implements AsrClient {
   readonly provider = "sarvam" as const;
-  #ws: WebSocket | null = null;
+  #ws: WsSocket | null = null;
+  readonly #connectWs: WsConnect;
   readonly #cfg: Config;
   readonly #opts: AsrOptions;
 
-  constructor(cfg: Config, opts: AsrOptions) {
+  /** `connectWs` is the socket seam (./ws-connect.ts). Tests pass a fake. */
+  constructor(cfg: Config, opts: AsrOptions, connectWs: WsConnect = nodeWsConnect) {
     super();
     this.#cfg = cfg;
     this.#opts = opts;
+    this.#connectWs = connectWs;
   }
 
   connect(): void {
@@ -62,7 +71,7 @@ export class SarvamAsr extends EventEmitter<AsrEvents> implements AsrClient {
     if (this.#opts.mode) url.searchParams.set("mode", this.#opts.mode);
     if (this.#opts.returnTimestamps) url.searchParams.set("return_timestamps", "true");
 
-    const ws = new WebSocket(url, {
+    const ws = this.#connectWs(url, {
       // ⚠ Header name unverified — see file header.
       headers: { "api-subscription-key": this.#cfg.sarvam.apiKey },
     });
@@ -98,7 +107,7 @@ export class SarvamAsr extends EventEmitter<AsrEvents> implements AsrClient {
     });
   }
 
-  #onMessage(raw: WebSocket.RawData): void {
+  #onMessage(raw: WsData): void {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(raw.toString()) as Record<string, unknown>;
@@ -158,7 +167,7 @@ export class SarvamAsr extends EventEmitter<AsrEvents> implements AsrClient {
    * loud, which is what made it expensive. docs/05-open-questions.md Q12
    */
   sendAudio(pcm: Buffer): void {
-    if (this.#ws?.readyState !== WebSocket.OPEN) return;
+    if (this.#ws?.readyState !== WS_OPEN) return;
     this.#ws.send(pcm, { binary: true });
   }
 
@@ -179,13 +188,13 @@ export class SarvamAsr extends EventEmitter<AsrEvents> implements AsrClient {
   }
 
   close(): void {
-    if (this.#ws?.readyState === WebSocket.OPEN) this.#send({ type: "end" });
+    if (this.#ws?.readyState === WS_OPEN) this.#send({ type: "end" });
     this.#ws?.close();
     this.#ws = null;
   }
 
   #send(payload: Record<string, unknown>): void {
-    if (this.#ws?.readyState !== WebSocket.OPEN) return;
+    if (this.#ws?.readyState !== WS_OPEN) return;
     this.#ws.send(JSON.stringify(payload));
   }
 }

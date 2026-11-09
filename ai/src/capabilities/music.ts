@@ -18,7 +18,7 @@ export const musicCapability: Capability = {
   name: "music",
   isConfigured: (cfg) => cfg.music.enabled,
 
-  register(registry, { cfg, log }): CapabilityReport {
+  register(registry, { cfg, log, fetch }): CapabilityReport {
     const catalogue = new RadioCatalogue({
       apiBase: cfg.music.radioApi,
       languages: SPEAKABLE.map((l) => l.code),
@@ -26,6 +26,7 @@ export const musicCapability: Capability = {
       perLanguage: cfg.music.stationsPerLanguage,
       secureOnly: cfg.music.secureOnly,
       log,
+      fetch,
     });
 
     /**
@@ -73,6 +74,7 @@ export const musicCapability: Capability = {
       catalogue,
       youtubeApiKey: cfg.music.youtubeApiKey,
       youtubeApiBase: cfg.music.youtubeApiBase,
+      fetch,
     });
     registry.register(spec);
 

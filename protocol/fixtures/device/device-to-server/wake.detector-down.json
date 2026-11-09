@@ -1,0 +1,4 @@
+{
+  "type": "wake",
+  "trigger": "detector_down"
+}

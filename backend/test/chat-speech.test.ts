@@ -22,6 +22,7 @@ import type { TtsClient, TtsEvents, TtsOptions } from "@sp-i/ai/providers/tts-cl
 import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
 import { InMemoryRecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
+import { createRouter } from "../src/transport/http.ts";
 import { buildChatHandler, type ChatLlm } from "../src/composition/chat.ts";
 import { readingChunks, SpeechTokens } from "../src/composition/chat-speech.ts";
 import { trustedDeviceAuth } from "../src/composition/device-auth.ts";
@@ -148,7 +149,11 @@ async function harness(script: Script = "speak", speakDeadlineMs = 10_000): Prom
     },
     speakDeadlineMs,
   });
-  const server = createServer((req, res) => void handler.handle(req, res));
+
+  // Mounted the way server.ts mounts it: chat is two routes on the router now.
+  const router = createRouter({ cors: "*", log: () => {} });
+  router.mount(handler.routes);
+  const server = createServer((req, res) => void router.handle(req, res));
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const address = server.address();

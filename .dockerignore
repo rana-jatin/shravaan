@@ -1,8 +1,8 @@
 # The build context for backend/Dockerfile is the repo root, and without this
 # a build sends everything to the daemon: node_modules, a Python venv, the
 # SisFall corpus, W-0's recordings of people's voices, and the .env holding
-# every live key. The image copies only shared/, ai/ and backend/ — the rest
-# never needed to leave the machine.
+# every live key. The image copies only protocol/, shared/, ai/ and backend/ —
+# the rest never needed to leave the machine.
 **/node_modules
 **/.venv
 **/__pycache__

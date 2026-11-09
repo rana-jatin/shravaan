@@ -17,77 +17,23 @@
  * what the product did before verification existed, and it must stay that.
  */
 
-/** What the device sends on `wake`, when it verified anything. */
-export type VoiceVerdict = {
-  /** The device's own decision, against the operating point it was set to. */
-  match: boolean;
-  /** Kept for calibration (W-0 item 6). The server does not re-threshold it. */
-  score: number;
-  /** Which model decided, so two devices' scores are never compared blind. */
-  model: string;
-};
+import type { VoiceVerdict } from "@sp-i/protocol/device.ts";
+
+// The wire half of this file (the verdict, the hello's `voice_id`, the
+// enrolment report, and the parsers that check them) moved to the protocol
+// package with the rest of what a device sends. Re-exported so every caller
+// keeps importing them from where it always has.
+export {
+  parseEnrolmentReport,
+  parseVoiceIdHello,
+  parseVoiceVerdict,
+  type EnrolmentReport,
+  type VoiceVerdict,
+} from "@sp-i/protocol/device.ts";
 
 export type Attribution = "person" | "someone_else" | "unknown";
-
-/**
- * The wire shape, checked. ANYTHING MALFORMED IS NO VERDICT AT ALL, never a
- * non-match: a device that sends garbage has told us nothing about who is
- * speaking, and reading garbage as "not them" would withhold the person's own
- * confirmation because of a bug.
- */
-export function parseVoiceVerdict(raw: unknown): VoiceVerdict | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const r = raw as Record<string, unknown>;
-  const { match, score, model } = r;
-  if (typeof match !== "boolean") return null;
-  if (typeof score !== "number" || !Number.isFinite(score)) return null;
-  if (typeof model !== "string" || model.trim() === "") return null;
-  // Bounded: it is logged, and a device is not trusted to keep it short.
-  return { match, score, model: model.trim().slice(0, 64) };
-}
 
 export function attributionOf(verdict: VoiceVerdict | null): Attribution {
   if (verdict === null) return "unknown";
   return verdict.match ? "person" : "someone_else";
-}
-
-/**
- * `hello.voice_id`: a device that can verify says so, and whether it has a
- * voiceprint. Anything malformed is a device that does not verify, and the
- * enrolment tools are then never offered, which is the safe way to be wrong.
- */
-export function parseVoiceIdHello(
-  raw: unknown,
-): { enrolled: boolean; phrase: string | null } | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const { enrolled, phrase } = raw as Record<string, unknown>;
-  if (typeof enrolled !== "boolean") return null;
-  return {
-    enrolled,
-    phrase: typeof phrase === "string" && phrase.trim() !== "" ? phrase.trim().slice(0, 64) : null,
-  };
-}
-
-/** What the device reports while it enrols (`voice_enrolment`). */
-export type EnrolmentReport =
-  | { status: "take"; n: number; of: number }
-  | { status: "done"; takes: number }
-  | { status: "failed"; reason: string; takes: number };
-
-export function parseEnrolmentReport(raw: Record<string, unknown>): EnrolmentReport | null {
-  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  switch (raw["status"]) {
-    case "take":
-      return { status: "take", n: num(raw["n"]), of: num(raw["of"]) };
-    case "done":
-      return { status: "done", takes: num(raw["takes"]) };
-    case "failed":
-      return {
-        status: "failed",
-        reason: typeof raw["reason"] === "string" ? raw["reason"].slice(0, 64) : "unknown",
-        takes: num(raw["takes"]),
-      };
-    default:
-      return null;
-  }
 }

@@ -13,12 +13,14 @@
  * src/server.ts for why a four-minute track must not travel as PCM.
  */
 
+import type { PlayMedia, SetMediaVolume, StopMedia } from "@sp-i/protocol/device.ts";
 import type { MediaRequest } from "../tools/types.ts";
 
 type Playing = { title: string; startedAt: number; volume: number };
 
 export type MediaControllerDeps = {
-  sendControl: (msg: Record<string, unknown>) => void;
+  /** The three media frames, and nothing else a device can be sent. */
+  sendControl: (msg: PlayMedia | StopMedia | SetMediaVolume) => void;
   /** Where a track starts. There is no ducking — see `start`. */
   defaultVolume: number;
   log: (level: string, msg: string, extra?: Record<string, unknown>) => void;

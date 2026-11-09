@@ -30,6 +30,7 @@ import type { DeviceDirectory } from "@sp-i/ai/providers/elderguard.ts";
 import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
 import { InMemoryRecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
+import { createRouter } from "../src/transport/http.ts";
 import { buildChatHandler, type ChatLlm } from "../src/composition/chat.ts";
 import { IMAGE_ONLY_PROMPT } from "../src/composition/chat-photo.ts";
 import {
@@ -173,7 +174,10 @@ async function harness(
     ...(opts.deadlineMs === undefined ? {} : { deadlineMs: opts.deadlineMs }),
   });
 
-  const server: Server = createServer((req, res) => void handler.handle(req, res));
+  // Mounted the way server.ts mounts it: chat is two routes on the router now.
+  const router = createRouter({ cors: "*", log: () => {} });
+  router.mount(handler.routes);
+  const server: Server = createServer((req, res) => void router.handle(req, res));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;

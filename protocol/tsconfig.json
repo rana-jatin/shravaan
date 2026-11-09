@@ -1,0 +1,10 @@
+{
+  // NO NODE TYPES, on purpose. This package is imported by the server and by
+  // two browser apps, so anything here that reached for Buffer or process
+  // would break the browsers. With `types: []` it fails this typecheck first.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src/**/*.ts"]
+}

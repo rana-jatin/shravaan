@@ -2,19 +2,9 @@
  * Laptop device client — the other half of the slice 1 demo.
  *
  * `src/server.ts` is device-facing, but nothing in this repo has ever been the
- * device. This is that: microphone in, speaker out, speaking the protocol
- * documented at the top of the server.
- *
- *   device -> server   binary  : linear16 PCM @ ASR_SAMPLE_RATE, mono
- *   device -> server   json    : hello { device_token, uid?, sid?, locale_hint?, listen?, voice_id? }
- *                                wake { trigger, phrase?, voice? } | media_ended
- *                                voice_enrolment | voice_forgotten
- *   server -> device   binary  : linear16 PCM @ TTS_SAMPLE_RATE, mono
- *   server -> device   json    : ready | notice | clear_audio | session_closed
- *                                play_media | stop_media | set_media_volume
- *                                listen | sleep | enrol_voice | forget_voice
- *
- * (backend/src/server.ts carries the same list with each message's fields.)
+ * device. This is that: microphone in, speaker out, speaking the protocol in
+ * `protocol/src/device.ts` (every message, both directions, with an example
+ * of each in `protocol/fixtures/device/`).
  *
  * `--device-token=` (or DEVICE_TOKEN) is what the safety service returned when
  * a device was paired. A server that requires tokens — every one that is not

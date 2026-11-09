@@ -100,6 +100,7 @@ import {
   SpeechTokens,
   speakReply,
 } from "./chat-speech.ts";
+import { readJsonObject, respond, type HttpRoute } from "../transport/http.ts";
 import type { DeviceAuth } from "./device-auth.ts";
 import type { Log } from "./types.ts";
 
@@ -268,7 +269,12 @@ export type ChatDeps = {
 const REPLY_DEADLINE_MS = 45_000;
 
 export type ChatHandler = {
-  handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
+  /**
+   * `POST /api/chat/text` and `POST /api/chat/speak`, for the server's router
+   * to mount (transport/http.ts). Chat used to be the router as well: it set
+   * CORS, answered OPTIONS and returned the 404s for every path on the port.
+   */
+  routes: HttpRoute[];
   /**
    * Close every open chat conversation, so each becomes an episode. Called at
    * shutdown, before the stream is closed.
@@ -372,210 +378,205 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     };
   }
 
-  return {
-    async handle(req, res) {
-      // Wide open, same trust posture the device WebSocket assumes under
-      // DEV_TRUSTED_UID — see the module comment above.
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-
-      if (req.method === "OPTIONS") {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-
-      const speaking = req.url === SPEAK_PATH && req.method === "POST";
-      if (!speaking && (req.url !== CHAT_PATH || req.method !== "POST")) {
-        respond(res, 404, { error: "not_found" });
-        return;
-      }
-
-      if (!llm) {
-        respond(res, 503, {
-          error: "chat_disabled",
-          message: "Text chat is not configured on this server (GROQ_ENABLED is not true).",
-        });
-        return;
-      }
-
-      let body: Record<string, unknown>;
-      try {
-        const parsed: unknown = JSON.parse(
-          await readBody(req, speaking ? MAX_SPEAK_BODY_BYTES : MAX_BODY_BYTES),
-        );
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("request body must be a JSON object");
-        }
-        body = parsed as Record<string, unknown>;
-      } catch (err) {
-        respond(res, 400, { error: err instanceof Error ? err.message : "invalid request body" });
-        return;
-      }
-
-      if (speaking) {
-        await speakReply(
-          cfg,
-          log,
-          { tokens: speech, makeTts: deps.makeTts, now, deadlineMs: deps.speakDeadlineMs },
-          body,
-          res,
-        );
-        return;
-      }
-
-      const image = body["image"] === undefined || body["image"] === null ? null : body["image"];
-      if (image !== null && typeof image !== "string") {
-        respond(res, 400, { error: "image must be a data: URL string" });
-        return;
-      }
-      if (image !== null) {
-        if (!IMAGE_DATA_URL.test(image)) {
-          respond(res, 400, {
-            error: "image must be a base64 data: URL — png, jpeg, webp or gif",
-          });
-          return;
-        }
-        if (Buffer.byteLength(image, "utf8") > MAX_IMAGE_BYTES) {
-          respond(res, 413, {
-            error: "image_too_large",
-            message: "That picture is too large. Try a smaller one.",
-          });
-          return;
-        }
-      }
-
-      // An image on its own is a complete request — "what is this?" is implied,
-      // and making someone type a caption to use the camera button would be a
-      // worse app. The text is what becomes optional, not the picture.
-      const text = typeof body["message"] === "string" ? body["message"].trim() : "";
-      if (text === "" && image === null) {
-        respond(res, 400, { error: "message is required" });
-        return;
-      }
-
-      const uid = await identify(body);
-      const memory = uid === null ? null : await recall(uid);
-      const hint = threadHint(body["thread"]);
-      const ownSids = memory === null ? [] : threads.sidsOf(memory.uid, hint);
-
-      // The notes of this conversation's last photo — only with a thread to
-      // key them by, and never for somebody who switched memory off: the
-      // server holding words off their photo is keeping something, however
-      // briefly. See PhotoNotes.
-      const keepsNotes = hint !== null && memory?.remembering !== false;
-      const notesKey = keepsNotes ? `${memory?.uid ?? ""}|${hint}` : null;
-      const notes = image === null && notesKey !== null ? photoNotes.get(notesKey, now()) : null;
-
-      const messages: GroqMessage[] = [
-        {
-          role: "system",
-          content:
-            systemPrompt(memory, ownSids, now(), cfg, deps.recent) +
-            (image === null ? (notes === null ? "" : photoNotesBlock(notes)) : IMAGE_RULES),
-        },
-        ...sanitizeHistory(body["history"]),
-        image === null
-          ? { role: "user", content: text }
-          : {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text: text === "" ? IMAGE_ONLY_PROMPT : text,
-                },
-                { type: "image_url", image_url: { url: image } },
-              ],
-            },
-      ];
-
-      // One line per image, and none for ordinary text. A photo from inside
-      // somebody's home leaving the country is the largest thing this endpoint
-      // does; the boot log states the posture, and this says when it was acted
-      // on. The bytes themselves are never logged.
-      if (image !== null) {
-        log("info", "chat image sent to groq", {
-          bytes: Buffer.byteLength(image, "utf8"),
-          model: cfg.groq.visionModel,
-          captioned: text !== "",
-          shared_memory: memory !== null,
-        });
-      }
-
-      let raw = "";
-      // Covers the connect, the wait for a first word and the stream, as one
-      // budget: the person is waiting for all three.
-      const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
-      try {
-        // The text model cannot see, so an image reroutes the whole request to
-        // the vision one. See cfg.groq.visionModel for why there are two.
-        for await (const chunk of llm.stream(messages, {
-          maxTokens: MAX_REPLY_TOKENS,
-          signal: deadline,
-          ...(image === null ? {} : { model: cfg.groq.visionModel }),
-        })) {
-          if (chunk.type === "text") raw += chunk.text;
-        }
-      } catch (err) {
-        // Read off the signal rather than the error: an abort surfaces as a
-        // DOMException from fetch, or as an error from the body stream,
-        // depending on where the request was when time ran out.
-        const timedOut = deadline.aborted;
-        const rateLimited = err instanceof RateLimitError;
-        log(timedOut ? "warn" : "error", "groq chat failed", {
-          err: err instanceof Error ? err.message : String(err),
-          ...(timedOut ? { timed_out: true } : {}),
-          image: image !== null,
-        });
-        const status = timedOut ? 504 : rateLimited ? 429 : 502;
-        respond(res, status, {
-          error: timedOut ? "timeout" : rateLimited ? "rate_limited" : "upstream_error",
-          message: timedOut
-            ? "That took too long to answer. Please try again."
-            : rateLimited
-              ? "The chat model is busy — try again in a moment."
-              : "Could not reach the chat model. Try again in a moment.",
-        });
-        return;
-      }
-
-      // A photo reply carries the printed words after a marker, for later;
-      // the person sees what comes before it. What is shown and what is
-      // remembered are the same text, cleaned once.
-      const parted = image === null ? { reply: raw, printed: null } : splitPrinted(raw);
-      const reply = plainText(parted.reply);
-      if (parted.printed !== null && notesKey !== null) {
-        photoNotes.put(notesKey, plainText(parted.printed), now());
-      }
-      // After the reply is on its way, and only for a reply that exists: an
-      // exchange that failed is not something the voice line should know was
-      // said.
-      const shared = memory?.remembering === true && reply !== "";
-      respond(res, 200, {
-        reply,
-        // A photo's reply is the one somebody may not be able to read: small
-        // print they photographed for exactly that reason. See chat-speech.ts.
-        ...(image !== null && reply !== "" ? { speak: speech.issue(reply, now()) } : {}),
-        ...(shared ? { shared: true } : {}),
+  /**
+   * What both routes do first: refuse when chat is off, then read the body.
+   * Null means the response has been sent. CORS, OPTIONS and the 404s are the
+   * router's now (transport/http.ts); this used to set them itself, wide open,
+   * the same trust posture the device WebSocket assumes under DEV_TRUSTED_UID.
+   */
+  async function admitRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    maxBytes: number,
+  ): Promise<{ llm: ChatLlm; body: Record<string, unknown> } | null> {
+    if (!llm) {
+      respond(res, 503, {
+        error: "chat_disabled",
+        message: "Text chat is not configured on this server (GROQ_ENABLED is not true).",
       });
+      return null;
+    }
+    try {
+      return { llm, body: await readJsonObject(req, maxBytes) };
+    } catch (err) {
+      respond(res, 400, { error: err instanceof Error ? err.message : "invalid request body" });
+      return null;
+    }
+  }
 
-      if (memory && shared) {
-        const sid = threads.record(memory.uid, hint, {
-          user: text,
-          agent: reply,
-          image: image !== null,
+  async function handleSpeak(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const admitted = await admitRequest(req, res, MAX_SPEAK_BODY_BYTES);
+    if (!admitted) return;
+    await speakReply(
+      cfg,
+      log,
+      { tokens: speech, makeTts: deps.makeTts, now, deadlineMs: deps.speakDeadlineMs },
+      admitted.body,
+      res,
+    );
+  }
+
+  async function handleText(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const admitted = await admitRequest(req, res, MAX_BODY_BYTES);
+    if (!admitted) return;
+    const { llm, body } = admitted;
+    const image = body["image"] === undefined || body["image"] === null ? null : body["image"];
+    if (image !== null && typeof image !== "string") {
+      respond(res, 400, { error: "image must be a data: URL string" });
+      return;
+    }
+    if (image !== null) {
+      if (!IMAGE_DATA_URL.test(image)) {
+        respond(res, 400, {
+          error: "image must be a base64 data: URL — png, jpeg, webp or gif",
         });
-        deps.recent.append(memory.uid, {
-          sid,
-          channel: "chat",
-          at: now().toISOString(),
-          user: text,
-          agent: reply,
-          ...(image === null ? {} : { image: true as const }),
-        });
+        return;
       }
-    },
+      if (Buffer.byteLength(image, "utf8") > MAX_IMAGE_BYTES) {
+        respond(res, 413, {
+          error: "image_too_large",
+          message: "That picture is too large. Try a smaller one.",
+        });
+        return;
+      }
+    }
+
+    // An image on its own is a complete request — "what is this?" is implied,
+    // and making someone type a caption to use the camera button would be a
+    // worse app. The text is what becomes optional, not the picture.
+    const text = typeof body["message"] === "string" ? body["message"].trim() : "";
+    if (text === "" && image === null) {
+      respond(res, 400, { error: "message is required" });
+      return;
+    }
+
+    const uid = await identify(body);
+    const memory = uid === null ? null : await recall(uid);
+    const hint = threadHint(body["thread"]);
+    const ownSids = memory === null ? [] : threads.sidsOf(memory.uid, hint);
+
+    // The notes of this conversation's last photo — only with a thread to
+    // key them by, and never for somebody who switched memory off: the
+    // server holding words off their photo is keeping something, however
+    // briefly. See PhotoNotes.
+    const keepsNotes = hint !== null && memory?.remembering !== false;
+    const notesKey = keepsNotes ? `${memory?.uid ?? ""}|${hint}` : null;
+    const notes = image === null && notesKey !== null ? photoNotes.get(notesKey, now()) : null;
+
+    const messages: GroqMessage[] = [
+      {
+        role: "system",
+        content:
+          systemPrompt(memory, ownSids, now(), cfg, deps.recent) +
+          (image === null ? (notes === null ? "" : photoNotesBlock(notes)) : IMAGE_RULES),
+      },
+      ...sanitizeHistory(body["history"]),
+      image === null
+        ? { role: "user", content: text }
+        : {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: text === "" ? IMAGE_ONLY_PROMPT : text,
+              },
+              { type: "image_url", image_url: { url: image } },
+            ],
+          },
+    ];
+
+    // One line per image, and none for ordinary text. A photo from inside
+    // somebody's home leaving the country is the largest thing this endpoint
+    // does; the boot log states the posture, and this says when it was acted
+    // on. The bytes themselves are never logged.
+    if (image !== null) {
+      log("info", "chat image sent to groq", {
+        bytes: Buffer.byteLength(image, "utf8"),
+        model: cfg.groq.visionModel,
+        captioned: text !== "",
+        shared_memory: memory !== null,
+      });
+    }
+
+    let raw = "";
+    // Covers the connect, the wait for a first word and the stream, as one
+    // budget: the person is waiting for all three.
+    const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
+    try {
+      // The text model cannot see, so an image reroutes the whole request to
+      // the vision one. See cfg.groq.visionModel for why there are two.
+      for await (const chunk of llm.stream(messages, {
+        maxTokens: MAX_REPLY_TOKENS,
+        signal: deadline,
+        ...(image === null ? {} : { model: cfg.groq.visionModel }),
+      })) {
+        if (chunk.type === "text") raw += chunk.text;
+      }
+    } catch (err) {
+      // Read off the signal rather than the error: an abort surfaces as a
+      // DOMException from fetch, or as an error from the body stream,
+      // depending on where the request was when time ran out.
+      const timedOut = deadline.aborted;
+      const rateLimited = err instanceof RateLimitError;
+      log(timedOut ? "warn" : "error", "groq chat failed", {
+        err: err instanceof Error ? err.message : String(err),
+        ...(timedOut ? { timed_out: true } : {}),
+        image: image !== null,
+      });
+      const status = timedOut ? 504 : rateLimited ? 429 : 502;
+      respond(res, status, {
+        error: timedOut ? "timeout" : rateLimited ? "rate_limited" : "upstream_error",
+        message: timedOut
+          ? "That took too long to answer. Please try again."
+          : rateLimited
+            ? "The chat model is busy — try again in a moment."
+            : "Could not reach the chat model. Try again in a moment.",
+      });
+      return;
+    }
+
+    // A photo reply carries the printed words after a marker, for later;
+    // the person sees what comes before it. What is shown and what is
+    // remembered are the same text, cleaned once.
+    const parted = image === null ? { reply: raw, printed: null } : splitPrinted(raw);
+    const reply = plainText(parted.reply);
+    if (parted.printed !== null && notesKey !== null) {
+      photoNotes.put(notesKey, plainText(parted.printed), now());
+    }
+    // After the reply is on its way, and only for a reply that exists: an
+    // exchange that failed is not something the voice line should know was
+    // said.
+    const shared = memory?.remembering === true && reply !== "";
+    respond(res, 200, {
+      reply,
+      // A photo's reply is the one somebody may not be able to read: small
+      // print they photographed for exactly that reason. See chat-speech.ts.
+      ...(image !== null && reply !== "" ? { speak: speech.issue(reply, now()) } : {}),
+      ...(shared ? { shared: true } : {}),
+    });
+
+    if (memory && shared) {
+      const sid = threads.record(memory.uid, hint, {
+        user: text,
+        agent: reply,
+        image: image !== null,
+      });
+      deps.recent.append(memory.uid, {
+        sid,
+        channel: "chat",
+        at: now().toISOString(),
+        user: text,
+        agent: reply,
+        ...(image === null ? {} : { image: true as const }),
+      });
+    }
+  }
+
+  return {
+    routes: [
+      { method: "POST", path: CHAT_PATH, handler: handleText },
+      { method: "POST", path: SPEAK_PATH, handler: handleSpeak },
+    ],
 
     close() {
       threads.closeAll();
@@ -787,27 +788,4 @@ function sanitizeHistory(raw: unknown): GroqMessage[] {
     }
   }
   return out;
-}
-
-function respond(res: ServerResponse, status: number, body: Record<string, unknown>): void {
-  res.writeHead(status, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(body));
-}
-
-function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > maxBytes) {
-        reject(new Error("request body too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
 }

@@ -1,0 +1,14 @@
+{
+  "name": "@sp-i/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The wire protocol between devices and the voice server: types, parsers and one example of every message. Imports nothing, so a browser can use it too.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit && tsc -p test --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  }
+}

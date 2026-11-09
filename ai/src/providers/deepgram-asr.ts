@@ -38,7 +38,13 @@
  */
 
 import { EventEmitter } from "node:events";
-import WebSocket from "ws";
+import {
+  nodeWsConnect,
+  WS_OPEN,
+  type WsConnect,
+  type WsData,
+  type WsSocket,
+} from "./ws-connect.ts";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { AsrClient, AsrEvents, AsrTranscript } from "./asr-client.ts";
 
@@ -56,12 +62,15 @@ export type DeepgramAsrOptions = {
 
 export class DeepgramAsr extends EventEmitter<AsrEvents> implements AsrClient {
   readonly provider = "deepgram" as const;
-  #ws: WebSocket | null = null;
+  #ws: WsSocket | null = null;
+  readonly #connectWs: WsConnect;
   readonly #cfg: Config;
   #opts: DeepgramAsrOptions;
 
-  constructor(cfg: Config, opts: DeepgramAsrOptions = {}) {
+  /** `connectWs` is the socket seam (./ws-connect.ts). Tests pass a fake. */
+  constructor(cfg: Config, opts: DeepgramAsrOptions = {}, connectWs: WsConnect = nodeWsConnect) {
     super();
+    this.#connectWs = connectWs;
     this.#cfg = cfg;
     this.#opts = opts;
   }
@@ -86,7 +95,7 @@ export class DeepgramAsr extends EventEmitter<AsrEvents> implements AsrClient {
       url.searchParams.set("eot_timeout_ms", String(this.#opts.eotTimeoutMs));
     }
 
-    const ws = new WebSocket(url, {
+    const ws = this.#connectWs(url, {
       headers: { Authorization: `Token ${this.#cfg.deepgram.apiKey}` },
     });
     this.#ws = ws;
@@ -99,7 +108,7 @@ export class DeepgramAsr extends EventEmitter<AsrEvents> implements AsrClient {
     ws.on("close", (code, reason) => this.emit("close", { code, reason: reason.toString() }));
   }
 
-  #onMessage(raw: WebSocket.RawData): void {
+  #onMessage(raw: WsData): void {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(raw.toString()) as Record<string, unknown>;
@@ -167,7 +176,7 @@ export class DeepgramAsr extends EventEmitter<AsrEvents> implements AsrClient {
 
   /** Raw binary frames — Deepgram does not wrap audio in JSON the way Sarvam does. */
   sendAudio(pcm: Buffer): void {
-    if (this.#ws?.readyState !== WebSocket.OPEN) return;
+    if (this.#ws?.readyState !== WS_OPEN) return;
     this.#ws.send(pcm, { binary: true });
   }
 
@@ -189,7 +198,7 @@ export class DeepgramAsr extends EventEmitter<AsrEvents> implements AsrClient {
   }
 
   #send(payload: Record<string, unknown>): void {
-    if (this.#ws?.readyState !== WebSocket.OPEN) return;
+    if (this.#ws?.readyState !== WS_OPEN) return;
     this.#ws.send(JSON.stringify(payload));
   }
 }

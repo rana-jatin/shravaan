@@ -30,6 +30,8 @@
  */
 
 import type { Config } from "@sp-i/shared/config/env.ts";
+import type { Log } from "@sp-i/shared/domain/log.ts";
+import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
 import type { AgentPreferencesPatch, JsonContext } from "@sp-i/shared/domain/types.ts";
 import type { HealthSnapshot } from "../domain/vitals.ts";
 import type { SaveOutcome } from "../providers/elderguard.ts";
@@ -41,8 +43,8 @@ import type { EscalationStore } from "../escalation/types.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
 import type { SessionRegistry } from "../orchestrator/session-registry.ts";
 
-/** Structurally the logger `backend/server.ts` builds and hands down. */
-export type CapabilityLog = (level: string, msg: string, extra?: Record<string, unknown>) => void;
+/** The logger `backend/server.ts` builds and hands down. See shared/src/domain/log.ts. */
+export type CapabilityLog = Log;
 
 export type CapabilityContext = {
   cfg: Config;
@@ -84,6 +86,21 @@ export type CapabilityContext = {
    * everything around it was the test's.
    */
   now: () => number;
+  /**
+   * Outbound HTTP, for every client a capability builds.
+   *
+   * The seam the header of this file promised ("an HttpFetch when they are
+   * needed"). Each tool factory already took an optional `fetch` and fell back
+   * to the global one by itself, so a test or an integration that wanted to
+   * stand between a capability and the network had to reach into each
+   * factory. Composition hands one in here instead; the default is the global
+   * `fetch`, exactly what every factory used before.
+   *
+   * Google Calendar and the mail API take the wider `typeof fetch` and still
+   * default on their own. Narrowing them to `HttpFetch` is a change to their
+   * request code, not to wiring.
+   */
+  fetch: HttpFetch;
 };
 
 /**

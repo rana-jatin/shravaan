@@ -15,7 +15,7 @@ export const newsCapability: Capability = {
   // A value full of typos is not a configured capability.
   isConfigured: (cfg) => NEWS_CATEGORIES.some((c) => Boolean(cfg.news.feeds[c])),
 
-  register(registry, { cfg, log }): CapabilityReport {
+  register(registry, { cfg, log, fetch }): CapabilityReport {
     // Only categories with a real feed URL behind them. An unknown key is
     // dropped here rather than reaching the model as an enum value it would
     // then pick and get nothing from.
@@ -69,6 +69,7 @@ export const newsCapability: Capability = {
       feeds,
       limit: cfg.news.headlineLimit,
       cacheMs: cfg.news.cacheSeconds * 1000,
+      fetch,
     });
     registry.register(spec);
     return {

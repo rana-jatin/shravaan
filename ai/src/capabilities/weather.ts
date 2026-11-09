@@ -15,7 +15,7 @@ import type { Capability, CapabilityReport } from "./types.ts";
 export const weatherCapability: Capability = {
   name: "weather",
   isConfigured: (cfg) => cfg.weather.enabled,
-  register(registry, { cfg }): CapabilityReport {
+  register(registry, { cfg, fetch }): CapabilityReport {
     const spec = createGetWeather({
       apiBase: cfg.weather.apiBase,
       geocodeBase: cfg.weather.geocodeBase,
@@ -24,6 +24,7 @@ export const weatherCapability: Capability = {
       pincodeApiBase: cfg.weather.pincodeApiBase,
       geocodeCacheMs: cfg.weather.geocodeCacheHours * 60 * 60_000,
       forecastCacheMs: cfg.weather.forecastCacheSeconds * 1000,
+      fetch,
     });
     registry.register(spec);
     return { name: "weather", registered: true, tools: [spec.name], detail: { weather: true } };
