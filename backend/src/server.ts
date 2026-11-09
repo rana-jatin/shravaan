@@ -70,20 +70,24 @@ import { redundancyProfile } from "@sp-i/ai/domain/asr-failover.ts";
 import { pendingNativeReview } from "@sp-i/ai/copy/refusals.ts";
 import { pendingCopyReview } from "@sp-i/ai/copy/fillers.ts";
 import { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
+import { createOpsEventBus } from "@sp-i/ai/events/bus.ts";
 import { HoldingAudio } from "@sp-i/ai/audio/holding-audio.ts";
 import { buildChatHandler, MAX_BODY_BYTES, type ChatLlm } from "./composition/chat.ts";
 import { buildDeviceAuth } from "./composition/device-auth.ts";
+import { buildOperatorAuth } from "./composition/operator-auth.ts";
 import { buildMemory } from "./composition/memory.ts";
 import { buildEscalationStore, startEscalationRunner } from "./composition/escalation.ts";
 import { buildScheduleStore, startScheduler } from "./composition/scheduler.ts";
 import { CAPABILITIES, externalSummary, registerCapabilities } from "./composition/tools.ts";
 import type { Log } from "./composition/types.ts";
+import { capabilityRoutes } from "./transport/capability-routes.ts";
 import { createDeviceGateway } from "./transport/device-gateway.ts";
 import { healthRoutes } from "./transport/health.ts";
 import { createRouter, originAllowed } from "./transport/http.ts";
 import { routeUpgrades } from "./transport/upgrade.ts";
 import { attachWebSocketChat } from "./transport/ws-chat.ts";
 import { attachWebSocketDevice } from "./transport/ws-device.ts";
+import { attachWebSocketEvents, opsSnapshot } from "./transport/ws-events.ts";
 
 function stdoutLog(level: string, msg: string, extra: Record<string, unknown> = {}): void {
   const line = { t: new Date().toISOString(), level, msg, ...extra };
@@ -152,6 +156,8 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   // Before anything is built that would have to be torn down: a server that
   // cannot tell who a device is must not start, and the error names the fix.
   const deviceAuth = buildDeviceAuth(cfg, log, fetch);
+  // The same, for whoever watches the ops event stream. Null is no stream.
+  const operator = buildOperatorAuth(cfg, log);
 
   const pending = [
     ...pendingNativeReview().map((p) => p.language),
@@ -184,6 +190,11 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   // find the conversation it belongs in. Empty until a device says hello.
   const sessions = new SessionRegistry();
 
+  // Ops events: what the sessions and the escalation sweep did, for an
+  // operator's screen (ai/src/events/bus.ts). One bus, handed to every
+  // producer as a bare function, so none of them knows who is watching.
+  const events = createOpsEventBus({ log });
+
   // One loop over ai/src/capabilities. This used to be three calls into three
   // differently-shaped composition modules, and the log below recomputed what
   // they had done from six config flags — so it could disagree with what was
@@ -194,6 +205,7 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
     escalations,
     sessions,
     fetch,
+    events: events.emit,
   });
   const { tools } = capabilities;
 
@@ -243,7 +255,13 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   // until one of them registers a handler — the two are independent, and a
   // capability may reasonably want reminders without escalation.
   const scheduler = startScheduler(cfg, log, schedules, capabilities.occurrenceHandlers);
-  const escalation = startEscalationRunner(cfg, log, escalations, capabilities.escalationHandlers);
+  const escalation = startEscalationRunner(
+    cfg,
+    log,
+    escalations,
+    capabilities.escalationHandlers,
+    events.emit,
+  );
 
   // The apology for a Bulbul outage, rendered ahead of time — the one message
   // that cannot be synthesised, because synthesis is what broke.
@@ -273,16 +291,26 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   //
   // HTTP goes through a router now (transport/http.ts), where it used to go
   // straight to the chat handler, which did its own routing. Chat is two
-  // routes on it; the health checks are two more.
+  // routes on it; the health checks are two more; and each configured
+  // capability may add its own under /api/cap/<name>/, every one admitted by
+  // the same DeviceAuth as a device (transport/capability-routes.ts).
   let shuttingDown = false;
   const router = createRouter({ cors: cfg.corsOrigins, log });
   router.mount(chat.routes);
   router.mount(healthRoutes({ memory: memoryHealth, shuttingDown: () => shuttingDown }));
+  const capRoutes = capabilityRoutes(capabilities.reports, { deviceAuth, log });
+  router.mount(capRoutes);
+  if (capRoutes.length > 0) {
+    log("info", "capability routes", {
+      routes: capRoutes.map((r) => `${r.method} ${r.path}`),
+      admitted_by: `DeviceAuth (${deviceAuth.mode})`,
+    });
+  }
   const httpServer: HttpServer = createServer((req, res) => void router.handle(req, res));
   if (cfg.corsOrigins === "*" && deviceAuth.mode === "verified") {
     log("warn", "CORS allows any origin", {
       CORS_ALLOWED_ORIGINS: "unset",
-      effect: "any web page can call the chat endpoints from a browser",
+      effect: "any web page can call the chat and capability endpoints from a browser",
       fix: "set CORS_ALLOWED_ORIGINS to the app's origin",
     });
   }
@@ -308,6 +336,7 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
       // capability that supplies it is unconfigured. See the gateway.
       ...capabilities.contributions,
       log,
+      events: events.emit,
       // The provider seam. Undefined is the real Sarvam clients.
       makeAsr,
       makeTts,
@@ -324,6 +353,21 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   const chatWss = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY_BYTES });
   chatWss.on("connection", (ws: WebSocket) => attachWebSocketChat(ws, chat.service, log));
 
+  // The ops event stream, only where OPERATOR_TOKEN is set. Its one inbound
+  // frame is a subscribe, so the payload cap is a token's worth.
+  let eventsWss: WebSocketServer | null = null;
+  if (operator) {
+    eventsWss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+    eventsWss.on("connection", (ws: WebSocket) =>
+      attachWebSocketEvents(ws, {
+        log,
+        operator,
+        bus: events,
+        snapshot: () => opsSnapshot(sessions.all(), capabilities.reports),
+      }),
+    );
+  }
+
   // `/device` names the device socket, and every path nobody else claims is it
   // too: that is where every existing client connects. See transport/upgrade.ts.
   routeUpgrades(
@@ -332,6 +376,11 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
       "/device": { wss },
       "/chat": {
         wss: chatWss,
+        admit: (req) => originAllowed(cfg.corsOrigins, req.headers.origin),
+      },
+      // A browser dashboard is the client, so the same origin check as chat.
+      "/events": eventsWss && {
+        wss: eventsWss,
         admit: (req) => originAllowed(cfg.corsOrigins, req.headers.origin),
       },
     },
@@ -388,6 +437,8 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
       // and so not remembered: nobody saw it.
       for (const client of chatWss.clients) client.terminate();
       chatWss.close();
+      for (const client of eventsWss?.clients ?? []) client.terminate();
+      eventsWss?.close();
       // wss takes its upgrades from httpServer rather than opening its own
       // listener, so closing it does not free the port — that is this call's job.
       httpServer.close();

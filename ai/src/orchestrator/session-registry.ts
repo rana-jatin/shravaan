@@ -108,6 +108,17 @@ export class SessionRegistry {
     return this.forUser(uid)[0] ?? null;
   }
 
+  /**
+   * Every live session, oldest first. For the ops snapshot, which shows an
+   * operator what is open; a capability wanting one person uses `reach`.
+   */
+  all(): LiveSession[] {
+    this.#prune();
+    return [...this.#bySid.values()].sort((a, b) =>
+      a.state.started_at < b.state.started_at ? -1 : 1,
+    );
+  }
+
   /** Live sessions, after pruning. For a boot log or a dashboard. */
   get size(): number {
     this.#prune();

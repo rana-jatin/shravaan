@@ -22,6 +22,7 @@ import { MemoryEscalationStore } from "../escalation/memory-escalation-store.ts"
 import type { EscalationStore } from "../escalation/types.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
 import { SessionRegistry } from "../orchestrator/session-registry.ts";
+import { noOpsEvents, type OpsEventSink } from "../events/bus.ts";
 import { CAPABILITIES } from "./catalogue.ts";
 import {
   notRegistered,
@@ -80,6 +81,8 @@ export type RegisterOptions = {
   now?: () => number;
   /** Outbound HTTP for every client a capability builds. Defaults to the global fetch. */
   fetch?: HttpFetch | undefined;
+  /** Where capabilities report ops events. Defaults to nowhere. */
+  events?: OpsEventSink | undefined;
 };
 
 export function registerCapabilities(
@@ -99,6 +102,7 @@ export function registerCapabilities(
   const sessions = opts.sessions ?? new SessionRegistry();
   const now = opts.now ?? Date.now;
   const fetch = opts.fetch ?? nodeFetch();
+  const events = opts.events ?? noOpsEvents;
 
   const tools = new ToolRegistry();
   const contributions: SessionContributions = {};
@@ -125,7 +129,7 @@ export function registerCapabilities(
     try {
       const report = capability.register(
         tools,
-        { cfg, log, schedules, escalations, sessions, now, fetch },
+        { cfg, log, schedules, escalations, sessions, now, fetch, events },
         contributions,
       );
       reports.push(report);

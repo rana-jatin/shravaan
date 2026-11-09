@@ -42,6 +42,7 @@ import type { OccurrenceHandler } from "../scheduler/ticker.ts";
 import type { EscalationStore } from "../escalation/types.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
 import type { SessionRegistry } from "../orchestrator/session-registry.ts";
+import type { OpsEventSink } from "../events/bus.ts";
 
 /** The logger `backend/server.ts` builds and hands down. See shared/src/domain/log.ts. */
 export type CapabilityLog = Log;
@@ -101,6 +102,12 @@ export type CapabilityContext = {
    * request code, not to wiring.
    */
   fetch: HttpFetch;
+  /**
+   * Ops events, for a capability that changes something an operator watches:
+   * medication settles a reminder when the person confirms it, between
+   * sweeps. Never what anybody said (protocol/src/events.ts).
+   */
+  events: OpsEventSink;
 };
 
 /**
@@ -213,6 +220,56 @@ export type CapabilityReport = {
    * hydration prompt is worth saying and not worth escalating.
    */
   escalation?: EscalationHandler;
+
+  /**
+   * HTTP endpoints, mounted under `/api/cap/<name>/`.
+   *
+   * ON THE REPORT, so a capability that is not configured has none: the path
+   * answers 404, the same rule that keeps an unconfigured tool from being
+   * described to the user. And for the same reason as `dispose` and
+   * `onOccurrence`: a handler closes over one registration's stores.
+   *
+   * A route is not a tool reached from outside. A tool runs inside a
+   * conversation, under its language, its entitlements and the speakability
+   * gates; a route serves a screen. See docs/09 §7.
+   */
+  routes?: CapabilityRoute[];
+};
+
+/**
+ * Who is calling a capability route. Always somebody.
+ *
+ * The transport admits the caller with the device socket's own `DeviceAuth`
+ * before any handler runs, and a refused caller never reaches one. So a
+ * handler never checks identity and never sees a credential; it is handed the
+ * person whose data it may read (docs/09 §4, rule 3).
+ */
+export type Principal = {
+  uid: string;
+  /** The paired device that presented the token, or null under DEV_TRUSTED_UID. */
+  deviceId: string | null;
+};
+
+/**
+ * What a route answers. A domain outcome is data here as everywhere else:
+ * "you have no reminders" is `ok: true` with an empty list. `ok: false` is
+ * for a request the handler cannot make sense of, which the transport sends
+ * as a 400. Infrastructure failing is a throw, which it sends as a 500.
+ */
+export type CapabilityRouteReply =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; error: "invalid_request"; message: string };
+
+export type CapabilityRoute = {
+  method: "GET" | "POST";
+  /**
+   * Relative to `/api/cap/<capability name>/`: `"schedules"`, not
+   * `"/schedules"`. Lowercase words, digits, `-`, `_` and `/`. Anything else
+   * refuses to boot, since a path is a programming decision, not config.
+   */
+  path: string;
+  /** `body` is `{}` for a GET, and the request's JSON object for a POST. */
+  handler(principal: Principal, body: Record<string, unknown>): Promise<CapabilityRouteReply>;
 };
 
 /**

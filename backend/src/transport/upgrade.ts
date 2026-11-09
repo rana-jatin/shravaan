@@ -6,6 +6,10 @@
  * client and both apps. So the device socket stays the fallback for any path
  * nobody claimed, and those clients keep working unchanged. The chat WebSocket
  * claims `/chat` here (docs/09 step 4.3) instead of opening a second port.
+ *
+ * A path mapped to null is one this server knows and this deployment does not
+ * serve, `/events` without OPERATOR_TOKEN: 404, rather than falling through
+ * to the device socket and waiting there for a hello that will never come.
  */
 
 import type { IncomingMessage, Server as HttpServer } from "node:http";
@@ -23,13 +27,17 @@ export type UpgradeTarget = {
 
 export function routeUpgrades(
   http: HttpServer,
-  byPath: Readonly<Record<string, UpgradeTarget>>,
+  byPath: Readonly<Record<string, UpgradeTarget | null>>,
   fallback: UpgradeTarget,
 ): void {
   http.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     // The path only: a device may put a query string on its URL.
     const path = (req.url ?? "/").split("?")[0] ?? "/";
-    const target = byPath[path] ?? fallback;
+    const target = Object.hasOwn(byPath, path) ? byPath[path] : fallback;
+    if (!target) {
+      socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     if (target.admit && !target.admit(req)) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;

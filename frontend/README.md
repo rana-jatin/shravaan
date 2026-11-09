@@ -13,6 +13,11 @@ and `src/App.tsx` shows connection status, session id, and the last control
 message. No mic/speaker, no controls — those are real product decisions this
 starter deliberately doesn't make.
 
+`src/Operations.tsx` is the one operator view: it subscribes to the server's
+ops event stream (`/events`, `protocol/src/events.ts`) with `OPERATOR_TOKEN`
+and shows every live session, what each has lost, and recent events. The
+token is held in React state only. The stream never carries what anybody said.
+
 ## Running
 
 ```bash

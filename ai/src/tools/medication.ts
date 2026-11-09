@@ -26,9 +26,10 @@
 
 import { randomUUID } from "node:crypto";
 import { acknowledgeOpen } from "../escalation/acknowledge.ts";
+import type { OpsEventSink } from "../events/bus.ts";
 import type { EscalationStore } from "../escalation/types.ts";
 import { isValidTimeZone, parseWallClock, readDays } from "../scheduler/timezone.ts";
-import type { Schedule, ScheduleStore } from "../scheduler/types.ts";
+import type { Schedule, ScheduleStore, WallClock, Weekday } from "../scheduler/types.ts";
 import type { ToolSpec } from "./registry.ts";
 import { STORE_MS } from "./types.ts";
 
@@ -40,6 +41,8 @@ export type MedicationDeps = {
   /** See `MEDICATION_MAX_PER_USER` — a speech limit, not a storage one. */
   maxPerUser: number;
   log?: (level: string, msg: string, extra?: Record<string, unknown>) => void;
+  /** Where a confirmed reminder is reported as settled. */
+  events?: OpsEventSink;
 };
 
 /** A label the model can hand back, without deciding two spellings are one drug. */
@@ -175,19 +178,52 @@ export function createListMedicationReminders(deps: MedicationDeps): ToolSpec {
     deadline_ms: STORE_MS,
 
     handler: async (_args, ctx) => {
-      const mine = medicationSchedules(await deps.schedules.forUser(ctx.uid));
+      const mine = await medicationReminders(deps.schedules, ctx.uid);
+      // What the model reads aloud. The id and the zone are for a screen.
       return {
-        reminders: mine.map((s) => ({
-          label: labelOf(s),
-          times: s.recurrence.kind === "daily" ? s.recurrence.times : [],
-          ...(s.recurrence.kind === "daily" && s.recurrence.days
-            ? { days: s.recurrence.days }
-            : {}),
-          paused: !s.enabled,
+        reminders: mine.map(({ label, times, days, paused }) => ({
+          label,
+          times,
+          ...(days ? { days } : {}),
+          paused,
         })),
       };
     },
   };
+}
+
+/** One medication reminder, as its owner would describe it. */
+export type MedicationReminder = {
+  id: string;
+  /** The person's own words, unchanged. */
+  label: string;
+  /** In `timezone`. Empty for a reminder that is not daily. */
+  times: WallClock[];
+  /** Absent means every day. */
+  days?: Weekday[];
+  paused: boolean;
+  timezone: string;
+};
+
+/**
+ * One person's medication reminders, oldest first.
+ *
+ * Shared by the tool, which reads them aloud, and the capability's route,
+ * which shows them on a screen. Two readers of one list must not disagree
+ * about what is on it.
+ */
+export async function medicationReminders(
+  schedules: ScheduleStore,
+  uid: string,
+): Promise<MedicationReminder[]> {
+  return medicationSchedules(await schedules.forUser(uid)).map((s) => ({
+    id: s.id,
+    label: labelOf(s),
+    times: s.recurrence.kind === "daily" ? s.recurrence.times : [],
+    ...(s.recurrence.kind === "daily" && s.recurrence.days ? { days: s.recurrence.days } : {}),
+    paused: !s.enabled,
+    timezone: s.timezone,
+  }));
 }
 
 export function createCancelMedicationReminder(deps: MedicationDeps): ToolSpec {
@@ -248,7 +284,11 @@ export function createConfirmMedication(deps: MedicationDeps): ToolSpec {
       }
 
       const settled = await acknowledgeOpen(
-        { store: deps.escalations, ...(deps.log ? { log: deps.log } : {}) },
+        {
+          store: deps.escalations,
+          ...(deps.log ? { log: deps.log } : {}),
+          ...(deps.events ? { events: deps.events } : {}),
+        },
         ctx.uid,
         { capability: MEDICATION_CAPABILITY },
       );

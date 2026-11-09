@@ -152,6 +152,25 @@ describe("device transport", () => {
       degraded: { store: false, mem_writes_buffering: false },
     });
   });
+
+  it("has no ops event stream without OPERATOR_TOKEN, rather than an open one", async () => {
+    const status = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${PORT}/events`);
+      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      ws.on("open", () => {
+        ws.close();
+        resolve(101);
+      });
+    });
+    assert.equal(status, 404);
+  });
+
+  it("has no route for a capability this deployment did not configure", async () => {
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/cap/medication/schedules`, {
+      headers: { "X-Claimed-Uid": "u-test" },
+    });
+    assert.equal(res.status, 404);
+  });
 });
 
 /**
@@ -167,6 +186,7 @@ describe("device admission", () => {
   const DEVICE = "0b6f5c3e-1d2a-4b8c-9e7f-a1b2c3d4e5f6";
   const REVOKED = "9c8b7a6f-5e4d-4c3b-8a29-18f7e6d5c4b3";
   const OWNER = "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+  const OPERATOR = "server-test-operator-token-at-least-32-chars";
 
   let authHandle: ServerHandle;
   let safety: Server;
@@ -229,6 +249,9 @@ describe("device admission", () => {
     process.env["VITALS_API_BASE"] =
       `http://127.0.0.1:${(safety.address() as AddressInfo).port}/api/v1`;
     process.env["VITALS_API_KEY"] = KEY;
+    // For its capability route, which is admitted the way a device is.
+    process.env["MEDICATION_ENABLED"] = "true";
+    process.env["OPERATOR_TOKEN"] = OPERATOR;
     const { start } = await import("../src/server.ts");
     authHandle = start(fakeProviders());
   });
@@ -236,7 +259,13 @@ describe("device admission", () => {
   after(() => {
     authHandle?.shutdown();
     safety?.close();
-    for (const k of ["DEVICE_TOKEN_SECRET", "VITALS_API_BASE", "VITALS_API_KEY"]) {
+    for (const k of [
+      "DEVICE_TOKEN_SECRET",
+      "VITALS_API_BASE",
+      "VITALS_API_KEY",
+      "MEDICATION_ENABLED",
+      "OPERATOR_TOKEN",
+    ]) {
       delete process.env[k];
     }
   });
@@ -253,6 +282,54 @@ describe("device admission", () => {
     // names the owner, and the claimed uid appears nowhere.
     assert.ok(seen.includes(`/api/v1/companion/context/${OWNER}`), seen.join(", "));
     assert.ok(!seen.some((u) => u.includes("somebody-else-entirely")), seen.join(", "));
+  });
+
+  it("serves a capability's route to a device's token, as that device's owner", async () => {
+    const url = `http://127.0.0.1:${AUTH_PORT}/api/cap/medication/schedules`;
+
+    // A claimed uid is not a credential here, any more than it is on the socket.
+    const claimed = await fetch(url, { headers: { "X-Claimed-Uid": OWNER } });
+    assert.equal(claimed.status, 401);
+    const revoked = await fetch(url, {
+      headers: { Authorization: `Bearer ${deviceToken(REVOKED)}` },
+    });
+    assert.equal(revoked.status, 401);
+
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${deviceToken()}` } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { schedules: [] });
+  });
+
+  it("shows an operator the capabilities, then a device's session as it opens", async () => {
+    const watcher = new WebSocket(`ws://127.0.0.1:${AUTH_PORT}/events`);
+    const frames: Record<string, unknown>[] = [];
+    watcher.on("message", (d) => frames.push(JSON.parse(d.toString()) as Record<string, unknown>));
+    await new Promise<void>((r) => watcher.on("open", () => r()));
+    watcher.send(JSON.stringify({ type: "subscribe", token: OPERATOR }));
+
+    const until = async (what: string, ok: () => boolean) => {
+      for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+      assert.ok(ok(), what);
+    };
+    await until("a snapshot", () => frames.length > 0);
+    const snapshot = frames[0]!;
+    assert.equal(snapshot["type"], "snapshot");
+    const caps = snapshot["capabilities"] as Array<{ name: string; routes: string[] }>;
+    assert.deepEqual(caps.find((c) => c.name === "medication")?.routes, [
+      "GET /api/cap/medication/schedules",
+    ]);
+
+    const { closeCode } = await hello({ device_token: deviceToken() });
+    assert.equal(closeCode, null);
+    await until("session_opened", () =>
+      frames.some((f) => (f["event"] as { type?: string } | undefined)?.type === "session_opened"),
+    );
+    const opened = frames.find(
+      (f) => (f["event"] as { type?: string } | undefined)?.type === "session_opened",
+    )!["event"] as Record<string, unknown>;
+    // The owner, as admission decided: the stream says what the server did.
+    assert.equal(opened["uid"], OWNER);
+    watcher.close();
   });
 
   it("refuses a hello with no token, and says so before closing", async () => {

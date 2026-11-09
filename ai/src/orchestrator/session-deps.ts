@@ -31,6 +31,7 @@ import type { ToolRegistry } from "../tools/registry.ts";
 import type { VoiceIdStatus } from "../tools/types.ts";
 import type { EmergencyAlerter } from "../tools/emergency.ts";
 import type { AsrFactory, LlmFactory, TtsFactory } from "../providers/factories.ts";
+import type { OpsEventSink } from "../events/bus.ts";
 
 /**
  * The device, as a session sees it. No socket here: whatever carries the
@@ -127,6 +128,12 @@ export type SessionDeps = {
    */
   alerter?: EmergencyAlerter | undefined;
   log?: (level: string, msg: string, extra?: Record<string, unknown>) => void;
+  /**
+   * Ops events: opened, closed, degraded, recovered, and proactive speech said
+   * or refused. Each beside the log line that already says it. Absent, they
+   * go nowhere. What they may carry is protocol/src/events.ts.
+   */
+  events?: OpsEventSink | undefined;
 
   /**
    * The provider seam. Defaults to the real clients; tests pass fakes.

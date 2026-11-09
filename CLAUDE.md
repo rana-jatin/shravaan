@@ -47,17 +47,19 @@ is about the Node packages, not the two browser ones.
 ## Repo layout
 
 ```
-protocol/  the device wire protocol: types, parsers, and one JSON example of
-           every message. Imports nothing, so a browser can use it too
+protocol/  the wire protocols (device, chat, ops events): types, parsers, and
+           one JSON example of every message. Imports nothing, so a browser
+           can use it too
 shared/    config loading, cross-cutting types, the http fetch contract,
            retry-with-backoff (three packages reach it)
 ai/        the turn-loop pipeline — orchestrator, ASR/LLM/TTS providers,
            tools, capabilities, memory, session store, the scheduler and the
            escalation ladder. Nearly every test lives here.
 backend/   server.ts (boot order) + composition/ (the DI root) + transport/
-           (the HTTP router, health checks, and the device gateway with its
-           WebSocket adapter)
-frontend/  React + Vite + TS dashboard starter
+           (the HTTP router, health checks, capability routes, the device
+           gateway, and the WebSocket adapters for /device, /chat, /events)
+frontend/  React + Vite + TS dashboard starter, plus an operations view over
+           the /events stream. Imports @sp-i/protocol and nothing else
 mobile/    React + Vite + TS phone UI — Groq text chat (POST, or the /chat
            WebSocket with VITE_CHAT_TRANSPORT=ws), Sarvam voice mode, and a
            health dashboard over a mock sensor feed. Imports @sp-i/protocol
@@ -83,8 +85,8 @@ machine. See `ai/src/providers/elderguard.ts` and that package's README.
 (`@sp-i/shared/config/env.ts`, `@sp-i/ai/orchestrator/session.ts`) resolved
 through each package's `package.json#exports` — a wildcard mapping straight to
 `.ts` sources, not a build. `frontend` and `pi` talk to `backend` only over
-the device WebSocket protocol in `protocol/src/device.ts`; neither imports
-Node-side code. The Pi is held to it by its own test of the fixtures in
+the protocols in `protocol/` (the Pi over `device.ts`; the dashboard over
+`device.ts` and `events.ts`); neither imports Node-side code. The Pi is held to it by its own test of the fixtures in
 `protocol/fixtures/device/`.
 
 Almost everything that isn't `server.ts`/`composition/`/`transport/` lives in `ai/` —
@@ -246,6 +248,20 @@ paraphrase the numbers away.
   (`auth_unavailable`): this call fails closed where every other call to that
   service degrades. `DEV_TRUSTED_UID` believes the hello as sent, for local work
   and the test suite. See `backend/src/composition/device-auth.ts`.
+- **Capability routes are admitted the way a device is.** A capability may
+  return `routes` on its report; they mount under `/api/cap/<name>/` and every
+  caller goes through the socket's own `DeviceAuth` first:
+  `Authorization: Bearer <device token>`, or `X-Claimed-Uid` under
+  `DEV_TRUSTED_UID`. A handler gets the admitted person and never a credential.
+  The first is medication's read-only `GET /api/cap/medication/schedules`. See
+  `backend/src/transport/capability-routes.ts`.
+- **`/events` exists only with `OPERATOR_TOKEN`.** It streams every live
+  session, degradation, proactive line and reminder step for every person on
+  the server, so it takes its own credential (a device token names one
+  person's device). Unset, the path answers 404. The token is the first frame,
+  never the URL. No event carries what anybody said or a reading's value, and
+  that is an allowlist test on the union in `protocol/src/events.ts`, not a
+  convention.
 - **`LOG_LEVEL` filters only when set.** Unset writes every line, as the server
   always did; an unknown value refuses to boot. A logger passed to `start()`
   is not filtered (`shared/src/domain/log.ts`).
@@ -427,7 +443,8 @@ paraphrase the numbers away.
   written to `mem:writes` or the bridge.
 
 - **`frontend/` and `pi/` are wiring-proof starters, not products.** The
-  frontend shows connection status against the device protocol; `pi_client`
+  frontend shows connection status against the device protocol, and an
+  operations view over `/events`; `pi_client`
   does the mic/speaker/sensor plumbing with mock fallbacks off-device. Neither
   makes a product decision (what the dashboard shows, which sensors ship) —
   those are still open. `mobile/` is a step further along — it makes the

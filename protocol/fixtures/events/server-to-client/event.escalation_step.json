@@ -1,0 +1,13 @@
+{
+  "type": "event",
+  "at": "2026-11-09T04:15:00.000Z",
+  "event": {
+    "type": "escalation_step",
+    "id": "5b2e9c1a-sched@1762662600000",
+    "uid": "u-anand",
+    "capability": "medication",
+    "from": "nudged",
+    "to": "escalated",
+    "attempts": 2
+  }
+}

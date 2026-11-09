@@ -18,6 +18,7 @@ import type { Config } from "@sp-i/shared/config/env.ts";
 import { MemoryEscalationStore } from "@sp-i/ai/escalation/memory-escalation-store.ts";
 import { RedisEscalationStore } from "@sp-i/ai/escalation/redis-escalation-store.ts";
 import { EscalationRunner, type EscalationHandler } from "@sp-i/ai/escalation/runner.ts";
+import type { OpsEventSink } from "@sp-i/ai/events/bus.ts";
 import type { EscalationStore } from "@sp-i/ai/escalation/types.ts";
 import type { Log } from "./types.ts";
 
@@ -37,6 +38,8 @@ export function startEscalationRunner(
   log: Log,
   store: EscalationStore,
   handlers: ReadonlyMap<string, EscalationHandler>,
+  /** Every change of rung, for an operator's screen. */
+  events?: OpsEventSink,
 ): EscalationHandle {
   if (handlers.size === 0) {
     return {
@@ -47,7 +50,7 @@ export function startEscalationRunner(
     };
   }
 
-  const runner = new EscalationRunner({ store, handlers, log });
+  const runner = new EscalationRunner({ store, handlers, log, ...(events ? { events } : {}) });
   runner.start();
 
   log("info", "escalation running", {

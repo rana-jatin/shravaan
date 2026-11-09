@@ -44,9 +44,10 @@ import {
   createListMedicationReminders,
   createSetMedicationReminder,
   MEDICATION_CAPABILITY,
+  medicationReminders,
   type MedicationDeps,
 } from "../tools/medication.ts";
-import type { Capability, CapabilityReport } from "./types.ts";
+import type { Capability, CapabilityReport, CapabilityRoute } from "./types.ts";
 
 function labelOf(escalation: Escalation): string {
   const label = escalation.payload["label"];
@@ -66,12 +67,16 @@ export const medicationCapability: Capability = {
   // optional here, and their absence is a log line rather than a refusal.
   isConfigured: (cfg) => cfg.medication.enabled,
 
-  register(registry, { cfg, log, schedules, escalations, sessions, now }): CapabilityReport {
+  register(
+    registry,
+    { cfg, log, schedules, escalations, sessions, now, events },
+  ): CapabilityReport {
     const deps: MedicationDeps = {
       schedules,
       escalations,
       maxPerUser: cfg.medication.maxPerUser,
       log,
+      events,
     };
 
     const specs = [
@@ -198,6 +203,19 @@ export const medicationCapability: Capability = {
           }),
     });
 
+    // Read-only, for the dashboard: what the person has asked to be reminded
+    // of, as `list_medication_reminders` would read it out. Changing one stays
+    // a conversation, where the person says it in their own words and hears
+    // it said back.
+    const schedulesRoute: CapabilityRoute = {
+      method: "GET",
+      path: "schedules",
+      handler: async (principal) => ({
+        ok: true,
+        body: { schedules: await medicationReminders(schedules, principal.uid) },
+      }),
+    };
+
     return {
       name: MEDICATION_CAPABILITY,
       registered: true,
@@ -205,6 +223,7 @@ export const medicationCapability: Capability = {
       detail: { medication: canEscalate ? "reminders+escalation" : "reminders only" },
       onOccurrence,
       escalation,
+      routes: [schedulesRoute],
     };
   },
 };

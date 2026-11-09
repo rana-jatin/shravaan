@@ -30,9 +30,11 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { noOpsEvents, type OpsEventSink } from "../events/bus.ts";
 import { acknowledgeOpen } from "./acknowledge.ts";
+import { escalationStepEvent } from "./events.ts";
 import { reduce } from "./ladder.ts";
-import type { Escalation, EscalationStore, Ladder } from "./types.ts";
+import type { Escalation, EscalationStage, EscalationStore, Ladder } from "./types.ts";
 import type { Log } from "@sp-i/shared/domain/log.ts";
 
 /** What a capability does when one of its reminders needs saying or escalating. */
@@ -101,6 +103,8 @@ export type EscalationRunnerOptions = {
   intervalMs?: number;
   now?: () => number;
   log?: RunnerLog;
+  /** Every change of rung, and every settling. See escalation/events.ts. */
+  events?: OpsEventSink;
 };
 
 export type SweepSummary = {
@@ -122,6 +126,7 @@ export class EscalationRunner {
   readonly #intervalMs: number;
   readonly #now: () => number;
   readonly #log: RunnerLog;
+  readonly #events: OpsEventSink;
 
   #timer: ReturnType<typeof setInterval> | null = null;
   #inFlight = false;
@@ -133,6 +138,7 @@ export class EscalationRunner {
     this.#intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.#now = opts.now ?? Date.now;
     this.#log = opts.log ?? (() => {});
+    this.#events = opts.events ?? noOpsEvents;
   }
 
   start(): void {
@@ -156,7 +162,11 @@ export class EscalationRunner {
    * this without holding the runner — see escalation/acknowledge.ts.
    */
   async acknowledge(uid: string, opts: { capability?: string } = {}): Promise<Escalation[]> {
-    return acknowledgeOpen({ store: this.#store, log: this.#log, now: this.#now }, uid, opts);
+    return acknowledgeOpen(
+      { store: this.#store, log: this.#log, now: this.#now, events: this.#events },
+      uid,
+      opts,
+    );
   }
 
   /**
@@ -233,7 +243,7 @@ export class EscalationRunner {
       const asked = await attempt(() => handler.answered!(escalation));
       if (asked.ok && asked.value) {
         const settled = reduce(escalation, { type: "acknowledged" }, at, handler.ladder);
-        await this.#forget(settled.escalation, handler);
+        await this.#forget(settled.escalation, handler, escalation.stage);
         summary.settled++;
         return;
       }
@@ -286,7 +296,7 @@ export class EscalationRunner {
     }
 
     if (step.action.kind === "settle") {
-      await this.#forget(step.escalation, handler);
+      await this.#forget(step.escalation, handler, escalation.stage);
       summary.settled++;
       return;
     }
@@ -301,6 +311,7 @@ export class EscalationRunner {
         to: step.escalation.stage,
         attempts: step.escalation.attempts,
       });
+      this.#events(escalationStepEvent(escalation.stage, step.escalation));
     }
 
     if (step.changed) {
@@ -318,7 +329,11 @@ export class EscalationRunner {
     }
   }
 
-  async #forget(escalation: Escalation, handler: EscalationHandler): Promise<void> {
+  async #forget(
+    escalation: Escalation,
+    handler: EscalationHandler,
+    from: EscalationStage,
+  ): Promise<void> {
     // Before the removal, so a crash between them costs a repeated question
     // rather than a ladder nobody finishes. See `settled` above.
     if (handler.settled) {
@@ -339,6 +354,7 @@ export class EscalationRunner {
       reason: escalation.reason,
       attempts: escalation.attempts,
     });
+    this.#events(escalationStepEvent(from, escalation));
     try {
       await this.#store.remove(escalation.id);
     } catch (err) {

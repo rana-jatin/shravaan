@@ -14,9 +14,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { OpsEvent } from "@sp-i/protocol/events.ts";
 import { medicationCapability } from "../src/capabilities/medication.ts";
 import { registerCapabilities } from "../src/capabilities/register.ts";
 import { MEDICATION_COPY, familyNotice } from "../src/copy/medication.ts";
+import { openEscalation } from "../src/escalation/ladder.ts";
 import { MemoryEscalationStore } from "../src/escalation/memory-escalation-store.ts";
 import { EscalationRunner } from "../src/escalation/runner.ts";
 import { SessionRegistry } from "../src/orchestrator/session-registry.ts";
@@ -220,7 +222,6 @@ describe("confirming", () => {
     // deliberately — the same rule as game scores.
     const { deps: d } = deps();
     const escalations = d.escalations as MemoryEscalationStore;
-    const { openEscalation } = await import("../src/escalation/ladder.ts");
     await escalations.put(
       openEscalation(
         {
@@ -246,14 +247,21 @@ describe("the capability", () => {
     const escalations = new MemoryEscalationStore();
     const sessions = new SessionRegistry();
     const lines: Array<{ level: string; msg: string; extra: Record<string, unknown> }> = [];
+    const events: OpsEvent[] = [];
 
     const wiring = registerCapabilities(
       testConfig({ medication: { enabled: true }, ...over }),
       (level, msg, extra) => void lines.push({ level, msg, extra: extra ?? {} }),
-      { capabilities: [medicationCapability], schedules, escalations, sessions },
+      {
+        capabilities: [medicationCapability],
+        schedules,
+        escalations,
+        sessions,
+        events: (e) => void events.push(e),
+      },
     );
 
-    return { wiring, schedules, escalations, sessions, lines };
+    return { wiring, schedules, escalations, sessions, lines, events };
   }
 
   it("is off unless a deployment turned it on", () => {
@@ -294,6 +302,85 @@ describe("the capability", () => {
   it("takes its ladder from config", () => {
     const { wiring } = wire({ medication: { enabled: true, nudgeAfterMinutes: 3 } });
     assert.equal(wiring.escalationHandlers.get("medication")!.ladder.nudgeAfterMinutes, 3);
+  });
+
+  it("shows a screen the caller's own reminders, and only medication ones", async () => {
+    const { wiring, schedules } = wire();
+    const d = deps({ schedules }).deps;
+    await createSetMedicationReminder(d).handler(
+      { label: "blue tablet", times: ["08:00"], days: [1, 3] },
+      ctx("u-anand"),
+    );
+    await createSetMedicationReminder(d).handler(
+      { label: "someone else's", times: ["09:00"] },
+      ctx("u-meera"),
+    );
+    // Another capability's schedule for the same person.
+    await schedules.put({
+      id: "checkin-1",
+      uid: "u-anand",
+      capability: "checkin",
+      payload: {},
+      timezone: KOLKATA,
+      recurrence: { kind: "daily", times: ["10:00"] },
+      enabled: true,
+      createdAt: new Date(BEFORE_EIGHT).toISOString(),
+    });
+
+    const routes = wiring.reports[0]!.routes ?? [];
+    assert.deepEqual(
+      routes.map((r) => `${r.method} ${r.path}`),
+      ["GET schedules"],
+    );
+
+    const reply = await routes[0]!.handler({ uid: "u-anand", deviceId: null }, {});
+    assert.ok(reply.ok);
+    const listed = reply.body["schedules"] as Array<Record<string, unknown>>;
+    assert.equal(listed.length, 1);
+    const { id, ...rest } = listed[0]!;
+    assert.equal(typeof id, "string");
+    assert.deepEqual(rest, {
+      label: "blue tablet",
+      times: ["08:00"],
+      days: [1, 3],
+      paused: false,
+      timezone: KOLKATA,
+    });
+  });
+
+  it("reports a reminder the person confirmed, without saying what it was for", async () => {
+    // Between sweeps: the tool settles it, so the sweep never sees it go.
+    const { wiring, escalations, events } = wire();
+    await escalations.put(
+      openEscalation(
+        {
+          uid: "u-anand",
+          capability: "medication",
+          scheduleId: "sched-blue",
+          dueAt: new Date(BEFORE_EIGHT),
+          payload: { label: "blue tablet" },
+        },
+        new Date(BEFORE_EIGHT),
+      ),
+    );
+
+    const confirm = wiring.tools.all().find((t) => t.name === "confirm_medication")!;
+    const out = await confirm.handler({}, ctx("u-anand"));
+    assert.equal(out["confirmed"], 1);
+
+    assert.equal(events.length, 1);
+    const step = events[0]!;
+    assert.equal(step.type === "escalation_step" && step.to, "acknowledged");
+    assert.equal(step.type === "escalation_step" && step.uid, "u-anand");
+    assert.doesNotMatch(JSON.stringify(events), /blue tablet/);
+  });
+
+  it("has no route at all when it is not configured", () => {
+    const wiring = registerCapabilities(testConfig(), undefined, {
+      capabilities: [medicationCapability],
+    });
+    assert.deepEqual(wiring.reports, []);
+    assert.deepEqual(wiring.unconfigured, ["medication"]);
   });
 
   it("opens a ladder when an occurrence lands, and says nothing itself", async () => {

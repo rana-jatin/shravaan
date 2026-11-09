@@ -56,6 +56,8 @@ is caught, logged, and skipped.
 | `escalations` | Where an unanswered reminder waits mid-ladder. |
 | `sessions` | Live conversations — `reach(uid)` gives one `speakProactively`. |
 | `now` | The clock. **Read this, never `Date.now()`.** |
+| `fetch` | Outbound HTTP for every client you build. |
+| `events` | Ops events, for something an operator watches change. Never what anybody said. |
 
 `contributions` is the third argument: what your capability gives every
 `Session` beyond its tools. Two fields exist — `alerter` (emergency) and
@@ -73,6 +75,13 @@ needing one.
   singleton and two servers can exist in one process.
 - **`onOccurrence`** is called when one of your schedules comes due.
 - **`escalation`** is how you speak and escalate something nobody answered.
+- **`routes`** are HTTP endpoints for a screen, mounted under
+  `/api/cap/<name>/`. Each handler is given a `Principal`, the person the
+  caller was admitted as, and never sees a credential: the transport admits
+  every caller with the device socket's own `DeviceAuth` before a handler
+  runs (`backend/src/transport/capability-routes.ts`). A route serves a
+  screen; it is not a tool reached from outside, which would skip the
+  conversation's language, entitlements and speakability gates.
 
 ---
 

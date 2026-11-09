@@ -41,6 +41,20 @@ export type HttpRoute = { method: HttpMethod; path: string; handler: HttpHandler
 export type CorsPolicy = "*" | readonly string[];
 
 /**
+ * The header a caller names itself with on a capability route, believed only
+ * under DEV_TRUSTED_UID. Here rather than beside those routes because CORS
+ * has to allow it on every response.
+ */
+export const CLAIMED_UID_HEADER = "X-Claimed-Uid";
+
+/**
+ * Content-Type for chat. The other two are a capability route's credentials
+ * (transport/capability-routes.ts), which a browser may send only once a
+ * preflight has said so.
+ */
+const ALLOWED_HEADERS = ["Content-Type", "Authorization", CLAIMED_UID_HEADER].join(", ");
+
+/**
  * Whether a request from `origin` is one the policy answers.
  *
  * No `Origin` header is always allowed: only a browser sends one, and CORS is
@@ -83,7 +97,7 @@ export function createRouter(opts: { cors: CorsPolicy; log: Log }): HttpRouter {
     // OPTIONS", exactly what chat used to send.
     const allowed = (["GET", "POST"] as const).filter((m) => methods.has(m));
     res.setHeader("Access-Control-Allow-Methods", [...allowed, "OPTIONS"].join(", "));
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", ALLOWED_HEADERS);
   }
 
   return {
@@ -138,8 +152,8 @@ export function respond(res: ServerResponse, status: number, body: Record<string
  * The token in `Authorization: Bearer <token>`, or null for no header, another
  * scheme, or a header that is not one token.
  *
- * Not in CORS's Allow-Headers: no browser client sends it today, and a browser
- * that wanted to would need that header added first.
+ * On CORS's Allow-Headers since capability routes, which a browser dashboard
+ * calls with it. That also lets a browser send it to the chat POST.
  */
 export function bearerToken(req: IncomingMessage): string | null {
   const header = req.headers.authorization;

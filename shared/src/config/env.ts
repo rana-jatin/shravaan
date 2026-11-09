@@ -271,6 +271,20 @@ export function loadConfig() {
       trustHelloUid: opt("DEV_TRUSTED_UID", "false") === "true",
     },
 
+    /**
+     * Whoever runs this deployment, as opposed to whoever talks to a device.
+     *
+     * The ops event stream (`/events`) shows every live session and every
+     * reminder's progress for every person, so it cannot be admitted by a
+     * device token, which only ever names one person's device. Unset, there
+     * is no stream: the path answers 404. The length is checked by the server
+     * at boot (backend/src/composition/operator-auth.ts), like the device
+     * secret is.
+     */
+    operator: {
+      token: process.env["OPERATOR_TOKEN"]?.trim() || null,
+    },
+
     /** Sarvam: ASR, LLM and TTS. Every hop on the default path. */
     sarvam: {
       apiKey: req("SARVAM_API_KEY"),

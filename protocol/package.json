@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "The wire protocol between devices and the voice server: types, parsers and one example of every message. Imports nothing, so a browser can use it too.",
+  "description": "The wire protocols between the voice server and its clients (devices, chat, the ops event stream): types, parsers and one example of every message. Imports nothing, so a browser can use it too.",
   "exports": {
     "./*": "./src/*"
   },

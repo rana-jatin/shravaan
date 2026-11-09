@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useDeviceSocket } from "./useDeviceSocket";
 import { Preferences } from "./Preferences";
+import { Operations } from "./Operations";
 // Moved to its own module when the settings panel needed the same list.
 import { SPEAKABLE_LANGUAGES } from "./languages";
 
@@ -115,6 +116,8 @@ export function App() {
       {error && <p style={{ color: "crimson" }}>{error}</p>}
 
       <Preferences />
+
+      <Operations />
     </main>
   );
 }

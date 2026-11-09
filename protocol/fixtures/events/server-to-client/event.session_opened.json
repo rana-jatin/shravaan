@@ -1,0 +1,11 @@
+{
+  "type": "event",
+  "at": "2026-11-09T04:15:00.000Z",
+  "event": {
+    "type": "session_opened",
+    "sid": "3f1c2b7e-8a4d-4c1e-9b2f-6d5e4c3b2a19",
+    "uid": "u-anand",
+    "resumed": false,
+    "language": "hi-IN"
+  }
+}

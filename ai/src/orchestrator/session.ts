@@ -16,6 +16,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { OpsEvent } from "@sp-i/protocol/events.ts";
 import { resolveCopy } from "../copy/refusals.ts";
 import { resolveFallback, resolveFiller, resolveProgress } from "../copy/fillers.ts";
 import {
@@ -171,6 +172,12 @@ export class Session {
   #turnAbort: AbortController | null = null;
   #firstDetectionDone = false;
   #closed = false;
+  /**
+   * `session_opened` went out. A device that hangs up while its session is
+   * still reading the store closes before it opens, and an operator's screen
+   * must not then be told it opened, with no close ever to follow.
+   */
+  #announced = false;
   /**
    * What is playing on the device, if anything. Not a TurnPhase yet — see the
    * note in #onFinal. A formal `media_playing` phase belongs in turn-state.ts,
@@ -572,6 +579,29 @@ export class Session {
    * ───────────────────────────────────────────────────────────────────────────
    */
   async speakProactively(utterance: ProactiveSpeech): Promise<ProactiveResult> {
+    const result = await this.#speakProactively(utterance);
+    // Refusals too, which the log does not carry: "eight attempts, all
+    // `media`" is what an operator asks about when a reminder went unheard.
+    this.#emit(
+      result.spoken
+        ? {
+            type: "proactive_spoken",
+            sid: this.sid,
+            purpose: utterance.reason,
+            language: result.language,
+          }
+        : {
+            type: "proactive_refused",
+            sid: this.sid,
+            purpose: utterance.reason,
+            refusal: result.reason,
+          },
+    );
+    return result;
+  }
+
+  /** The body of `speakProactively`, which reports what this decided. */
+  async #speakProactively(utterance: ProactiveSpeech): Promise<ProactiveResult> {
     if (this.closed) return { spoken: false, reason: "closed" };
     if (!this.#tts) return { spoken: false, reason: "no_voice" };
     // Media is device-side, so speaking over it would be two sounds in one room
@@ -655,6 +685,16 @@ export class Session {
    */
   async start(): Promise<void> {
     await this.#restore();
+    if (!this.#closed) {
+      this.#announced = true;
+      this.#emit({
+        type: "session_opened",
+        sid: this.sid,
+        uid: this.#d.uid,
+        resumed: this.#resumed,
+        language: this.#state.language,
+      });
+    }
     // Started here so the first turn usually has it, and not awaited so the
     // first word never waits on it. A first turn that beats it renders none.
     this.#refreshHealthSnapshot();
@@ -870,10 +910,13 @@ export class Session {
       lost: spec.lost,
       ...extra,
     });
+    this.#emit({ type: "degraded", sid: this.sid, key, severity: spec.severity });
   }
 
   #recover(key: DegradationKey): void {
-    if (this.#ledger.clear(key)) this.#log("info", "recovered", { key });
+    if (!this.#ledger.clear(key)) return;
+    this.#log("info", "recovered", { key });
+    this.#emit({ type: "recovered", sid: this.sid, key });
   }
 
   #markStoreDegraded(err: unknown): void {
@@ -2547,6 +2590,9 @@ export class Session {
       survivability: this.#ledger.survivability.level,
       asr_provider: this.#state.asr_provider,
     });
+    if (this.#announced) {
+      this.#emit({ type: "session_closed", sid: this.sid, reason, turns: this.#state.turn_no });
+    }
   }
 
   /**
@@ -2571,5 +2617,9 @@ export class Session {
 
   #log(level: string, msg: string, extra: Record<string, unknown> = {}): void {
     this.#d.log?.(level, msg, { sid: this.sid, ...extra });
+  }
+
+  #emit(event: OpsEvent): void {
+    this.#d.events?.(event);
   }
 }

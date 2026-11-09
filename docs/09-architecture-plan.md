@@ -4,12 +4,13 @@ Audited 2026-11-09 on `restructure-v2` (uncommitted working tree). The goal
 was: any component reachable over an HTTP API or a WebSocket without
 rewriting it, while keeping the design modular.
 
-**Status, 2026-11-09:** Phases 0–3 are committed (`4c7f923`) and Phase 4 is
-done on top of it. F2, F3, F5, F7, F8, F10 and F13 are fixed. F1 is fixed for
-the server, the Pi and every protocol comment; the browser clients still
-hand-roll their device sockets until Phase 7, though mobile's chat socket is
-typed by the protocol. F9 is partly fixed (see 2.2). 5.1 is done (uncommitted,
-with Phase 4); 5.2 was dropped by decision, so F4 stands. Next is Phase 6.
+**Status, 2026-11-09:** Phases 0–3 are committed (`4c7f923`), Phase 4 and 5.1
+on top of them (`50ca57c`), and Phase 6 is done and not yet committed. F2, F3,
+F5, F6, F7, F8, F10, F12 and F13 are fixed. F1 is fixed for the server, the Pi
+and every protocol comment; the browser clients still hand-roll their device
+sockets until Phase 7, though mobile's chat socket and the dashboard's event
+stream are typed by the protocol. F9 is partly fixed (see 2.2). 5.2 was
+dropped by decision, so F4 stands. Next is Phase 7.
 
 ## 1. Verdict
 
@@ -188,13 +189,20 @@ never was), and the POST also accepts `Authorization: Bearer <device token>`.
 | 5.1 | `Credentials` (`{ deviceToken?, claimedUid? }`) in `composition/device-auth.ts`, and `DeviceAuth.admit(credentials)`. Not a union of kinds, as first planned: a Pi presents both a token and its `--uid`, and the MODE decides which counts, so the type says what was presented and never which one to believe. There is no `user` kind, since 5.2 was dropped; a new credential is a new field plus the mode that checks it. Transports extract: `credentialsOf(hello)` in the gateway, `chatCredentials(body)` for both chat transports, and `Authorization: Bearer` on the POST, which wins over the body. Nothing reads a raw hello any more. One tightening: under DEV_TRUSTED_UID a non-string uid is now `anonymous` rather than stringified. | `device-auth.test.ts` (inputs reshaped, assertions unchanged, plus 5 new), 2 new Bearer tests in `chat.test.ts` |
 | 5.2 | **Not built: phones do not log in** (decided 2026-11-09). The mobile app keeps sending a claimed uid, so F4 stands: under `DEVICE_TOKEN_SECRET`, mobile voice is refused and chat has no memory, exactly as today. 5.1's `Credential` union is where a phone credential would plug in later without touching any adapter. | — |
 
-### Phase 6 — Capabilities expose APIs and events (M)
+### Phase 6 — Capabilities expose APIs and events (M) — **done 2026-11-09**
+
+Boot logs unchanged for the basic profile. Three planned changes elsewhere: with
+medication on, a `capability routes` line; with `OPERATOR_TOKEN` set, an
+`ops event stream` line; and the verified-mode CORS warning now says "chat and
+capability endpoints". Every response's `Access-Control-Allow-Headers` is now
+`Content-Type, Authorization, X-Claimed-Uid` (it was `Content-Type`), so a
+browser may send a capability route its credentials.
 
 | Step | Change | Check |
 |---|---|---|
-| 6.1 | `CapabilityReport.routes?: CapabilityRoute[]`, `{ method, path, handler(principal, body) }`, mounted under `/api/cap/<name>/`. Always authenticated (rule 3); no route when unconfigured. First consumer: a read-only `GET /api/cap/medication/schedules` for the dashboard (F6). | capability tests: route present iff configured |
-| 6.2 | `ai/src/events/`: a typed `OpsEvent` union (session_opened/closed, degraded/recovered, proactive_spoken/refused, escalation_step, capability_registered), emitted next to the existing log lines. A test asserts that no event type has a text, transcript or value field (rule 4) (F12). | new tests |
-| 6.3 | ⚑ A WebSocket on `/events` (operator credential), the same transport as chat, so the stack carries one streaming technology rather than two. The frontend shows live sessions and degradations instead of only its own socket. | adapter test |
+| 6.1 | ⚑ `CapabilityReport.routes?: CapabilityRoute[]`, `{ method, path, handler(principal, body) }`, mounted under `/api/cap/<name>/` by `backend/src/transport/capability-routes.ts`, only for a registered report. Every caller is admitted by the socket's own `DeviceAuth` before a handler runs (rule 3): credentials come from headers only, `Authorization: Bearer <device token>` and, under `DEV_TRUSTED_UID`, `X-Claimed-Uid`. Refused is 401 with `WWW-Authenticate: Bearer`, or 503 for `auth_unavailable`. A handler returns `{ ok: true, body }` (200) or `{ ok: false, error: "invalid_request" }` (400); a throw is the router's 500. A path is checked at boot. First consumer: medication's read-only `GET /api/cap/medication/schedules`, which shares `medicationReminders` with `list_medication_reminders` so the screen and the voice cannot disagree (F6). | `capability-routes.test.ts` (11), medication tests (route iff configured, own reminders only), `server.test.ts` (404 when off; a device token as its owner; a claimed uid refused under verified) |
+| 6.2 | `OpsEvent` is in **`protocol/src/events.ts`**, not `ai/src/events/`: it is a wire format the dashboard reads, and a browser may import only the protocol. `ai/src/events/bus.ts` is the in-process fan-out; producers hold a bare sink. Emitted beside the existing log lines: the session (opened, closed, degraded, recovered, and proactive speech said or refused; a session closed before it opened says nothing), and the escalation sweep plus acknowledgement through `confirm_medication` (`escalation_step` on each change of rung and on settling). Two deviations: `proactive_refused` has no log line beside it, since refusals were never logged; and `capability_registered` is not an event, because it happens at boot before anyone can subscribe, so capabilities are in the 6.3 snapshot instead. Rule 4 is an allowlist test over a sample of every event with every field (`Required<>`), plus a compile-time check that refuses `text`, `transcript`, `label`, `value` and the like (F12). | `protocol/test/events.test.ts`, `ai/test/ops-events.test.ts` (11), a medication test |
+| 6.3 | ⚑ `WS /events` (`backend/src/transport/ws-events.ts`), served only when `OPERATOR_TOKEN` (32+ characters, `composition/operator-auth.ts`, constant-time) is set; otherwise the upgrade is 404 rather than falling through to the device socket. The token is the first frame, `{ type: "subscribe", token }`, never the URL; nothing is sent before it, and no frame within 10 s, a non-subscribe or a wrong token is 1008. Then one `snapshot` (live sessions and registered capabilities, from `SessionRegistry.all()`) and an `event` frame per event, in the same tick so nothing falls between them. A client more than 1 MiB behind is closed with 1013, not buffered for. Same origin check as `/chat`. The frontend's Operations panel (`frontend/src/Operations.tsx`) asks for the token, keeps it in React state only, and shows live sessions, their degradations and recent events; the frontend now imports `@sp-i/protocol`. | `events-ws.test.ts` (11), `server.test.ts` (404 without the token; a subscriber sees the medication capability, then an admitted device's `session_opened` as its owner), frontend typecheck and build |
 
 ### Phase 7 — One web client, linted and tested (M)
 

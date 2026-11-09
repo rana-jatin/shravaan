@@ -12,6 +12,8 @@
  * answer is an answer whatever rung it arrives on.
  */
 
+import type { OpsEventSink } from "../events/bus.ts";
+import { escalationStepEvent } from "./events.ts";
 import { reduce } from "./ladder.ts";
 import { DEFAULT_LADDER, type Escalation, type EscalationStore } from "./types.ts";
 
@@ -19,6 +21,8 @@ export type AcknowledgeDeps = {
   store: EscalationStore;
   log?: (level: string, msg: string, extra?: Record<string, unknown>) => void;
   now?: () => number;
+  /** Where the settled reminder is reported. See escalation/events.ts. */
+  events?: OpsEventSink;
 };
 
 /**
@@ -77,6 +81,7 @@ export async function acknowledgeOpen(
       stage_reached: escalation.stage,
       attempts: escalation.attempts,
     });
+    deps.events?.(escalationStepEvent(escalation.stage, step.escalation));
   }
 
   return settled;

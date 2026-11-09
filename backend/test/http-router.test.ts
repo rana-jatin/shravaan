@@ -62,7 +62,11 @@ describe("http router", () => {
     assert.equal(res.headers.get("access-control-allow-origin"), "*");
     // With POST routes only, exactly the header chat used to send.
     assert.equal(res.headers.get("access-control-allow-methods"), "POST, OPTIONS");
-    assert.equal(res.headers.get("access-control-allow-headers"), "Content-Type");
+    // Content-Type for chat; the other two are a capability route's credentials.
+    assert.equal(
+      res.headers.get("access-control-allow-headers"),
+      "Content-Type, Authorization, X-Claimed-Uid",
+    );
   });
 
   it("puts the CORS headers on a 404 too", async () => {
