@@ -129,7 +129,10 @@ type Harness = {
   written: MemWriteEvent[];
   recent: InMemoryRecentExchanges;
   store: MemorySessionStore;
-  post(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }>;
+  post(
+    body: Record<string, unknown>,
+    headers?: Record<string, string>,
+  ): Promise<{ status: number; body: Record<string, unknown> }>;
   close(): void;
 };
 
@@ -187,10 +190,10 @@ async function harness(
     written,
     recent,
     store,
-    async post(body) {
+    async post(body, headers = {}) {
       const res = await fetch(`http://127.0.0.1:${port}/api/chat/text`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
       });
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -267,6 +270,45 @@ describe("chat without an identity", () => {
     assert.match(h.llm.system(), /Her daughter is Priya/);
     await tick();
     assert.equal(h.written[0]?.uid, "u1", "the token's owner, not the claim");
+  });
+
+  it("takes the device token from an Authorization header, as any API would", async () => {
+    const directory: DeviceDirectory = { resolveDevice: async () => ({ found: true, uid: "u1" }) };
+    const h = await harness({
+      auth: verifiedDeviceAuth({ secret: SECRET, directory, now: () => NOW_S }),
+    });
+
+    const res = await h.post(
+      { message: "hi", thread: THREAD },
+      { authorization: `Bearer ${mint({ sub: "dev-1", type: "device", exp: NOW_S + 60 })}` },
+    );
+
+    assert.equal(res.body["shared"], true);
+    assert.match(h.llm.system(), /Her daughter is Priya/);
+  });
+
+  it("believes the header over a token in the body", async () => {
+    const asked: string[] = [];
+    const directory: DeviceDirectory = {
+      resolveDevice: async (id) => {
+        asked.push(id);
+        return { found: true, uid: "u1" };
+      },
+    };
+    const h = await harness({
+      auth: verifiedDeviceAuth({ secret: SECRET, directory, now: () => NOW_S }),
+    });
+
+    await h.post(
+      {
+        message: "hi",
+        device_token: mint({ sub: "dev-body", type: "device", exp: NOW_S + 60 }),
+        thread: THREAD,
+      },
+      { authorization: `Bearer ${mint({ sub: "dev-header", type: "device", exp: NOW_S + 60 })}` },
+    );
+
+    assert.deepEqual(asked, ["dev-header"]);
   });
 });
 

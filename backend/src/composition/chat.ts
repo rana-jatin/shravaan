@@ -56,7 +56,9 @@
  * WHO IS ASKING IS DECIDED BY THE SAME `DeviceAuth` THE SOCKET USES, and that is
  * the whole of the security story. Under DEV_TRUSTED_UID the body's `uid` is
  * believed, as a hello's is. With DEVICE_TOKEN_SECRET a bare `uid` admits
- * nobody: the body must carry the device's token, the same one a hello would.
+ * nobody: the request must carry the device's token, the same one a hello
+ * would, in the body or (on the POST) as `Authorization: Bearer`, which wins.
+ * What it presents reaches DeviceAuth as `Credentials` (`chatCredentials`).
  * Anything that is not admitted gets the chat this endpoint always was —
  * answered, and memoryless — so nobody reads a memory they merely claimed. It
  * never falls back to a shared "anonymous" person, whose memory would be
@@ -70,6 +72,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ChatErrorBody, ChatErrorCode, ChatTextResponse } from "@sp-i/protocol/chat.ts";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { JsonContext, Profile } from "@sp-i/shared/domain/types.ts";
 import { TTL } from "@sp-i/shared/domain/redis-keys.ts";
@@ -100,8 +103,8 @@ import {
   SpeechTokens,
   speakReply,
 } from "./chat-speech.ts";
-import { readJsonObject, respond, type HttpRoute } from "../transport/http.ts";
-import type { DeviceAuth } from "./device-auth.ts";
+import { bearerToken, readJsonObject, respond, type HttpRoute } from "../transport/http.ts";
+import type { Credentials, DeviceAuth } from "./device-auth.ts";
 import type { Log } from "./types.ts";
 
 const CHAT_PATH = "/api/chat/text";
@@ -118,7 +121,7 @@ const MAX_HISTORY_TURNS = 20;
  * memory. It was 32 KB before images existed, which would have rejected every
  * one of them.
  */
-const MAX_BODY_BYTES = 6 * 1024 * 1024;
+export const MAX_BODY_BYTES = 6 * 1024 * 1024;
 
 /**
  * What one attached image may weigh, after base64.
@@ -268,7 +271,50 @@ export type ChatDeps = {
  */
 const REPLY_DEADLINE_MS = 45_000;
 
+/**
+ * What one chat request produces, on any transport.
+ *
+ * `delta` is the model's text as it arrives, emitted only when the caller
+ * asked to stream and never for a photo (whose hidden part comes last). `done`
+ * is the final, cleaned reply, carrying exactly what a 200 over HTTP carries.
+ * `error` is every refusal and failure, as a code a transport maps to its own
+ * vocabulary: a status over HTTP, an `error` frame over the socket.
+ */
+export type ChatEvent =
+  | { type: "delta"; text: string }
+  | ({ type: "done" } & ChatTextResponse)
+  | { type: "error"; code: Exclude<ChatErrorCode, "busy">; message: string };
+
+export type ReplyOptions = {
+  /** Emit `delta`s. HTTP answers once, so it does not ask. */
+  stream?: boolean;
+  /**
+   * Who the caller says it is. Defaults to what the body carries
+   * (`chatCredentials`); the POST adds an `Authorization` header on top.
+   */
+  credentials?: Credentials;
+  /**
+   * The caller went away: the model call is abandoned, nothing more is
+   * emitted, and nothing is remembered. A reply nobody saw is not something
+   * the voice line should believe was said.
+   */
+  signal?: AbortSignal;
+};
+
+/**
+ * The typed chat without a transport: one body in, events out. The HTTP route
+ * below and the chat WebSocket (transport/ws-chat.ts) are both adapters over
+ * this, so neither can drift from the other about validation, identity, the
+ * prompt or memory (docs/09 step 4.1).
+ */
+export type ChatService = {
+  /** False when GROQ_ENABLED is not true: every request is `chat_disabled`. */
+  readonly enabled: boolean;
+  reply(body: Record<string, unknown>, opts?: ReplyOptions): AsyncGenerator<ChatEvent>;
+};
+
 export type ChatHandler = {
+  service: ChatService;
   /**
    * `POST /api/chat/text` and `POST /api/chat/speak`, for the server's router
    * to mount (transport/http.ts). Chat used to be the router as well: it set
@@ -319,26 +365,18 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
    * memoryless answer rather than an error: chat worked before it could
    * remember, and a person whose phone was never paired should still get one.
    */
-  async function identify(body: Record<string, unknown>): Promise<string | null> {
+  async function identify(credentials: Credentials): Promise<string | null> {
     if (!sharing) return null;
-    const rawUid = body["uid"];
-    const uid =
-      typeof rawUid === "string" && rawUid.trim() !== "" && rawUid.length <= MAX_UID_CHARS
-        ? rawUid.trim()
-        : null;
-    const token =
-      typeof body["device_token"] === "string" && body["device_token"] !== ""
-        ? body["device_token"]
-        : null;
 
     // Under DEV_TRUSTED_UID an absent uid would come back as "anonymous" — one
     // person whose memory every unidentified phone would read and write.
-    if (deps.deviceAuth.mode === "trusted" ? uid === null : token === null) return null;
+    const present =
+      deps.deviceAuth.mode === "trusted"
+        ? credentials.claimedUid !== undefined
+        : credentials.deviceToken !== undefined;
+    if (!present) return null;
 
-    const who = await deps.deviceAuth.admit({
-      ...(uid === null ? {} : { uid }),
-      ...(token === null ? {} : { device_token: token }),
-    });
+    const who = await deps.deviceAuth.admit(credentials);
     if (!who.ok) {
       log("warn", "chat identity not admitted; answering without memory", {
         reason: who.reason,
@@ -388,55 +426,79 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     req: IncomingMessage,
     res: ServerResponse,
     maxBytes: number,
-  ): Promise<{ llm: ChatLlm; body: Record<string, unknown> } | null> {
+  ): Promise<Record<string, unknown> | null> {
+    // Before the body is read, as it always was: a disabled chat answers 503
+    // even to a body it could not have parsed.
     if (!llm) {
-      respond(res, 503, {
-        error: "chat_disabled",
-        message: "Text chat is not configured on this server (GROQ_ENABLED is not true).",
-      });
+      respond(res, HTTP_STATUS.chat_disabled, errorBody("chat_disabled", CHAT_DISABLED));
       return null;
     }
     try {
-      return { llm, body: await readJsonObject(req, maxBytes) };
+      return await readJsonObject(req, maxBytes);
     } catch (err) {
-      respond(res, 400, { error: err instanceof Error ? err.message : "invalid request body" });
+      const message = err instanceof Error ? err.message : "invalid request body";
+      respond(res, HTTP_STATUS.invalid_request, errorBody("invalid_request", message));
       return null;
     }
   }
 
   async function handleSpeak(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const admitted = await admitRequest(req, res, MAX_SPEAK_BODY_BYTES);
-    if (!admitted) return;
+    const body = await admitRequest(req, res, MAX_SPEAK_BODY_BYTES);
+    if (!body) return;
     await speakReply(
       cfg,
       log,
       { tokens: speech, makeTts: deps.makeTts, now, deadlineMs: deps.speakDeadlineMs },
-      admitted.body,
+      body,
       res,
     );
   }
 
+  /** `POST /api/chat/text`: the service, answered once. */
   async function handleText(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const admitted = await admitRequest(req, res, MAX_BODY_BYTES);
-    if (!admitted) return;
-    const { llm, body } = admitted;
+    const body = await admitRequest(req, res, MAX_BODY_BYTES);
+    if (!body) return;
+    // A device token in the standard header counts over one in the body, so
+    // an integration can authenticate the way it would anywhere else.
+    const bearer = bearerToken(req);
+    const credentials = {
+      ...chatCredentials(body),
+      ...(bearer === null ? {} : { deviceToken: bearer }),
+    };
+    for await (const event of reply(body, { credentials })) {
+      if (event.type === "done") {
+        const { type: _done, ...answer } = event;
+        respond(res, 200, answer);
+      } else if (event.type === "error") {
+        respond(res, HTTP_STATUS[event.code], errorBody(event.code, event.message));
+      }
+    }
+  }
+
+  async function* reply(
+    body: Record<string, unknown>,
+    opts: ReplyOptions = {},
+  ): AsyncGenerator<ChatEvent> {
+    if (!llm) {
+      yield { type: "error", code: "chat_disabled", message: CHAT_DISABLED };
+      return;
+    }
     const image = body["image"] === undefined || body["image"] === null ? null : body["image"];
     if (image !== null && typeof image !== "string") {
-      respond(res, 400, { error: "image must be a data: URL string" });
+      yield invalid("image must be a data: URL string");
       return;
     }
     if (image !== null) {
       if (!IMAGE_DATA_URL.test(image)) {
-        respond(res, 400, {
-          error: "image must be a base64 data: URL — png, jpeg, webp or gif",
-        });
+        yield invalid("image must be a base64 data: URL — png, jpeg, webp or gif");
         return;
       }
       if (Buffer.byteLength(image, "utf8") > MAX_IMAGE_BYTES) {
-        respond(res, 413, {
-          error: "image_too_large",
+        yield {
+          type: "error",
+          code: "image_too_large",
           message: "That picture is too large. Try a smaller one.",
-        });
+        };
         return;
       }
     }
@@ -446,11 +508,11 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     // worse app. The text is what becomes optional, not the picture.
     const text = typeof body["message"] === "string" ? body["message"].trim() : "";
     if (text === "" && image === null) {
-      respond(res, 400, { error: "message is required" });
+      yield invalid("message is required");
       return;
     }
 
-    const uid = await identify(body);
+    const uid = await identify(opts.credentials ?? chatCredentials(body));
     const memory = uid === null ? null : await recall(uid);
     const hint = threadHint(body["thread"]);
     const ownSids = memory === null ? [] : threads.sidsOf(memory.uid, hint);
@@ -502,17 +564,26 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     // Covers the connect, the wait for a first word and the stream, as one
     // budget: the person is waiting for all three.
     const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
+    const gone = opts.signal;
     try {
       // The text model cannot see, so an image reroutes the whole request to
       // the vision one. See cfg.groq.visionModel for why there are two.
       for await (const chunk of llm.stream(messages, {
         maxTokens: MAX_REPLY_TOKENS,
-        signal: deadline,
+        signal: gone ? AbortSignal.any([deadline, gone]) : deadline,
         ...(image === null ? {} : { model: cfg.groq.visionModel }),
       })) {
-        if (chunk.type === "text") raw += chunk.text;
+        if (chunk.type !== "text") continue;
+        raw += chunk.text;
+        // Never for a photo: its printed words come after a marker, last, and
+        // are hidden from the person. See ChatDelta in protocol/src/chat.ts.
+        if (opts.stream && image === null && chunk.text !== "") {
+          yield { type: "delta", text: chunk.text };
+        }
       }
     } catch (err) {
+      // The caller hung up. Not a failure of the model, and nobody to tell.
+      if (gone?.aborted && !deadline.aborted) return;
       // Read off the signal rather than the error: an abort surfaces as a
       // DOMException from fetch, or as an error from the body stream,
       // depending on where the request was when time ran out.
@@ -523,17 +594,19 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
         ...(timedOut ? { timed_out: true } : {}),
         image: image !== null,
       });
-      const status = timedOut ? 504 : rateLimited ? 429 : 502;
-      respond(res, status, {
-        error: timedOut ? "timeout" : rateLimited ? "rate_limited" : "upstream_error",
+      yield {
+        type: "error",
+        code: timedOut ? "timeout" : rateLimited ? "rate_limited" : "upstream_error",
         message: timedOut
           ? "That took too long to answer. Please try again."
           : rateLimited
             ? "The chat model is busy — try again in a moment."
             : "Could not reach the chat model. Try again in a moment.",
-      });
+      };
       return;
     }
+    // Finished, but the caller went away first: it was never seen.
+    if (gone?.aborted) return;
 
     // A photo reply carries the printed words after a marker, for later;
     // the person sees what comes before it. What is shown and what is
@@ -543,18 +616,11 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     if (parted.printed !== null && notesKey !== null) {
       photoNotes.put(notesKey, plainText(parted.printed), now());
     }
-    // After the reply is on its way, and only for a reply that exists: an
-    // exchange that failed is not something the voice line should know was
-    // said.
+    // Only for a reply that exists: an exchange that failed is not something
+    // the voice line should know was said. Written just before the reply is
+    // handed over rather than just after, so a consumer that stops reading at
+    // `done` cannot skip it. Nothing here awaits, so the reply is no later.
     const shared = memory?.remembering === true && reply !== "";
-    respond(res, 200, {
-      reply,
-      // A photo's reply is the one somebody may not be able to read: small
-      // print they photographed for exactly that reason. See chat-speech.ts.
-      ...(image !== null && reply !== "" ? { speak: speech.issue(reply, now()) } : {}),
-      ...(shared ? { shared: true } : {}),
-    });
-
     if (memory && shared) {
       const sid = threads.record(memory.uid, hint, {
         user: text,
@@ -570,9 +636,19 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
         ...(image === null ? {} : { image: true as const }),
       });
     }
+
+    yield {
+      type: "done",
+      reply,
+      // A photo's reply is the one somebody may not be able to read: small
+      // print they photographed for exactly that reason. See chat-speech.ts.
+      ...(image !== null && reply !== "" ? { speak: speech.issue(reply, now()) } : {}),
+      ...(shared ? { shared: true as const } : {}),
+    };
   }
 
   return {
+    service: { enabled: llm !== null, reply },
     routes: [
       { method: "POST", path: CHAT_PATH, handler: handleText },
       { method: "POST", path: SPEAK_PATH, handler: handleSpeak },
@@ -607,6 +683,52 @@ function systemPrompt(
       ? recentExchangesBlock(recent.list(memory.uid, { excludeSids: ownSids, now }), timezone)
       : "")
   );
+}
+
+const CHAT_DISABLED = "Text chat is not configured on this server (GROQ_ENABLED is not true).";
+
+/** Each code as the HTTP status the endpoint has always answered with. */
+const HTTP_STATUS: Record<Exclude<ChatErrorCode, "busy">, number> = {
+  invalid_request: 400,
+  image_too_large: 413,
+  chat_disabled: 503,
+  rate_limited: 429,
+  upstream_error: 502,
+  timeout: 504,
+};
+
+/**
+ * The body of a refusal over HTTP, in the shape the endpoint has always used:
+ * a 400 says its sentence in `error`; everything else names a code there and
+ * says the sentence in `message`.
+ */
+function errorBody(code: Exclude<ChatErrorCode, "busy">, message: string): ChatErrorBody {
+  return code === "invalid_request" ? { error: message } : { error: code, message };
+}
+
+function invalid(message: string): ChatEvent {
+  return { type: "error", code: "invalid_request", message };
+}
+
+/**
+ * What a chat body presents, in DeviceAuth's terms: the same two fields a
+ * hello carries, checked. Both transports read a body through this, so a
+ * uid that is too long or blank is no uid on either.
+ */
+export function chatCredentials(body: Record<string, unknown>): Credentials {
+  const rawUid = body["uid"];
+  const uid =
+    typeof rawUid === "string" && rawUid.trim() !== "" && rawUid.length <= MAX_UID_CHARS
+      ? rawUid.trim()
+      : null;
+  const token =
+    typeof body["device_token"] === "string" && body["device_token"] !== ""
+      ? body["device_token"]
+      : null;
+  return {
+    ...(token === null ? {} : { deviceToken: token }),
+    ...(uid === null ? {} : { claimedUid: uid }),
+  };
 }
 
 function threadHint(raw: unknown): string | null {

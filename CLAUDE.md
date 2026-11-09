@@ -58,8 +58,10 @@ backend/   server.ts (boot order) + composition/ (the DI root) + transport/
            (the HTTP router, health checks, and the device gateway with its
            WebSocket adapter)
 frontend/  React + Vite + TS dashboard starter
-mobile/    React + Vite + TS phone UI — Groq text chat, Sarvam voice mode,
-           and a health dashboard over a mock sensor feed
+mobile/    React + Vite + TS phone UI — Groq text chat (POST, or the /chat
+           WebSocket with VITE_CHAT_TRANSPORT=ws), Sarvam voice mode, and a
+           health dashboard over a mock sensor feed. Imports @sp-i/protocol
+           and no other workspace package
 pi/        Python — the real device: mic in/speaker out, onboard sensors
 elderguard-backend/
            Python — telemetry from the band, the anomaly bands, alerts, and

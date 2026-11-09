@@ -40,6 +40,21 @@ export type HttpRoute = { method: HttpMethod; path: string; handler: HttpHandler
  */
 export type CorsPolicy = "*" | readonly string[];
 
+/**
+ * Whether a request from `origin` is one the policy answers.
+ *
+ * No `Origin` header is always allowed: only a browser sends one, and CORS is
+ * a browser's rule. A device, a script or curl was never subject to it.
+ *
+ * SHARED WITH THE CHAT WEBSOCKET, which is the reason it is a function. A
+ * browser applies CORS to `fetch` and not to a WebSocket handshake, so a socket
+ * that did not ask this itself would let any web page do over the socket what
+ * the policy refuses over HTTP.
+ */
+export function originAllowed(cors: CorsPolicy, origin: string | undefined): boolean {
+  return cors === "*" || origin === undefined || cors.includes(origin);
+}
+
 export type HttpRouter = {
   /** Throws on a method and path that is already mounted: a boot error, not a runtime one. */
   mount(routes: readonly HttpRoute[]): void;
@@ -59,7 +74,7 @@ export function createRouter(opts: { cors: CorsPolicy; log: Log }): HttpRouter {
       // somebody else.
       res.setHeader("Vary", "Origin");
       const origin = req.headers.origin;
-      if (origin !== undefined && opts.cors.includes(origin)) {
+      if (origin !== undefined && originAllowed(opts.cors, origin)) {
         res.setHeader("Access-Control-Allow-Origin", origin);
       }
     }
@@ -117,6 +132,19 @@ export function createRouter(opts: { cors: CorsPolicy; log: Log }): HttpRouter {
 export function respond(res: ServerResponse, status: number, body: Record<string, unknown>): void {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
+}
+
+/**
+ * The token in `Authorization: Bearer <token>`, or null for no header, another
+ * scheme, or a header that is not one token.
+ *
+ * Not in CORS's Allow-Headers: no browser client sends it today, and a browser
+ * that wanted to would need that header added first.
+ */
+export function bearerToken(req: IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  const match = header === undefined ? null : /^Bearer\s+(\S+)\s*$/i.exec(header);
+  return match?.[1] ?? null;
 }
 
 /** The whole body as text, refused once it passes `maxBytes`. */

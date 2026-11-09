@@ -126,6 +126,20 @@ describe("device transport", () => {
     }
   });
 
+  it("serves the typed chat on /chat rather than opening a device session there", async () => {
+    // GROQ is off in this suite, so the answer is chat_disabled: what matters
+    // is that /chat reached the chat service and not the device gateway.
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/chat`);
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    const answer = await new Promise<Record<string, unknown>>((resolve) => {
+      ws.on("message", (d) => resolve(JSON.parse(d.toString()) as Record<string, unknown>));
+      ws.send(JSON.stringify({ type: "chat", id: "m-1", message: "hello" }));
+    });
+    assert.equal(answer["type"], "error");
+    assert.equal(answer["code"], "chat_disabled");
+    ws.close();
+  });
+
   it("answers liveness and readiness on the same port, saying nothing about anybody", async () => {
     const live = await fetch(`http://127.0.0.1:${PORT}/healthz`);
     assert.equal(live.status, 200);

@@ -4,11 +4,12 @@ Audited 2026-11-09 on `restructure-v2` (uncommitted working tree). The goal
 was: any component reachable over an HTTP API or a WebSocket without
 rewriting it, while keeping the design modular.
 
-**Status, 2026-11-09:** Phases 0–3 are done and uncommitted on top of
-checkpoint `b27b5b3`. F2, F3, F5, F8, F10 and F13 are fixed. F1 is fixed for
-the server, the Pi and every protocol comment; the two browser clients still
-hand-roll their sockets until Phase 7. F9 is partly fixed (see 2.2). Next is
-Phase 4, the chat WebSocket.
+**Status, 2026-11-09:** Phases 0–3 are committed (`4c7f923`) and Phase 4 is
+done on top of it. F2, F3, F5, F7, F8, F10 and F13 are fixed. F1 is fixed for
+the server, the Pi and every protocol comment; the browser clients still
+hand-roll their device sockets until Phase 7, though mobile's chat socket is
+typed by the protocol. F9 is partly fixed (see 2.2). 5.1 is done (uncommitted,
+with Phase 4); 5.2 was dropped by decision, so F4 stands. Next is Phase 6.
 
 ## 1. Verdict
 
@@ -163,19 +164,28 @@ instead of an unhandled rejection that would end the process; and
 | 3.4 | `backend/src/transport/device-gateway.ts`: `createDeviceGateway(...).attach(conn)`, where `conn` is `{ sendAudio, sendControl, close, isOpen }` and the result is `{ audio, text, closed }`. Admission, session building, the registry and the dispatch moved here from `server.ts` with their comments (F2). | `backend/test/device-gateway.test.ts` (8), no socket |
 | 3.5 | `backend/src/transport/ws-device.ts` (the `ws` adapter) and `transport/upgrade.ts` (upgrade routing by path). `/device` names the device socket, and every unclaimed path is still it, so existing clients on `/` work unchanged. `server.ts` is 385 lines, down from 489. | `server.test.ts`: `/device`, `/` and `/anything?x=1` all open a session |
 
-### Phase 4 — Chat as a service, then a second transport for it (M)
+### Phase 4 — Chat as a service, then a second transport for it (M) — **done 2026-11-09**
+
+Boot logs unchanged from Phase 3. The POST's responses are byte-identical:
+`chat.test.ts` and `chat-speech.test.ts` pass with no assertion changed, and
+a new test compares the socket's `done` with the POST's 200 for the same
+request.
 
 | Step | Change | Check |
 |---|---|---|
-| 4.1 | Extract `ai/src/chat/service.ts`: `ChatService.reply(req, principal) → AsyncIterable<ChatEvent>`, where `ChatEvent` is `delta \| done { reply, speak?, shared? } \| error { code }`. `ChatThreads`, `PhotoNotes`, `SpeechTokens` and the prompts move with it, **with their measurement comments verbatim**. Identity becomes a port, so `ai/` still never imports `backend/` (F7). | new service unit tests |
-| 4.2 | The HTTP adapter collects events into today's JSON body, so responses are unchanged byte for byte. | `chat.test.ts` unchanged and green |
-| 4.3 | ⚑ A chat WebSocket on upgrade path `/chat` (decided: WebSocket, not SSE), carrying the same service and the same events. Client → server `{ type: "chat", id, message, history?, image?, thread? }`; server → client `delta` / `done` / `error`, each tagged with `id`, typed in `@sp-i/protocol`. The mobile app can opt in behind a flag. This proves one component can serve two transports with no logic copied between them. | adapter test with an in-memory socket |
+| 4.1 | `ChatService` (`enabled`, `reply(body, { stream, signal })` → `delta` / `done` / `error` events), built by `buildChatHandler` and exposed as `handler.service`. **It stays in `backend/src/composition/chat.ts`** rather than moving to `ai/src/chat/`: it depends on `DeviceAuth` and on chat-photo/chat-speech beside it, and moving them is a pure relocation with no design in it. Do it as its own commit. Memory is now written just before `done` is handed over rather than just after it, so a consumer that stops reading cannot skip it. A caller that hangs up abandons the model call, and nothing is remembered (F7). | new socket tests; HTTP tests unchanged |
+| 4.2 | `POST /api/chat/text` is an adapter: it collects `done` or `error` into the same status and body as before. `@sp-i/protocol/chat.ts` types the request, the HTTP answer, the socket frames and the error codes, with fixtures. | `protocol/test/chat.test.ts` |
+| 4.3 | ⚑ `WS /chat` (`backend/src/transport/ws-chat.ts`): `{ type: "chat", id, ...fields }` in; provisional `delta`s (never for a photo), then one `done` or `error`, each tagged with `id`. One request at a time per socket (`busy` otherwise). Frames are capped at the POST's 6 MB, and the handshake checks `Origin` against `CORS_ALLOWED_ORIGINS`, because a browser does not apply CORS to sockets. Mobile opts in with `VITE_CHAT_TRANSPORT=ws` (`mobile/src/chatSocket.ts`, same request body as the POST via `chatRequestFields`); the pending bubble shows the text as it streams. The default is still the POST. | `backend/test/chat-ws.test.ts` (10), `server.test.ts`, mobile typecheck and build |
 
-### Phase 5 — Identity that isn't a hello (M)
+### Phase 5 — Identity that isn't a hello (M) — **5.1 done 2026-11-09**
+
+Boot logs unchanged. Two operator-visible changes: a refusal for a missing
+token now logs `no device_token presented` (it said `in hello`, which chat
+never was), and the POST also accepts `Authorization: Bearer <device token>`.
 
 | Step | Change | Check |
 |---|---|---|
-| 5.1 | A `Credential` union, `{ kind: "device", token } \| { kind: "user", token } \| { kind: "claimed", uid }`, and `Auth.admit(cred) → Admission`. Adapters extract it: a WS hello gives device or claimed; HTTP gives `Authorization: Bearer`, then the body. The made-up hello in `chat.ts:332` goes away. Behaviour is identical. | `device-auth.test.ts` unchanged and green |
+| 5.1 | `Credentials` (`{ deviceToken?, claimedUid? }`) in `composition/device-auth.ts`, and `DeviceAuth.admit(credentials)`. Not a union of kinds, as first planned: a Pi presents both a token and its `--uid`, and the MODE decides which counts, so the type says what was presented and never which one to believe. There is no `user` kind, since 5.2 was dropped; a new credential is a new field plus the mode that checks it. Transports extract: `credentialsOf(hello)` in the gateway, `chatCredentials(body)` for both chat transports, and `Authorization: Bearer` on the POST, which wins over the body. Nothing reads a raw hello any more. One tightening: under DEV_TRUSTED_UID a non-string uid is now `anonymous` rather than stringified. | `device-auth.test.ts` (inputs reshaped, assertions unchanged, plus 5 new), 2 new Bearer tests in `chat.test.ts` |
 | 5.2 | **Not built: phones do not log in** (decided 2026-11-09). The mobile app keeps sending a claimed uid, so F4 stands: under `DEVICE_TOKEN_SECRET`, mobile voice is refused and chat has no memory, exactly as today. 5.1's `Credential` union is where a phone credential would plug in later without touching any adapter. | — |
 
 ### Phase 6 — Capabilities expose APIs and events (M)

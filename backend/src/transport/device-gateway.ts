@@ -25,7 +25,7 @@ import { parseDeviceMessage, type Hello, type ServerToDevice } from "@sp-i/proto
 import type { Log } from "@sp-i/shared/domain/log.ts";
 import { Session, type SessionDeps } from "@sp-i/ai/orchestrator/session.ts";
 import type { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
-import type { DeviceAuth } from "../composition/device-auth.ts";
+import type { Credentials, DeviceAuth } from "../composition/device-auth.ts";
 
 /** What a transport must offer for a device on it. */
 export type DeviceConnection = {
@@ -74,6 +74,17 @@ export type DeviceGateway = {
   attach(conn: DeviceConnection): DeviceEndpoint;
 };
 
+/**
+ * What a hello presents, in DeviceAuth's terms. Both, when both are there:
+ * which one counts is the server's mode, never the device's choice.
+ */
+export function credentialsOf(hello: Hello): Credentials {
+  return {
+    ...(hello.device_token === undefined ? {} : { deviceToken: hello.device_token }),
+    ...(hello.uid === undefined ? {} : { claimedUid: hello.uid }),
+  };
+}
+
 export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
   const { log, deviceAuth, sessions } = deps;
 
@@ -90,11 +101,8 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
       // safety service first. Audio and control frames that arrive meanwhile
       // meet a null session and are dropped, as they always were before a
       // hello.
-      //
-      // `raw` is what DeviceAuth reads, unchanged, until it takes a credential
-      // instead of a hello (docs/09 step 5.1). Everything else reads `hello`.
-      const admit = async (raw: Record<string, unknown>, hello: Hello): Promise<void> => {
-        const who = await deviceAuth.admit(raw);
+      const admit = async (hello: Hello): Promise<void> => {
+        const who = await deviceAuth.admit(credentialsOf(hello));
         // The device hung up while we were asking about it.
         if (!conn.isOpen()) return;
 
@@ -198,8 +206,7 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
             case "hello":
               if (helloSeen) return;
               helloSeen = true;
-              // Parsed means `raw` was an object, which is what DeviceAuth reads.
-              void admit(raw as Record<string, unknown>, msg).catch((err: unknown) => {
+              void admit(msg).catch((err: unknown) => {
                 // `admit` itself never rejects; this is building the session
                 // failing, which used to be a synchronous throw out of the
                 // message handler.

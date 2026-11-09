@@ -1,0 +1,16 @@
+{
+  "type": "chat",
+  "id": "m-1",
+  "message": "What day is it today?",
+  "thread": "5f0c2b9e-7a41-4c8e-9d1a-2b3c4d5e6f70",
+  "history": [
+    {
+      "role": "user",
+      "content": "Hello"
+    },
+    {
+      "role": "assistant",
+      "content": "Hello! How are you today?"
+    }
+  ]
+}

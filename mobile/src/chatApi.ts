@@ -11,6 +11,7 @@
  * conversation, so it can close it into an episode like a finished call.
  */
 
+import type { ChatRequestFields } from "@sp-i/protocol/chat.ts";
 import { userId } from "./identity";
 
 export type ChatRole = "user" | "assistant";
@@ -42,10 +43,10 @@ export const BASE: string =
  * first. This is for when nothing does — a phone that lost its connection
  * part way through, which would otherwise leave "…" on screen indefinitely.
  */
-const REQUEST_TIMEOUT_MS = 60_000;
+export const REQUEST_TIMEOUT_MS = 60_000;
 
 /** What a person is told when either deadline runs out. */
-const TOO_SLOW = "That took too long to answer. Please try again.";
+export const TOO_SLOW = "That took too long to answer. Please try again.";
 
 export class ChatApiError extends Error {
   readonly status: number;
@@ -65,6 +66,26 @@ export class ChatApiError extends Error {
   }
 }
 
+/**
+ * What one message sends, on either transport: the POST below, or the chat
+ * socket (chatSocket.ts). Built in one place so the two cannot drift.
+ */
+export function chatRequestFields(
+  message: string,
+  history: ChatTurn[],
+  thread: string,
+  image?: string,
+): ChatRequestFields {
+  return {
+    message,
+    uid: userId(),
+    thread,
+    // Strings only. A past turn's picture stays on this device.
+    history: history.map((t) => ({ role: t.role, content: t.content })),
+    ...(image ? { image } : {}),
+  };
+}
+
 export async function sendChatMessage(
   message: string,
   history: ChatTurn[],
@@ -78,14 +99,7 @@ export async function sendChatMessage(
       method: "POST",
       signal,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        message,
-        uid: userId(),
-        thread,
-        // Strings only. A past turn's picture stays on this device.
-        history: history.map((t) => ({ role: t.role, content: t.content })),
-        ...(image ? { image } : {}),
-      }),
+      body: JSON.stringify(chatRequestFields(message, history, thread, image)),
     });
   } catch {
     if (signal.aborted) throw new ChatApiError(0, TOO_SLOW);

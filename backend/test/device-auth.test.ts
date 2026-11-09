@@ -12,7 +12,16 @@ import { describe, it } from "node:test";
 
 import { loadConfig, type Config } from "@sp-i/shared/config/env.ts";
 import type { DeviceDirectory, DeviceOwner } from "@sp-i/ai/providers/elderguard.ts";
-import { buildDeviceAuth, verifiedDeviceAuth } from "../src/composition/device-auth.ts";
+import type { IncomingMessage } from "node:http";
+import { parseDeviceMessage } from "@sp-i/protocol/device.ts";
+import { chatCredentials } from "../src/composition/chat.ts";
+import {
+  buildDeviceAuth,
+  trustedDeviceAuth,
+  verifiedDeviceAuth,
+} from "../src/composition/device-auth.ts";
+import { credentialsOf } from "../src/transport/device-gateway.ts";
+import { bearerToken } from "../src/transport/http.ts";
 
 const SECRET = "device-auth-test-secret-32-characters!";
 const NOW = 1_800_000_000;
@@ -116,8 +125,8 @@ describe("verifiedDeviceAuth.admit", () => {
   it("admits a good token as whoever the safety service says owns the device", async () => {
     const dir = owned();
     const who = await auth(dir).admit({
-      device_token: mint({ sub: "dev-1", type: "device", exp: NOW + 60 }),
-      uid: "a-claim-nobody-checks",
+      deviceToken: mint({ sub: "dev-1", type: "device", exp: NOW + 60 }),
+      claimedUid: "a-claim-nobody-checks",
     });
     assert.deepEqual(who, { ok: true, uid: "owner-uid", deviceId: "dev-1" });
     assert.deepEqual(dir.asked, ["dev-1"]);
@@ -125,15 +134,17 @@ describe("verifiedDeviceAuth.admit", () => {
 
   it("never asks the safety service about a token it could refuse on its own", async () => {
     const dir = owned();
-    for (const hello of [
+    // A token that is not a string never gets this far: the transports pass
+    // strings only (see the credentials tests below).
+    for (const presented of [
       {},
-      { device_token: 42 },
-      { device_token: "" },
-      { device_token: "not.a.token" },
-      { device_token: mint({ sub: "dev-1", type: "device", exp: NOW - 1 }) },
-      { device_token: mint({ sub: "dev-1", type: "user", exp: NOW + 60 }) },
+      { claimedUid: "only-a-claim" },
+      { deviceToken: "" },
+      { deviceToken: "not.a.token" },
+      { deviceToken: mint({ sub: "dev-1", type: "device", exp: NOW - 1 }) },
+      { deviceToken: mint({ sub: "dev-1", type: "user", exp: NOW + 60 }) },
     ]) {
-      const who = await auth(dir).admit(hello);
+      const who = await auth(dir).admit(presented);
       assert.equal(who.ok, false);
       assert.equal(!who.ok && who.reason, "unauthorized");
     }
@@ -143,7 +154,7 @@ describe("verifiedDeviceAuth.admit", () => {
   it("refuses a device the safety service will not vouch for, and keeps its words", async () => {
     const dir = directory(() => ({ found: false, detail: "Device is revoked" }));
     const who = await auth(dir).admit({
-      device_token: mint({ sub: "dev-1", type: "device", exp: NOW + 60 }),
+      deviceToken: mint({ sub: "dev-1", type: "device", exp: NOW + 60 }),
     });
     assert.deepEqual(who, {
       ok: false,
@@ -155,9 +166,59 @@ describe("verifiedDeviceAuth.admit", () => {
   it("fails closed, as a different reason, when the safety service cannot answer", async () => {
     const dir = directory(() => new Error("safety service returned HTTP 503"));
     const who = await auth(dir).admit({
-      device_token: mint({ sub: "dev-1", type: "device", exp: NOW + 60 }),
+      deviceToken: mint({ sub: "dev-1", type: "device", exp: NOW + 60 }),
     });
     assert.equal(who.ok, false);
     assert.equal(!who.ok && who.reason, "auth_unavailable");
+  });
+});
+
+describe("credentials, whatever carried them", () => {
+  it("takes both from a hello, and leaves which one counts to the mode", () => {
+    const parsed = parseDeviceMessage({ type: "hello", device_token: "t", uid: "u" });
+    assert.ok(parsed.ok && parsed.message.type === "hello");
+    assert.deepEqual(credentialsOf(parsed.message), { deviceToken: "t", claimedUid: "u" });
+  });
+
+  it("never passes on a token that is not a string", () => {
+    const parsed = parseDeviceMessage({ type: "hello", device_token: 42, uid: "u" });
+    assert.ok(parsed.ok && parsed.message.type === "hello");
+    assert.deepEqual(credentialsOf(parsed.message), { claimedUid: "u" });
+  });
+
+  it("reads a chat body the way it always did: a trimmed uid, a non-empty token", () => {
+    assert.deepEqual(chatCredentials({ uid: "  u-1 ", device_token: "t" }), {
+      deviceToken: "t",
+      claimedUid: "u-1",
+    });
+    for (const body of [
+      { uid: "   " },
+      { uid: "x".repeat(129) },
+      { uid: 7 },
+      { device_token: "" },
+      { device_token: 7 },
+    ]) {
+      assert.deepEqual(chatCredentials(body), {}, JSON.stringify(body));
+    }
+  });
+
+  it("under DEV_TRUSTED_UID believes the claim, ignores any token, and says anonymous for none", async () => {
+    const auth = trustedDeviceAuth();
+    assert.deepEqual(await auth.admit({ claimedUid: "u-1", deviceToken: "ignored" }), {
+      ok: true,
+      uid: "u-1",
+      deviceId: null,
+    });
+    assert.deepEqual(await auth.admit({}), { ok: true, uid: "anonymous", deviceId: null });
+  });
+
+  it("reads a Bearer token and nothing that only looks like one", () => {
+    const req = (authorization?: string) =>
+      ({ headers: authorization === undefined ? {} : { authorization } }) as IncomingMessage;
+    assert.equal(bearerToken(req("Bearer abc.def")), "abc.def");
+    assert.equal(bearerToken(req("bearer abc")), "abc");
+    for (const header of [undefined, "Basic abc", "Bearer", "Bearer a b", "abc"]) {
+      assert.equal(bearerToken(req(header)), null, String(header));
+    }
   });
 });

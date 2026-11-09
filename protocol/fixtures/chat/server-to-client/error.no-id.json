@@ -1,0 +1,6 @@
+{
+  "type": "error",
+  "id": null,
+  "code": "invalid_request",
+  "message": "id is required: 1 to 64 letters, digits, - or _"
+}

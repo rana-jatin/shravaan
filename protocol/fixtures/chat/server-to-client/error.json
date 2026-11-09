@@ -1,0 +1,6 @@
+{
+  "type": "error",
+  "id": "m-3",
+  "code": "rate_limited",
+  "message": "The chat model is busy — try again in a moment."
+}

@@ -71,7 +71,7 @@ import { pendingNativeReview } from "@sp-i/ai/copy/refusals.ts";
 import { pendingCopyReview } from "@sp-i/ai/copy/fillers.ts";
 import { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
 import { HoldingAudio } from "@sp-i/ai/audio/holding-audio.ts";
-import { buildChatHandler, type ChatLlm } from "./composition/chat.ts";
+import { buildChatHandler, MAX_BODY_BYTES, type ChatLlm } from "./composition/chat.ts";
 import { buildDeviceAuth } from "./composition/device-auth.ts";
 import { buildMemory } from "./composition/memory.ts";
 import { buildEscalationStore, startEscalationRunner } from "./composition/escalation.ts";
@@ -80,8 +80,9 @@ import { CAPABILITIES, externalSummary, registerCapabilities } from "./compositi
 import type { Log } from "./composition/types.ts";
 import { createDeviceGateway } from "./transport/device-gateway.ts";
 import { healthRoutes } from "./transport/health.ts";
-import { createRouter } from "./transport/http.ts";
+import { createRouter, originAllowed } from "./transport/http.ts";
 import { routeUpgrades } from "./transport/upgrade.ts";
+import { attachWebSocketChat } from "./transport/ws-chat.ts";
 import { attachWebSocketDevice } from "./transport/ws-device.ts";
 
 function stdoutLog(level: string, msg: string, extra: Record<string, unknown> = {}): void {
@@ -315,9 +316,27 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   });
   const wss = new WebSocketServer({ noServer: true });
   wss.on("connection", (ws: WebSocket) => attachWebSocketDevice(ws, devices, log));
-  // `/device` names it, and every path nobody else claims is it too: that is
-  // where every existing client connects. See transport/upgrade.ts.
-  routeUpgrades(httpServer, { "/device": wss }, wss);
+  // The typed chat again, on a socket, so a reply can be shown while it is
+  // written (docs/09 step 4.3). The same service as the POST, so the two
+  // cannot disagree. Frames are capped at the POST's body limit: `ws` would
+  // otherwise take 100 MiB. Origins are checked here because a browser does
+  // not apply CORS to a WebSocket.
+  const chatWss = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY_BYTES });
+  chatWss.on("connection", (ws: WebSocket) => attachWebSocketChat(ws, chat.service, log));
+
+  // `/device` names the device socket, and every path nobody else claims is it
+  // too: that is where every existing client connects. See transport/upgrade.ts.
+  routeUpgrades(
+    httpServer,
+    {
+      "/device": { wss },
+      "/chat": {
+        wss: chatWss,
+        admit: (req) => originAllowed(cfg.corsOrigins, req.headers.origin),
+      },
+    },
+    { wss },
+  );
 
   httpServer.listen(cfg.port);
   log("info", "listening", {
@@ -365,6 +384,10 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
       // only escapes because it force-exits on a timer.
       void store.close().catch(() => {});
       wss.close();
+      // A chat reply still being written when the process stops is abandoned,
+      // and so not remembered: nobody saw it.
+      for (const client of chatWss.clients) client.terminate();
+      chatWss.close();
       // wss takes its upgrades from httpServer rather than opening its own
       // listener, so closing it does not free the port — that is this call's job.
       httpServer.close();

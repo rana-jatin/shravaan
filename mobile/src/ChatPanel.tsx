@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChatApiError, sendChatMessage, type ChatTurn } from "./chatApi";
+import { CHAT_OVER_SOCKET, sendChatOverSocket } from "./chatSocket";
 import { fileToDataUrl, ImageInputError } from "./imageInput";
 import { markPhotoNoticeSeen, PHOTO_NOTICE, photoNoticeSeen } from "./photoNotice";
 import { SpeakButton } from "./SpeakButton";
@@ -23,6 +24,12 @@ import { SpeakButton } from "./SpeakButton";
  * same picture again is where they give up.
  */
 
+/**
+ * The POST, or the chat socket when this build was made with
+ * VITE_CHAT_TRANSPORT=ws. Same arguments, same answer; only the socket streams.
+ */
+const send: typeof sendChatOverSocket = CHAT_OVER_SOCKET ? sendChatOverSocket : sendChatMessage;
+
 /** One send, kept whole so a retry repeats it exactly. */
 type Outgoing = { text: string; image: string | null; history: ChatTurn[] };
 
@@ -33,6 +40,8 @@ export function ChatPanel() {
   const [pending, setPending] = useState<string | null>(null);
   const [sending, setSending] = useState<Outgoing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The reply so far, while the socket streams it. Provisional: see chatSocket.ts. */
+  const [streamed, setStreamed] = useState<string | null>(null);
   const [failed, setFailed] = useState<Outgoing | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -66,12 +75,14 @@ export function ChatPanel() {
     setSending(out);
     setError(null);
     setFailed(null);
+    setStreamed(null);
     try {
-      const { reply, speak } = await sendChatMessage(
+      const { reply, speak } = await send(
         out.text,
         out.history,
         thread,
         out.image ?? undefined,
+        setStreamed,
       );
       setMessages((cur) => [
         ...cur,
@@ -83,6 +94,7 @@ export function ChatPanel() {
       if (err instanceof ChatApiError && err.retryable) setFailed(out);
     } finally {
       setSending(null);
+      setStreamed(null);
     }
   }
 
@@ -134,7 +146,7 @@ export function ChatPanel() {
             role="assistant"
             // A photo takes longer than text, and "…" alone for ten seconds
             // reads as nothing happening.
-            text={sending.image ? "Looking at your picture…" : "…"}
+            text={streamed ?? (sending.image ? "Looking at your picture…" : "…")}
             pending
           />
         )}

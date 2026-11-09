@@ -54,10 +54,42 @@ export type Admission =
       detail: string;
     };
 
+/**
+ * What a caller presented to say who it is, whatever carried it.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * `admit` USED TO TAKE A HELLO: the raw JSON of the device socket's first
+ * frame, read by key. Chat made up a hello-shaped object to call it, and any
+ * new way in (a header, another socket) would have had to do the same, or
+ * teach this file its own wire format. Now each transport says what it was
+ * shown, in these terms, and this file never sees a wire format at all
+ * (docs/09 step 5.1):
+ *
+ *   device socket   `hello.device_token`, `hello.uid`  (transport/device-gateway.ts)
+ *   chat, either    the body's `device_token` and `uid`  (composition/chat.ts)
+ *   chat POST       `Authorization: Bearer <device token>`, over the body's
+ *
+ * A CALLER MAY PRESENT SEVERAL, AND THE MODE DECIDES WHICH COUNTS. A Pi sends
+ * both a token and its `--uid`. Under DEV_TRUSTED_UID only the uid counts;
+ * otherwise only the token does, and the uid is a claim nobody checks. That is
+ * the "no half-open mode" rule from the header of this file, kept: a client
+ * never gets to choose which of its credentials is believed.
+ *
+ * A NEW KIND OF CREDENTIAL IS A NEW FIELD HERE and the mode that verifies it.
+ * The transports already pass along whatever they were shown.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export type Credentials = {
+  /** Issued by the safety service at pairing. What a verified server checks. */
+  deviceToken?: string;
+  /** Who the caller says it is. Believed only under DEV_TRUSTED_UID. */
+  claimedUid?: string;
+};
+
 export type DeviceAuth = {
   readonly mode: "verified" | "trusted";
   /** Never rejects: every failure is an `Admission` with `ok: false`. */
-  admit(hello: Record<string, unknown>): Promise<Admission>;
+  admit(credentials: Credentials): Promise<Admission>;
 };
 
 /**
@@ -66,13 +98,19 @@ export type DeviceAuth = {
  */
 const MIN_SECRET_LENGTH = 32;
 
-/** DEV_TRUSTED_UID: the hello's own word, exactly as before this file existed. */
+/**
+ * DEV_TRUSTED_UID: the caller's own word, as before this file existed.
+ *
+ * A uid that is not a string is now no uid at all ("anonymous") where it used
+ * to be stringified, because the transports only pass strings on. That is a
+ * malformed hello on a development server, and nothing sends one.
+ */
 export function trustedDeviceAuth(): DeviceAuth {
   return {
     mode: "trusted",
-    admit: async (hello) => ({
+    admit: async (credentials) => ({
       ok: true,
-      uid: String(hello["uid"] ?? "anonymous"),
+      uid: credentials.claimedUid ?? "anonymous",
       deviceId: null,
     }),
   };
@@ -87,10 +125,10 @@ export function verifiedDeviceAuth(opts: {
   const now = opts.now ?? (() => Date.now() / 1000);
   return {
     mode: "verified",
-    async admit(hello) {
-      const token = hello["device_token"];
-      if (typeof token !== "string" || token === "") {
-        return refuse("unauthorized", "no device_token in hello");
+    async admit(credentials) {
+      const token = credentials.deviceToken;
+      if (token === undefined || token === "") {
+        return refuse("unauthorized", "no device_token presented");
       }
 
       const check = verifyDeviceToken(token, opts.secret, now());

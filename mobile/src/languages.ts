@@ -3,9 +3,10 @@
  * them.
  *
  * DUPLICATED FROM `shared/src/config/languages.json` (and from
- * `frontend/src/languages.ts`), NOT IMPORTED — same standing rule as
- * `frontend/`: this package talks to `backend` only over the device WebSocket
- * protocol and reaches into no other package's module graph.
+ * `frontend/src/languages.ts`), NOT IMPORTED. This package talks to `backend`
+ * only over the wire, and the one workspace package it imports is
+ * `@sp-i/protocol`, which imports nothing. `shared` reads `process.env` and is
+ * not safe in a browser.
  *
  * If the speakable set ever changes, this is one of the places — now two —
  * that has to be told. The list itself is short and changes roughly never,
