@@ -45,6 +45,8 @@ export function SpO2DetailScreen({ feed, onBack }: { feed: SensorFeed; onBack: (
   const now = useNow(30_000);
 
   const bucket = feed.snapshot ? Math.floor(feed.snapshot.timestamp / 60_000) : 0;
+  // Recomputed once a minute: the service's answer changes with the clock, which the rule cannot see.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const series = useMemo(() => feed.service.series("spo2", range), [feed.service, range, bucket]);
 
   const current = feed.snapshot?.spo2 ?? null;

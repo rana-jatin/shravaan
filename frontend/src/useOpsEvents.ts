@@ -4,7 +4,7 @@ import {
   type EventsServerMessage,
   type EventsSubscribe,
 } from "@sp-i/protocol/events.ts";
-import { applyOpsFrame, EMPTY_OPS, type OpsState } from "./opsState";
+import { applyOpsFrame, EMPTY_OPS, type OpsState } from "@sp-i/web-client/ops.ts";
 
 /**
  * The ops event stream, `/events` on the voice server (protocol/src/events.ts).

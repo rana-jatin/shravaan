@@ -33,6 +33,9 @@ export function SleepDetailScreen({ feed, onBack }: { feed: SensorFeed; onBack: 
   const { colors } = useTheme();
   const nights = useMemo(
     () => feed.service.sleepNights(7),
+    // Again when sleep comes or goes from the feed: the service's answer
+    // depends on it, which the rule cannot see.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [feed.service, feed.availability.sleep],
   );
   const night = nights[0] ?? null;

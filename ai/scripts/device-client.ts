@@ -46,6 +46,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { applyGain, rampPerSample, rms } from "../src/audio/gain.ts";
 import { WebSocket } from "ws";
+import type { ServerToDevice } from "@sp-i/protocol/device.ts";
 
 type Args = {
   url: string;
@@ -1126,7 +1127,11 @@ async function main(): Promise<void> {
       log("server sent a non-JSON control frame");
       return;
     }
-    switch (msg["type"]) {
+    // Typed as the protocol's server messages so the `default` below is a
+    // compile-time check that every one of them has a case: this client
+    // handles all eleven (docs/09 step 7.3).
+    const type = msg["type"] as ServerToDevice["type"];
+    switch (type) {
       case "clear_audio":
         // Speech only. A barge-in interrupts the REPLY, not the music — the
         // user talking over a song is not asking for the song to stop, and the
@@ -1219,8 +1224,13 @@ async function main(): Promise<void> {
         media.stop("session_closed");
         shutdown("session_closed");
         break;
-      default:
-        log("unhandled control message", { type: msg["type"] });
+      default: {
+        // `never` while every server message has a case above; a protocol
+        // message added without one fails the typecheck here. At runtime this
+        // is a type the protocol does not have yet.
+        const unhandled: never = type;
+        log("unhandled control message", { type: unhandled });
+      }
     }
   });
 

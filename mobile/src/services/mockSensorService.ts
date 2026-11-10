@@ -506,6 +506,7 @@ export class MockSensorService implements SensorService {
   #tick = 0;
   #scenario: Scenario = { status: "connected", temperature: true, sleep: true };
   #state: SensorState = {
+    source: "band",
     status: "syncing",
     lastSyncedAt: null,
     snapshot: null,
@@ -814,6 +815,7 @@ export class MockSensorService implements SensorService {
             : this.#state.lastSyncedAt;
 
     this.#state = {
+      source: "band",
       status,
       lastSyncedAt,
       snapshot,
@@ -839,13 +841,14 @@ export class MockSensorService implements SensorService {
    */
   #anomalyFor(snapshot: SensorSnapshot): Anomaly | null {
     const recent = this.#recentAverage("heartRate");
-    if (recent === null || snapshot.heartRate < recent + 12) return null;
+    const now = snapshot.heartRate;
+    if (recent === null || now === null || now < recent + 12) return null;
     return {
       metric: "heartRate",
-      value: snapshot.heartRate,
+      value: now,
       unit: "bpm",
       headline: "Higher than your recent average",
-      detail: `Now ${snapshot.heartRate} bpm · your recent average is ${Math.round(recent)} bpm`,
+      detail: `Now ${now} bpm · your recent average is ${Math.round(recent)} bpm`,
     };
   }
 

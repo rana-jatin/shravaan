@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { describeEvent, short } from "./opsState";
+import { describeEvent, short } from "@sp-i/web-client/ops.ts";
 import { useOpsEvents } from "./useOpsEvents";
 
 const DEFAULT_URL = "ws://localhost:8080/events";

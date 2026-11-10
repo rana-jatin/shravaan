@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ChatApiError, sendChatMessage, type ChatReply } from "./chatApi";
+import { SPEAKABLE_LANGUAGES } from "@sp-i/web-client/languages.ts";
+import { ChatApiError, sendChatMessage, WS_BASE, type ChatReply } from "./backend";
 import { fileToDataUrl, ImageInputError } from "./imageInput";
-import { SPEAKABLE_LANGUAGES } from "./languages";
 import { markPhotoNoticeSeen, PHOTO_NOTICE, photoNoticeSeen } from "./photoNotice";
 import { SpeakButton } from "./SpeakButton";
 import { useDeviceSocket } from "./useDeviceSocket";
-
-const WS_BASE: string =
-  (import.meta.env["VITE_BACKEND_WS_BASE"] as string | undefined) ?? "ws://localhost:8080";
 
 const STATUS_LABEL: Record<string, string> = {
   idle: "Connecting…",

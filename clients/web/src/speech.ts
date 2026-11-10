@@ -7,25 +7,55 @@
  * voice socket carries — and says the rate in `X-Sample-Rate`.
  */
 
-import { BASE, ChatApiError } from "./chatApi";
-import type { PcmPlayer } from "./pcmAudio";
+import { ChatApiError, type ChatConfig } from "./chat.ts";
+
+/** What a reading plays into: `PcmPlayer`, or a test's recorder. */
+export type SpeechOut = {
+  write(pcm: ArrayBuffer): void;
+  sampleRate: number;
+};
+
+/**
+ * Whole 16-bit samples out of chunks cut anywhere. A network chunk can end
+ * half way through a sample; the odd byte is carried to the next chunk rather
+ * than handed to a player that cannot read it.
+ */
+export class EvenBytes {
+  #carry: Uint8Array | null = null;
+
+  /** The whole samples available after `chunk`, or null if there are none yet. */
+  push(chunk: Uint8Array): ArrayBuffer | null {
+    let bytes = chunk;
+    if (this.#carry) {
+      bytes = new Uint8Array(this.#carry.length + chunk.length);
+      bytes.set(this.#carry);
+      bytes.set(chunk, this.#carry.length);
+      this.#carry = null;
+    }
+    const whole = bytes.length - (bytes.length % 2);
+    if (whole < bytes.length) this.#carry = bytes.slice(whole);
+    return whole === 0 ? null : bytes.slice(0, whole).buffer;
+  }
+}
 
 /**
  * Stream one reading into `player`. Resolves when the last byte has been
- * handed to it — not when it has been heard; `player.remainingMs()` says
+ * handed to it — not when it has been heard; `PcmPlayer.remainingMs()` says
  * that. Rejects with a ChatApiError whose message can be shown as it is.
  * `onAudio` is called once, when the first sound is handed over.
  */
 export async function readAloud(
+  config: Pick<ChatConfig, "httpBase" | "fetch">,
   text: string,
   token: string,
-  player: PcmPlayer,
+  player: SpeechOut,
   signal: AbortSignal,
   onAudio?: () => void,
 ): Promise<void> {
+  const base = config.httpBase;
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api/chat/speak`, {
+    res = await (config.fetch ?? fetch)(`${base}/api/chat/speak`, {
       method: "POST",
       signal,
       headers: { "content-type": "application/json" },
@@ -33,7 +63,7 @@ export async function readAloud(
     });
   } catch {
     if (signal.aborted) return;
-    throw new ChatApiError(0, `Could not reach ${BASE} — is the backend running?`);
+    throw new ChatApiError(0, `Could not reach ${base} — is the backend running?`);
   }
 
   if (!res.ok || !res.body) {
@@ -53,26 +83,16 @@ export async function readAloud(
   const rate = Number(res.headers.get("x-sample-rate"));
   if (Number.isFinite(rate) && rate > 0) player.sampleRate = rate;
 
-  // A network chunk can end half way through a sample. Carry the odd byte to
-  // the next one rather than hand the player a buffer it cannot read.
   const reader = res.body.getReader();
-  let carry: Uint8Array | null = null;
+  const samples = new EvenBytes();
   let heard = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      let bytes = value;
-      if (carry) {
-        bytes = new Uint8Array(carry.length + value.length);
-        bytes.set(carry);
-        bytes.set(value, carry.length);
-        carry = null;
-      }
-      const whole = bytes.length - (bytes.length % 2);
-      if (whole < bytes.length) carry = bytes.slice(whole);
-      if (whole === 0) continue;
-      player.write(bytes.slice(0, whole).buffer);
+      const whole = samples.push(value);
+      if (!whole) continue;
+      player.write(whole);
       if (!heard) {
         heard = true;
         onAudio?.();

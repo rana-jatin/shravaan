@@ -7,8 +7,9 @@ convenience.
 
 ## What's here
 
-A wiring proof, not a finished UI: `src/useDeviceSocket.ts` speaks the same
-device WebSocket protocol in `protocol/src/device.ts` (`hello` → `ready`/`notice`/`session_closed`),
+A wiring proof, not a finished UI: `src/useDeviceSocket.ts` is a few lines of
+React over `DeviceSocket` in `@sp-i/web-client`, which speaks the device
+WebSocket protocol in `protocol/src/device.ts` (`hello` → `ready`/`notice`/`session_closed`),
 and `src/App.tsx` shows connection status, session id, and the last control
 message. No mic/speaker, no controls — those are real product decisions this
 starter deliberately doesn't make.

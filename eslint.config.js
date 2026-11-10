@@ -12,27 +12,21 @@
 import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 import prettier from "eslint-config-prettier";
+import reactHooks from "eslint-plugin-react-hooks";
 
 export default tseslint.config(
   {
-    // frontend/ and mobile/ are browser apps (JSX, DOM globals, their own
-    // tsconfig target) and need their own eslint setup (react-hooks,
-    // jsx-a11y, ...) — out of scope for either starter. SisFall_model/ is a
-    // Python project; the only JavaScript in it is the data and charts of a
-    // generated HTML report. .venv/ is the Python environment W-0's tooling
-    // runs in (docs/w0-help-detection.md), and its packages ship JavaScript
-    // of their own — gitignored, so prettier skips it, but eslint does not
-    // read that. Everything else here is the Node-side rules.
-    ignores: [
-      "node_modules/",
-      "dist/",
-      "assets/",
-      "*.config.js",
-      "frontend/",
-      "mobile/",
-      "SisFall_model/",
-      ".venv/",
-    ],
+    // SisFall_model/ is a Python project; the only JavaScript in it is the
+    // data and charts of a generated HTML report. .venv/ is the Python
+    // environment W-0's tooling runs in (docs/w0-help-detection.md), and its
+    // packages ship JavaScript of their own — gitignored, so prettier skips
+    // it, but eslint does not read that. dist/ is a browser app's bundle.
+    //
+    // frontend/ and mobile/ used to be ignored too, which meant 9,000 lines
+    // that reach the server had no lint at all (docs/09 F11). They get the
+    // same type-checked rules as everything else now, plus the hooks rules
+    // below.
+    ignores: ["node_modules/", "**/dist/", "assets/", "*.config.js", "SisFall_model/", ".venv/"],
   },
 
   eslint.configs.recommended,
@@ -240,6 +234,78 @@ export default tseslint.config(
           ],
         },
       ],
+    },
+  },
+
+  /**
+   * The browser packages: frontend/, mobile/ and the client they share.
+   *
+   * Rule 5 of docs/09: a browser package imports the protocol and the shared
+   * web client and nothing else from this repo. shared reads process.env and
+   * ai opens sockets to Sarvam with a key; neither belongs in a page.
+   */
+  {
+    files: ["frontend/**/*.{ts,tsx}", "mobile/**/*.{ts,tsx}", "clients/web/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@sp-i/shared/*",
+                "@sp-i/ai/*",
+                "@sp-i/backend/*",
+                "@sp-i/frontend/*",
+                "@sp-i/mobile/*",
+              ],
+              message:
+                "A browser package imports only @sp-i/protocol and @sp-i/web-client: " +
+                "the rest is Node code that reads process.env or opens provider sockets.",
+            },
+            {
+              regex: "^(\\.\\./)+(shared|ai|backend|frontend|mobile|protocol|clients)/",
+              message: "This path escapes a browser package. Import the package by name.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The shared client is framework-free and runs in a browser: no Node.
+    files: ["clients/web/src/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@sp-i/shared/*",
+                "@sp-i/ai/*",
+                "@sp-i/backend/*",
+                "node:*",
+                "react",
+                "react-dom",
+              ],
+              message:
+                "@sp-i/web-client imports only @sp-i/protocol: it runs in two apps' browsers, " +
+                "and each app keeps its own React hooks over it.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // A hook called conditionally, or an effect missing a dependency, is a
+    // bug a person sees: a stale socket, a reading that never stops.
+    files: ["frontend/**/*.tsx", "frontend/**/*.ts", "mobile/**/*.tsx", "mobile/**/*.ts"],
+    plugins: { "react-hooks": reactHooks },
+    rules: {
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "error",
     },
   },
 

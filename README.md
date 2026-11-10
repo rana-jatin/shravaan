@@ -94,8 +94,10 @@ show it a photo of your tablets, then switch to Voice and ask. It is a separate
 opt-in because it sends what was said on the voice line to Groq too.
 
 **Health** is a wearable dashboard — vitals, activity, sleep, trends, and a
-detail screen behind each — and it talks to no backend at all. Its readings come
-from a local mock (`mobile/src/services/mockSensorService.ts`) that is
+detail screen behind each — and it talks to no backend at all. With
+`VITE_SENSORS=phone` it reads the phone itself instead: steps from its motion
+sensor while the app is open, and nothing a phone cannot measure. By default its
+readings come from a local mock (`mobile/src/services/mockSensorService.ts`) that is
 deterministic by construction: history is a hash of (day, slot) rather than a
 random sequence, so a chart is the same chart on every render. Every component
 reads the `SensorService` interface in `mobile/src/types/sensors.ts` and nothing

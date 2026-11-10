@@ -15,8 +15,8 @@ import { VoicePanel } from "./VoicePanel";
  * typed — because that is what typing wants. Voice is unchanged Sarvam, because
  * ADR 0003 chose it for residency and nothing about that changes just because
  * the client is a phone browser instead of a dedicated device. Health is
- * neither: it reads a sensor feed, and today that feed is a local mock (see
- * `services/mockSensorService.ts`).
+ * neither: it reads a sensor feed, which is a local mock, or this phone's own
+ * motion sensor with VITE_SENSORS=phone (see `services/sensorSource.ts`).
  *
  * Chat and voice are two models but ONE COMPANION: both send the same id
  * (`identity.ts`), and a server running with CHAT_SHARED_MEMORY gives them one

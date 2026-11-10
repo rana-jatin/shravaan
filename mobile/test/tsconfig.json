@@ -1,0 +1,10 @@
+{
+  // The pure parts of the app run under node:test: the step counter, and the
+  // phone feed against fakes. Node's types for the runner, the DOM's for the
+  // sources they import.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["./**/*.ts"]
+}

@@ -21,6 +21,7 @@ import { HeartRateDetailScreen } from "./HeartRateDetailScreen";
 import { SleepDetailScreen } from "./SleepDetailScreen";
 import { SpO2DetailScreen } from "./SpO2DetailScreen";
 import type { MetricId, SensorService } from "../types/sensors";
+import { PhoneSensorCard } from "../components/PhoneSensorCard";
 
 /**
  * The health tab: the overview, and the four screens it opens.
@@ -66,12 +67,7 @@ const PERSON = "Jatin";
 /** How far the dashboard scrolls before the header contracts. */
 const COMPACT_AFTER = 24;
 
-type Route =
-  | { name: "dashboard" }
-  | { name: "heartRate" }
-  | { name: "spo2" }
-  | { name: "activity" }
-  | { name: "sleep" };
+type Route = { name: "dashboard" | "heartRate" | "spo2" | "activity" | "sleep" };
 
 export function HealthDashboardScreen({ service }: { service?: SensorService }) {
   // The feed is a parameter so this screen can be rendered against a stub — the
@@ -85,7 +81,7 @@ export function HealthDashboardScreen({ service }: { service?: SensorService }) 
 
   const open = useCallback((name: Route["name"]) => {
     haptics.impact();
-    setRoute({ name } as Route);
+    setRoute({ name });
   }, []);
   const back = useCallback(() => setRoute({ name: "dashboard" }), []);
 
@@ -188,6 +184,7 @@ function Overview({
         lastSyncedAt={feed.lastSyncedAt}
         now={now}
         availability={feed.availability}
+        source={feed.source}
         compact={compact}
         // `refreshing` and not `status === "syncing"`: the mock opens in the
         // syncing state, so the wider condition made the pill announce "Updated
@@ -197,13 +194,19 @@ function Overview({
         // of a sync is for. The first read is reported by the skeletons.
         syncing={feed.refreshing}
         onOpenDevice={() => setDeviceOpen(true)}
-        actions={{
-          onSync: () => void feed.refresh(),
-          onSetStatus: (status) => feed.setScenario({ status }),
-          onToggleTemperature: () =>
-            feed.setScenario({ temperature: !feed.availability.temperature }),
-          onToggleSleep: () => feed.setScenario({ sleep: !feed.availability.sleep }),
-        }}
+        // The ⋮ menu forces the mock's states by hand. A phone's state is
+        // whatever the phone says, so it has no menu.
+        actions={
+          feed.source === "band"
+            ? {
+                onSync: () => void feed.refresh(),
+                onSetStatus: (status) => feed.setScenario({ status }),
+                onToggleTemperature: () =>
+                  feed.setScenario({ temperature: !feed.availability.temperature }),
+                onToggleSleep: () => feed.setScenario({ sleep: !feed.availability.sleep }),
+              }
+            : undefined
+        }
       />
 
       <PullToRefresh
@@ -224,6 +227,25 @@ function Overview({
         >
           {feed.loading ? (
             <SensorSkeleton />
+          ) : feed.source === "phone" ? (
+            // A phone measures steps and nothing else on this screen, so it
+            // gets the card that says so and the activity it can show. See
+            // PhoneSensorCard on why the vitals are not drawn as dashes.
+            <>
+              <Reveal index={0}>
+                <PhoneSensorCard
+                  status={feed.status}
+                  busy={feed.refreshing}
+                  onAllow={() => void feed.reconnect()}
+                />
+              </Reveal>
+              {feed.status !== "no-device" && (
+                <Reveal index={1} as="section" aria-label="Activity">
+                  <SectionLabel>Activity</SectionLabel>
+                  <ActivityCard day={activity} available onOpen={() => onOpen("activity")} />
+                </Reveal>
+              )}
+            </>
           ) : (
             <>
               {unpaired && (
@@ -318,6 +340,7 @@ function Overview({
           batteryPercent={feed.batteryPercent}
           now={now}
           availability={feed.availability}
+          source={feed.source}
           busy={feed.refreshing}
           onReconnect={() => void feed.reconnect()}
           onSync={() => void feed.refresh()}

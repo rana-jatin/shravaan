@@ -4,13 +4,11 @@ Audited 2026-11-09 on `restructure-v2` (uncommitted working tree). The goal
 was: any component reachable over an HTTP API or a WebSocket without
 rewriting it, while keeping the design modular.
 
-**Status, 2026-11-09:** Phases 0–3 are committed (`4c7f923`), Phase 4 and 5.1
-on top of them (`50ca57c`), and Phase 6 is done and not yet committed. F2, F3,
-F5, F6, F7, F8, F10, F12 and F13 are fixed. F1 is fixed for the server, the Pi
-and every protocol comment; the browser clients still hand-roll their device
-sockets until Phase 7, though mobile's chat socket and the dashboard's event
-stream are typed by the protocol. F9 is partly fixed (see 2.2). 5.2 was
-dropped by decision, so F4 stands. Next is Phase 7.
+**Status, 2026-11-10:** Phases 0–3 are committed (`4c7f923`), Phase 4 and 5.1
+on top of them (`50ca57c`), Phase 6 after that (`0e9106b`), and Phase 7 is
+done and not yet committed. F1, F2, F3, F5, F6, F7, F8, F10, F11, F12 and F13
+are fixed. F9 is partly fixed (see 2.2). 5.2 was dropped by decision, so F4
+stands. What is left is Phase 8, which waits for a need.
 
 ## 1. Verdict
 
@@ -204,14 +202,20 @@ browser may send a capability route its credentials.
 | 6.2 | `OpsEvent` is in **`protocol/src/events.ts`**, not `ai/src/events/`: it is a wire format the dashboard reads, and a browser may import only the protocol. `ai/src/events/bus.ts` is the in-process fan-out; producers hold a bare sink. Emitted beside the existing log lines: the session (opened, closed, degraded, recovered, and proactive speech said or refused; a session closed before it opened says nothing), and the escalation sweep plus acknowledgement through `confirm_medication` (`escalation_step` on each change of rung and on settling). Two deviations: `proactive_refused` has no log line beside it, since refusals were never logged; and `capability_registered` is not an event, because it happens at boot before anyone can subscribe, so capabilities are in the 6.3 snapshot instead. Rule 4 is an allowlist test over a sample of every event with every field (`Required<>`), plus a compile-time check that refuses `text`, `transcript`, `label`, `value` and the like (F12). | `protocol/test/events.test.ts`, `ai/test/ops-events.test.ts` (11), a medication test |
 | 6.3 | ⚑ `WS /events` (`backend/src/transport/ws-events.ts`), served only when `OPERATOR_TOKEN` (32+ characters, `composition/operator-auth.ts`, constant-time) is set; otherwise the upgrade is 404 rather than falling through to the device socket. The token is the first frame, `{ type: "subscribe", token }`, never the URL; nothing is sent before it, and no frame within 10 s, a non-subscribe or a wrong token is 1008. Then one `snapshot` (live sessions and registered capabilities, from `SessionRegistry.all()`) and an `event` frame per event, in the same tick so nothing falls between them. A client more than 1 MiB behind is closed with 1013, not buffered for. Same origin check as `/chat`. The frontend's Operations panel (`frontend/src/Operations.tsx`) asks for the token, keeps it in React state only, and shows live sessions, their degradations and recent events; the frontend now imports `@sp-i/protocol`. | `events-ws.test.ts` (11), `server.test.ts` (404 without the token; a subscriber sees the medication capability, then an admitted device's `session_opened` as its owner), frontend typecheck and build |
 
-### Phase 7 — One web client, linted and tested (M)
+### Phase 7 — One web client, linted and tested (M) — **done 2026-11-10**
+
+No server change, so no boot-log change. The browser apps behave as before,
+with three small differences: a device socket replaced by a reconnect no
+longer marks the new connection closed when the old one's close arrives; the
+dashboard's "last control message" shows only messages the protocol defines;
+and the dashboard's sign-in form no longer leaves its promise unhandled.
 
 | Step | Change | Check |
 |---|---|---|
-| 7.1 | `clients/web` (`@sp-i/web-client`): a framework-free `DeviceSocket` typed by the protocol, `PcmPlayer` and `MicStreamer` (mobile's fork is the superset), the chat and speech clients, and the language list. `frontend/` and `mobile/` keep thin React hooks over it (F11). | both apps build |
-| 7.2 | An ESLint block for the browser packages (react-hooks), and `node:test` tests for the pure parts: the odd-byte carry in `speechApi`, protocol handling, `ChatApiError.retryable`. All of it added to `npm run check`. | `npm run check` |
-| 7.3 | Each client declares the `ServerToDevice` types it implements, and the fixture test from 1.4 checks the declaration. | `npm test` |
-| 7.4 | ⚑ **The phone's own sensors feed the Health tab** (decided 2026-11-09). A `PhoneSensorService` behind the existing `SensorService` interface uses what the browser exposes: `DeviceMotionEvent` (accelerometer, gyroscope) for activity and a step estimate, and the Battery Status API for the device card where it exists. Heart rate, SpO2 and sleep have no browser API, so they report **unavailable** rather than mocked, by the same rule as tools: never show what cannot be measured. The mock stays for development. ⚠ A web page receives motion events only while it is visible, so background step counting would need a native wrapper (for example Capacitor with Health Connect or HealthKit). | unit tests for the step estimator on recorded traces |
+| 7.1 | `clients/web` is `@sp-i/web-client`, a workspace that imports only the protocol. Mobile's `pcmAudio.ts`, `languages.ts`, `chatApi.ts`, `chatSocket.ts`, `speechApi.ts` and the dashboard's `opsState.ts` were moved in with `git mv`, and the frontend's two forks deleted. Build configuration stays in the apps: the clients take base URLs, the uid, and (for tests) `fetch` and a socket factory as arguments; mobile binds them in `src/backend.ts`. `ChatSocket` is a class, so its socket is per instance rather than module state. `DeviceSocket` is one framework-free class (socket, player, microphone, mute, and a `subscribe`/`getState` store); each app's `useDeviceSocket` is a few lines of `useSyncExternalStore` over it. The frame re-cutting, sample conversion and odd-byte carry are pure classes now (`FrameCutter`, `EvenBytes`). A test holds the language list to `shared/src/config/languages.json`. | both apps build; 54 tests |
+| 7.2 | `frontend/` and `mobile/` are no longer ignored by ESLint: they get the type-checked rules, `react-hooks` (5.2: `rules-of-hooks`, `exhaustive-deps`), and rule 5 as a boundary (a browser package imports only the protocol and the web client; the web client imports no Node and no React). It found nine things in code that had never been linted: an unhandled promise on the sign-in form, two unnecessary casts, and six memos keyed on a minute the callback does not read. Those six are deliberate (the sensor service's answer changes with the clock, which the rule cannot see) and carry a disable with that reason. The web client's tests and mobile's run under `npm test`; both packages' tests are typechecked. | `npm run check` |
+| 7.3 | The web client's `SERVER_MESSAGES` is a record over every `ServerToDevice` type, so a new server message does not compile until a browser's handling of it is decided; a test drives every fixture in `protocol/fixtures/device/` through `DeviceSocket` and checks each one acts if and only if it is declared "handled". The laptop client's dispatch is typed and exhaustive, so a missing case fails the typecheck. The Pi already declared its gaps (1.4). | `device-socket.test.ts`, typecheck |
+| 7.4 | ⚑ Opt-in: `VITE_SENSORS=phone` (default is still the mock, for development and desktop browsers). `PhoneSensorService` behind the existing interface: steps from `devicemotion` through a pure `StepCounter` (gravity removed from the magnitude, a rise threshold with hysteresis, a 280 ms–2 s rhythm, four in a row before any count), a `StepLog` of local hours, active minutes and which hours were watched (an unwatched hour is `null`, not 0), kept in localStorage; the battery from the Battery Status API where it exists. The snapshot's vitals are now `number \| null`, and `SensorState.source` says band or phone. With a phone the dashboard shows one card saying heart rate, SpO₂, pulse, temperature and sleep need a wearable, plus the activity it can count; the device sheet names each reading's source; and the ⋮ menu, which switches the mock's states, is not shown for a phone. iOS motion permission is asked from the card's "Allow motion" tap. **Deviation:** the step tests use synthetic traces (seeded sine plus noise), not recordings; the thresholds are judgement and untuned on a phone. | 25 mobile tests (15 step, 10 service) |
 
 ### Phase 8 — Later, when the need is real
 

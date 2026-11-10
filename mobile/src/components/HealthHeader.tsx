@@ -6,7 +6,7 @@ import { SyncPill } from "./SyncPill";
 import { MoonIcon, MoreIcon, RefreshIcon, SunIcon } from "./icons";
 import { greeting, relativeTime, statusCopy } from "../services/format";
 import { haptics } from "../services/haptics";
-import type { Availability, ConnectionState } from "../types/sensors";
+import type { Availability, ConnectionState, SensorSource } from "../types/sensors";
 
 /**
  * The header: who this is, and whether the band is talking.
@@ -50,6 +50,7 @@ export function HealthHeader({
   lastSyncedAt,
   now,
   availability,
+  source = "band",
   compact,
   syncing,
   actions,
@@ -60,10 +61,13 @@ export function HealthHeader({
   lastSyncedAt: number | null;
   now: number;
   availability: Availability;
+  /** What the chip is about: the band, or this phone's motion sensor. */
+  source?: SensorSource;
   /** The dashboard has been scrolled past the threshold. */
   compact: boolean;
   syncing: boolean;
-  actions: HeaderMenuActions;
+  /** The ⋮ menu. Absent, there is no menu: a phone's state is not set by hand. */
+  actions?: HeaderMenuActions | undefined;
   onOpenDevice: () => void;
 }) {
   const { colors } = useTheme();
@@ -76,7 +80,10 @@ export function HealthHeader({
 
   // What a screen reader hears on the chip: the state, when it last spoke, and
   // that there is more behind it. The visible pill is two words; this is not.
-  const chipLabel = `Wearable ${copy.tone === "live" ? "connected" : status === "no-device" ? "not paired" : "not connected"}. Last synced ${relativeTime(lastSyncedAt, now)}.`;
+  const chipLabel =
+    source === "phone"
+      ? `Motion sensor ${copy.tone === "live" ? "on" : "off"}. Last reading ${relativeTime(lastSyncedAt, now)}.`
+      : `Wearable ${copy.tone === "live" ? "connected" : status === "no-device" ? "not paired" : "not connected"}. Last synced ${relativeTime(lastSyncedAt, now)}.`;
 
   const chip = (
     <Chip
@@ -141,11 +148,11 @@ export function HealthHeader({
         {chip}
       </div>
 
-      <MenuButton open={menuOpen} onToggle={() => setMenuOpen((cur) => !cur)} />
+      {actions && <MenuButton open={menuOpen} onToggle={() => setMenuOpen((cur) => !cur)} />}
 
       <SyncPill syncing={syncing} />
 
-      {menuOpen && (
+      {menuOpen && actions && (
         <HeaderMenu
           status={status}
           availability={availability}

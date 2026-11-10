@@ -24,20 +24,32 @@ export type Range = "today" | "week" | "month";
 
 export type ConnectionState = "connected" | "syncing" | "disconnected" | "no-device";
 
-/** The snapshot shape the brief specifies. Units: see each field. */
+/**
+ * Where the readings come from. A band measures the vitals; a phone measures
+ * only how it moves, so a phone feed has no heart rate, SpO₂, pulse,
+ * temperature or sleep, and the screen says that plainly rather than drawing
+ * dashes that read as "waiting" (docs/09 step 7.4).
+ */
+export type SensorSource = "band" | "phone";
+
+/**
+ * The snapshot shape the brief specifies. Units: see each field. A vital is
+ * `null` where the source cannot measure it at all: a phone has no sensor
+ * for any of them. Never a zero.
+ */
 export type SensorSnapshot = {
   /** % */
-  spo2: number;
+  spo2: number | null;
   /** bpm */
-  heartRate: number;
+  heartRate: number | null;
   /** bpm */
-  pulseRate: number;
+  pulseRate: number | null;
   /** count, today, cumulative */
   steps: number;
   /** minutes, last night */
-  sleepDuration: number;
+  sleepDuration: number | null;
   /** 0–100, last night */
-  sleepQuality: number;
+  sleepQuality: number | null;
   /** °C — absent when the paired device has no skin-temperature sensor */
   temperature?: number;
   /** km, today */
@@ -129,6 +141,7 @@ export type Availability = {
 };
 
 export type SensorState = {
+  source: SensorSource;
   status: ConnectionState;
   lastSyncedAt: number | null;
   /**

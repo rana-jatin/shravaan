@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 import { useTheme } from "../theme/ThemeContext";
 import { motion, numeric, radius, space, typography } from "../theme/theme";
 import { Button, KeyValueRow, StatusDot, visuallyHidden } from "./primitives";
-import { WatchIcon } from "./icons";
+import { StepsIcon, WatchIcon } from "./icons";
 import { relativeTime } from "../services/format";
-import type { Availability, ConnectionState } from "../types/sensors";
+import type { Availability, ConnectionState, SensorSource } from "../types/sensors";
 
 /**
  * Everything about the band, behind one tap on the header chip.
@@ -45,6 +45,7 @@ export function DeviceSheet({
   batteryPercent,
   now,
   availability,
+  source = "band",
   busy,
   onReconnect,
   onSync,
@@ -56,6 +57,11 @@ export function DeviceSheet({
   batteryPercent: number | undefined;
   now: number;
   availability: Availability;
+  /**
+   * A phone is described as itself: its own battery, steps from its own motion
+   * sensor, and every other reading named as needing a wearable.
+   */
+  source?: SensorSource;
   /** A sync or reconnect is in flight, so both actions report it and neither fires twice. */
   busy: boolean;
   onReconnect: () => void;
@@ -81,7 +87,8 @@ export function DeviceSheet({
     };
   }, [onClose]);
 
-  const copy = deviceCopy(status, lastSyncedAt, now);
+  const phone = source === "phone";
+  const copy = phone ? phoneCopy(status, lastSyncedAt, now) : deviceCopy(status, lastSyncedAt, now);
   const paired = status !== "no-device";
 
   return (
@@ -155,10 +162,12 @@ export function DeviceSheet({
               flex: "0 0 auto",
             }}
           >
-            <WatchIcon size={20} />
+            {phone ? <StepsIcon size={20} /> : <WatchIcon size={20} />}
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 style={{ ...typography.section, margin: 0, color: colors.text }}>Wearable</h2>
+            <h2 style={{ ...typography.section, margin: 0, color: colors.text }}>
+              {phone ? "This phone" : "Wearable"}
+            </h2>
             <div
               style={{
                 display: "flex",
@@ -203,11 +212,35 @@ export function DeviceSheet({
           {batteryPercent !== undefined && (
             <KeyValueRow label="Battery" value={<span style={numeric}>{batteryPercent}%</span>} />
           )}
-          <KeyValueRow label="Sync" value={paired ? "Automatic" : "Not syncing"} />
+          <KeyValueRow
+            label="Sync"
+            value={
+              phone
+                ? paired
+                  ? "Live, while this page is open"
+                  : "Off"
+                : paired
+                  ? "Automatic"
+                  : "Not syncing"
+            }
+          />
         </div>
 
         <div style={{ display: "flex", gap: space.x1, marginTop: space.x2 }}>
-          {status === "disconnected" || status === "no-device" ? (
+          {phone ? (
+            (status === "disconnected" || status === "no-device") && (
+              <Button
+                variant="accent"
+                onPress={onReconnect}
+                loading={busy}
+                loadingLabel="Asking…"
+                label={status === "no-device" ? "Allow motion" : "Try again"}
+                hint="Lets this page read the phone's motion sensor to count steps"
+              >
+                {status === "no-device" ? "Allow motion" : "Try again"}
+              </Button>
+            )
+          ) : status === "disconnected" || status === "no-device" ? (
             <Button
               variant="accent"
               onPress={onReconnect}
@@ -257,6 +290,24 @@ export function DeviceSheet({
           }}
         >
           {SOURCES.map((row) => {
+            if (phone) {
+              const counts = row.label === "Steps" && paired;
+              return (
+                <KeyValueRow
+                  key={row.label}
+                  label={row.label}
+                  value={
+                    <span style={{ color: counts ? colors.text : colors.textFaint }}>
+                      {row.label !== "Steps"
+                        ? "Needs a wearable"
+                        : counts
+                          ? "This phone"
+                          : "Not available"}
+                    </span>
+                  }
+                />
+              );
+            }
             const available =
               paired &&
               (row.key === "always" ||
@@ -276,13 +327,32 @@ export function DeviceSheet({
         </div>
 
         <p style={{ ...typography.caption, color: colors.textFaint, margin: `${space.x2}px 0 0` }}>
-          Readings come from a wrist-worn band. They are sensor measurements, not clinical ones.
+          {phone
+            ? "Steps are estimated from this phone's motion sensor while the app is open, so they are not a pedometer's count. A phone has no sensor for the other readings."
+            : "Readings come from a wrist-worn band. They are sensor measurements, not clinical ones."}
         </p>
 
         <span style={visuallyHidden}>{copy.detail}</span>
       </div>
     </>
   );
+}
+
+function phoneCopy(
+  status: ConnectionState,
+  lastSyncedAt: number | null,
+  now: number,
+): { title: string; detail: string } {
+  switch (status) {
+    case "connected":
+      return { title: "Counting steps", detail: `Last reading ${relativeTime(lastSyncedAt, now)}` };
+    case "syncing":
+      return { title: "Starting", detail: "This takes a moment" };
+    case "disconnected":
+      return { title: "Paused", detail: `Last reading ${relativeTime(lastSyncedAt, now)}` };
+    case "no-device":
+      return { title: "Motion not available", detail: "Allow motion to count steps" };
+  }
 }
 
 function deviceCopy(

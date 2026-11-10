@@ -1,0 +1,17 @@
+{
+  "name": "@sp-i/web-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The browser side of the voice server's protocols, framework-free: the device socket, mic capture and PCM playback, the chat and read-aloud clients, the language list and the ops view's state. Used by frontend/ and mobile/; imports only @sp-i/protocol.",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit && tsc -p test --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@sp-i/protocol": "*"
+  }
+}

@@ -32,6 +32,8 @@ export function ActivityDetailScreen({ feed, onBack }: { feed: SensorFeed; onBac
   const [range, setRange] = useState<Range>("today");
 
   const bucket = feed.snapshot ? Math.floor(feed.snapshot.timestamp / 60_000) : 0;
+  // Recomputed once a minute: the service's answer changes with the clock, which the rule cannot see.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const view = useMemo(() => feed.service.activity(range), [feed.service, range, bucket]);
 
   const today = view.today;

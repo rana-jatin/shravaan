@@ -1,0 +1,10 @@
+{
+  // The tests run under node:test, so they get Node's types as well as the
+  // DOM's. The sources they import are still checked without Node by
+  // ../tsconfig.json.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["./**/*.ts"]
+}

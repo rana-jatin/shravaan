@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ChatApiError } from "./chatApi";
-import { PcmPlayer } from "./pcmAudio";
-import { readAloud } from "./speechApi";
+import { PcmPlayer } from "@sp-i/web-client/audio.ts";
+import { ChatApiError, readAloud } from "./backend";
 
 /**
  * 🔊 on a photo's reply: somebody who photographed small print because they

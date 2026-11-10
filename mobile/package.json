@@ -8,10 +8,12 @@
     "dev": "vite",
     "build": "tsc -p . --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p . --noEmit"
+    "typecheck": "tsc -p . --noEmit && tsc -p test --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
   },
   "dependencies": {
     "@sp-i/protocol": "*",
+    "@sp-i/web-client": "*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

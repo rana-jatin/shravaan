@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { mockSensorService } from "../services/mockSensorService";
+import { defaultSensorService } from "../services/sensorSource";
 import type { MetricId, Scenario, SensorService, SensorState, Series } from "../types/sensors";
 
 /**
  * The one place the UI meets the feed.
  *
  * Every component below this takes plain values as props and none of them import
- * the service, so replacing `mockSensorService` with a real wearable client is a
- * change to this file's default argument and nothing else. That is the same
+ * the service, so choosing a feed is services/sensorSource.ts and nothing
+ * else: the mock, this phone, or one day a band's own client. That is the same
  * injectable-boundary rule the server side of this repo follows for providers,
  * and it is why the dashboard can be built and looked at without a band.
  */
@@ -46,7 +46,7 @@ export type SensorFeed = SensorState & {
 
 const METRICS: MetricId[] = ["heartRate", "spo2", "pulseRate", "temperature"];
 
-export function useSensorData(service: SensorService = mockSensorService): SensorFeed {
+export function useSensorData(service: SensorService = defaultSensorService()): SensorFeed {
   const [state, setState] = useState<SensorState>(() => service.getState());
   const [refreshing, setRefreshing] = useState(false);
   const inFlight = useRef(false);
@@ -102,6 +102,7 @@ export function useSensorData(service: SensorService = mockSensorService): Senso
     return byMetric;
     // `minuteBucket` is the dependency on purpose: it stands in for "the day so
     // far", which is what these series describe.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the service's answer changes with the clock, which the rule cannot see
   }, [service, minuteBucket]);
 
   const baselines = useMemo(() => {
@@ -111,6 +112,7 @@ export function useSensorData(service: SensorService = mockSensorService): Senso
       if (average !== null) averages[metric] = average;
     }
     return averages;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the service's answer changes with the clock, which the rule cannot see
   }, [service, minuteBucket]);
 
   return { ...state, service, refreshing, refresh, reconnect, setScenario, today, baselines };

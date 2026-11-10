@@ -27,7 +27,7 @@
  */
 
 import { useState } from "react";
-import { SPEAKABLE_LANGUAGES } from "./languages";
+import { SPEAKABLE_LANGUAGES } from "@sp-i/web-client/languages.ts";
 import {
   ApiError,
   login,
@@ -123,7 +123,10 @@ export function Preferences() {
           What the device calls you, how it speaks, and whether it remembers anything between
           conversations. Sign in to the safety service to read or change them.
         </p>
-        <form onSubmit={signIn} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        <form
+          onSubmit={(e) => void signIn(e)}
+          style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
+        >
           <input
             type="email"
             value={email}

@@ -1,18 +1,36 @@
 /**
- * The mobile app's TEXT chat mode, talking to `backend`'s Groq-backed
- * endpoint (`backend/src/composition/chat.ts`).
+ * The typed chat over HTTP: `POST /api/chat/text` on the voice server
+ * (backend/src/composition/chat.ts), and the pieces both chat transports share.
  *
- * Deliberately not the device WebSocket useDeviceSocket.ts speaks: typed text
- * has no ASR/TTS turn to run, so this is a plain request/response instead of
- * a `hello` handshake. The two modes do not share a connection or a
- * transcript — but they do share a MEMORY on the server, when it runs with
- * CHAT_SHARED_MEMORY: both send `userId()`, and what is said in one is known
- * in the other. `thread` tells the server which messages are one
- * conversation, so it can close it into an episode like a finished call.
+ * Deliberately not the device socket: typed text has no ASR/TTS turn to run,
+ * so this is a plain request/response instead of a `hello` handshake. The two
+ * do not share a connection or a transcript, but they do share a MEMORY on the
+ * server when it runs with CHAT_SHARED_MEMORY: both send the same uid, and
+ * what is said in one is known in the other. `thread` tells the server which
+ * messages are one conversation, so it can close it into an episode like a
+ * finished call.
+ *
+ * NO BUILD CONFIGURATION IN HERE. Where the server is and who this browser
+ * says it is belong to the app (`ChatConfig`); mobile's src/backend.ts binds
+ * them from its environment.
  */
 
 import type { ChatRequestFields } from "@sp-i/protocol/chat.ts";
-import { userId } from "./identity";
+import type { OpenSocket } from "./socket.ts";
+
+/** What an app tells the chat clients. */
+export type ChatConfig = {
+  /** `http://localhost:8080`. */
+  httpBase: string;
+  /** `ws://localhost:8080`. The chat socket is `${wsBase}/chat`. */
+  wsBase: string;
+  /** Who this browser says it is. Believed by the server only under DEV_TRUSTED_UID. */
+  uid: () => string;
+  /** Defaults to the global. A test hands in its own. */
+  fetch?: typeof fetch;
+  /** Defaults to a browser WebSocket. A test hands in its own. */
+  openSocket?: OpenSocket;
+};
 
 export type ChatRole = "user" | "assistant";
 
@@ -23,7 +41,7 @@ export type ChatRole = "user" | "assistant";
  * informs one turn and is not replayed on the next.
  *
  * `speak` is the server's signature on a photo's reply, which is what lets
- * that reply be read aloud (speechApi.ts). It stays on this device too.
+ * that reply be read aloud (speech.ts). It stays on this device too.
  */
 export type ChatTurn = { role: ChatRole; content: string; image?: string; speak?: string };
 
@@ -33,9 +51,6 @@ export type ChatTurn = { role: ChatRole; content: string; image?: string; speak?
  * when the server runs with CHAT_SHARED_MEMORY and remembers this person.
  */
 export type ChatReply = { reply: string; speak: string | null; shared: boolean };
-
-export const BASE: string =
-  (import.meta.env["VITE_BACKEND_HTTP_BASE"] as string | undefined) ?? "http://localhost:8080";
 
 /**
  * Longer than the server's own deadline (REPLY_DEADLINE_MS, 45 s, in
@@ -68,9 +83,10 @@ export class ChatApiError extends Error {
 
 /**
  * What one message sends, on either transport: the POST below, or the chat
- * socket (chatSocket.ts). Built in one place so the two cannot drift.
+ * socket (chat-socket.ts). Built in one place so the two cannot drift.
  */
 export function chatRequestFields(
+  uid: string,
   message: string,
   history: ChatTurn[],
   thread: string,
@@ -78,7 +94,7 @@ export function chatRequestFields(
 ): ChatRequestFields {
   return {
     message,
-    uid: userId(),
+    uid,
     thread,
     // Strings only. A past turn's picture stays on this device.
     history: history.map((t) => ({ role: t.role, content: t.content })),
@@ -87,24 +103,26 @@ export function chatRequestFields(
 }
 
 export async function sendChatMessage(
+  config: ChatConfig,
   message: string,
   history: ChatTurn[],
   thread: string,
   image?: string,
 ): Promise<ChatReply> {
+  const base = config.httpBase;
   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api/chat/text`, {
+    res = await (config.fetch ?? fetch)(`${base}/api/chat/text`, {
       method: "POST",
       signal,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(chatRequestFields(message, history, thread, image)),
+      body: JSON.stringify(chatRequestFields(config.uid(), message, history, thread, image)),
     });
   } catch {
     if (signal.aborted) throw new ChatApiError(0, TOO_SLOW);
     // A CORS refusal and a backend that is down look the same from here.
-    throw new ChatApiError(0, `Could not reach ${BASE} — is the backend running?`);
+    throw new ChatApiError(0, `Could not reach ${base} — is the backend running?`);
   }
 
   let text: string;

@@ -60,6 +60,7 @@ export function HeartRateDetailScreen({ feed, onBack }: { feed: SensorFeed; onBa
   const series = useMemo(
     () => feed.service.series("heartRate", range),
     // Recomputed once a minute; the live value above the chart updates on its own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the service's answer changes with the clock, which the rule cannot see
     [feed.service, range, bucket],
   );
 

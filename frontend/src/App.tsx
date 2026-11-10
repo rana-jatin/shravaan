@@ -2,8 +2,7 @@ import { useState } from "react";
 import { useDeviceSocket } from "./useDeviceSocket";
 import { Preferences } from "./Preferences";
 import { Operations } from "./Operations";
-// Moved to its own module when the settings panel needed the same list.
-import { SPEAKABLE_LANGUAGES } from "./languages";
+import { SPEAKABLE_LANGUAGES } from "@sp-i/web-client/languages.ts";
 
 const DEFAULT_URL = "ws://localhost:8080";
 

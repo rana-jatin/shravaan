@@ -31,8 +31,8 @@ already ingests telemetry from a wearable band and checks it against anomaly
 bands — the companion talks to it rather than keeping a second copy of anyone's
 health record.
 
-An npm workspaces monorepo: `protocol`, `shared`, `ai`, `backend`, `frontend`,
-`mobile` are npm packages (`package.json` each); `pi/` and `elderguard-backend/` are
+An npm workspaces monorepo: `protocol`, `clients/web`, `shared`, `ai`, `backend`,
+`frontend`, `mobile` are npm packages (`package.json` each); `pi/` and `elderguard-backend/` are
 separate Python packages (their own `pyproject.toml`), not npm workspace
 members. See **Repo layout** below.
 
@@ -50,6 +50,11 @@ is about the Node packages, not the two browser ones.
 protocol/  the wire protocols (device, chat, ops events): types, parsers, and
            one JSON example of every message. Imports nothing, so a browser
            can use it too
+clients/web/
+           @sp-i/web-client: the browser side, framework-free and shared by
+           both apps. The device socket, mic capture and PCM playback, the
+           chat and read-aloud clients, the language list, the ops view's
+           state. Imports only @sp-i/protocol; each app keeps its own hooks
 shared/    config loading, cross-cutting types, the http fetch contract,
            retry-with-backoff (three packages reach it)
 ai/        the turn-loop pipeline — orchestrator, ASR/LLM/TTS providers,
@@ -59,11 +64,12 @@ backend/   server.ts (boot order) + composition/ (the DI root) + transport/
            (the HTTP router, health checks, capability routes, the device
            gateway, and the WebSocket adapters for /device, /chat, /events)
 frontend/  React + Vite + TS dashboard starter, plus an operations view over
-           the /events stream. Imports @sp-i/protocol and nothing else
+           the /events stream. Imports @sp-i/protocol and @sp-i/web-client
 mobile/    React + Vite + TS phone UI — Groq text chat (POST, or the /chat
            WebSocket with VITE_CHAT_TRANSPORT=ws), Sarvam voice mode, and a
-           health dashboard over a mock sensor feed. Imports @sp-i/protocol
-           and no other workspace package
+           health dashboard over a mock sensor feed, or the phone's own motion
+           sensor with VITE_SENSORS=phone. Imports @sp-i/protocol and
+           @sp-i/web-client, and no other workspace package
 pi/        Python — the real device: mic in/speaker out, onboard sensors
 elderguard-backend/
            Python — telemetry from the band, the anomaly bands, alerts, and
@@ -104,7 +110,7 @@ itself is documented, for now.
 npm run check      # format:check + lint + typecheck + test — what CI runs
 npm test           # runs test --workspaces (ai + backend); no credentials, no network
 npm run typecheck  # tsc --noEmit, per workspace package
-npm run lint       # eslint (--fix to apply) — one root config, all Node packages
+npm run lint       # eslint (--fix to apply) — one root config, every package
 npm run format     # prettier (format:check to verify)
 npm run dev        # the backend server, on :8080 (npm run dev -w backend)
 npm run device     # the laptop device client: mic in, speaker out (npm run device -w ai, needs ffmpeg)
@@ -113,7 +119,7 @@ npm run mobile     # the mobile app dev server, on :5174 (npm run dev -w mobile)
 ```
 
 Any script also runs directly against one package: `npm run <script> -w ai`,
-`-w backend`, `-w shared`, `-w protocol`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
+`-w backend`, `-w shared`, `-w protocol`, `-w clients/web`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
 `pi/README.md`.
 
 `npm run verify:*` scripts (now `-w ai`) talk to live providers and need real
@@ -396,10 +402,14 @@ paraphrase the numbers away.
   (ADR 0015 W-2). The voiceprint never leaves the device; the server only ever
   sees `{ match, score, model }`, and "learn my voice" is off unless
   `VOICE_ENROLMENT_ENABLED` (consent is ADR 0015 open question 3).
-- **The mobile Health tab reads a mock, not the safety service.** Vitals,
-  activity, sleep and trends in `mobile/` come from
-  `mobile/src/services/mockSensorService.ts` — no WebSocket, no HTTP, no
-  `elderguard-backend`. It is deterministic on purpose (history is a hash of
+- **The mobile Health tab reads a mock or the phone, never the safety
+  service.** By default vitals, activity, sleep and trends in `mobile/` come
+  from `mobile/src/services/mockSensorService.ts` — no WebSocket, no HTTP, no
+  `elderguard-backend`. With `VITE_SENSORS=phone` they come from the phone
+  (`phoneSensorService.ts`): steps from its accelerometer while the page is
+  visible, nothing else, and a card saying heart rate, SpO₂, pulse,
+  temperature and sleep need a wearable. The step counter's thresholds are
+  judgement tested on synthetic traces, not tuned on a phone. It is deterministic on purpose (history is a hash of
   (day, slot), so a chart is reproducible and `Math.random()` appears nowhere
   in it), and the seam for a real band is the `SensorService` interface in
   `mobile/src/types/sensors.ts`: every component reads that and nothing else,

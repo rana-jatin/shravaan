@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { ChatApiError, sendChatMessage, type ChatTurn } from "./chatApi";
-import { CHAT_OVER_SOCKET, sendChatOverSocket } from "./chatSocket";
+import {
+  CHAT_OVER_SOCKET,
+  ChatApiError,
+  sendChatMessage,
+  sendChatOverSocket,
+  type ChatTurn,
+} from "./backend";
 import { fileToDataUrl, ImageInputError } from "./imageInput";
 import { markPhotoNoticeSeen, PHOTO_NOTICE, photoNoticeSeen } from "./photoNotice";
 import { SpeakButton } from "./SpeakButton";
 
 /**
- * Text chat, via Groq (see chatApi.ts / backend/src/composition/chat.ts).
+ * Text chat, via Groq (see backend.ts, @sp-i/web-client/chat.ts, and
+ * backend/src/composition/chat.ts).
  *
  * The TRANSCRIPT lives in this component's state and nowhere else, so a reload
  * starts a new conversation — a new `thread`, made once per mount. What the
@@ -40,7 +46,7 @@ export function ChatPanel() {
   const [pending, setPending] = useState<string | null>(null);
   const [sending, setSending] = useState<Outgoing | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** The reply so far, while the socket streams it. Provisional: see chatSocket.ts. */
+  /** The reply so far, while the socket streams it. Provisional: see @sp-i/web-client/chat-socket.ts. */
   const [streamed, setStreamed] = useState<string | null>(null);
   const [failed, setFailed] = useState<Outgoing | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
