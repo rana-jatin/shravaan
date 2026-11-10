@@ -18,7 +18,7 @@ ai/src/tools/<name>.ts            its tools
 ai/src/copy/<name>.ts             anything it says out loud, in 11 languages
 ai/test/<name>.test.ts            its tests
 ai/src/capabilities/catalogue.ts  one line, in registration order
-shared/src/config/env.ts          its config block
+shared/src/config/sections/       its config block, in the section for its concern
 .env.example                      its variables, documented
 ```
 
@@ -170,8 +170,10 @@ for the shape.
 ### Config is nested by concern, and validated at boot
 
 `cfg.thing.apiBase`, not `cfg.thingApiBase`. Fail at boot, not on the first
-session. Add every variable to `.env.example` by hand — it is kept in sync with
-`shared/src/config/env.ts` by nothing but discipline.
+session. A capability's block goes in the section for its concern
+(`shared/src/config/sections/`); a new concern is a new section file and one
+line in `env.ts`. Add every variable to `.env.example` by hand — it is kept in
+sync with `shared/src/config/` by nothing but discipline.
 
 **Never cast to `Config`.** Use `testConfig()` from `ai/test/helpers.ts`;
 eslint rejects the cast. Two fixtures once used `as unknown as Config` and a

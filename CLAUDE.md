@@ -213,8 +213,11 @@ configured them. See `ai/src/tools/external.ts`.
 
 **Config is nested by concern** — `cfg.weather.apiBase`, `cfg.mail.smtp.host`.
 Validate at boot and fail there, not on the first session. `.env.example` (at
-repo root, covering every package) is kept in sync with `shared/src/config/env.ts`
-by hand; if you add a variable, document it there.
+repo root, covering every package) is kept in sync with `shared/src/config/` by
+hand; if you add a variable, document it there. Each concern is a section in
+`shared/src/config/sections/`, and `env.ts` only runs the checks that span
+sections and puts them together, in an order that is also the order a bad
+environment's errors are reported in.
 
 **Residency is a decision, not a default.** Every hop is Sarvam, in India, on
 purpose. Anything that relocates a user's voice or words out of the country —

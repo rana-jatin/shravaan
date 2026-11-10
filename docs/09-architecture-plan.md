@@ -8,7 +8,8 @@ rewriting it, while keeping the design modular.
 on top of them (`50ca57c`), Phase 6 after that (`0e9106b`), and Phase 7 is
 done and not yet committed. F1, F2, F3, F5, F6, F7, F8, F10, F11, F12 and F13
 are fixed. F9 is partly fixed (see 2.2). 5.2 was dropped by decision, so F4
-stands. What is left is Phase 8, which waits for a need.
+stands. 8.1 is done and not yet committed; F14 is partly fixed (see 8.1). The
+rest of Phase 8 waits for a need.
 
 ## 1. Verdict
 
@@ -221,6 +222,17 @@ and the dashboard's sign-in form no longer leaves its promise unhandled.
 
 - **8.1 Split `env.ts` by concern** into `shared/src/config/sections/*.ts`.
   `Config` keeps its shape, and the boot-log diff must show no change (F14).
+  **Done 2026-11-10.** Nine sections (session, server, voice, chat,
+  care-signals, tools, reminders, vitals, alerts) and `read.ts` for the env
+  readers; every line moved verbatim with its comment. `env.ts` is 126 lines:
+  the checks that span sections run first, as before, then the sections are
+  spread in their old order, so the keys and the order of boot errors are
+  unchanged. Checked by dumping `loadConfig()` under 15 environments (three
+  valid, twelve that fail) before and after, byte for byte, and the boot-log
+  diff for four profiles. F14 is only partly fixed: a capability's config is
+  now one section file, but it is still in `shared`, because `Config` is one
+  type that `shared` owns. Moving each section beside its capability would
+  need `Config` assembled in `ai`, which is a larger change than this.
 - **8.2 More than one replica:** `SessionRegistry` routed over Redis pub/sub
   ("say this to uid"), `RedisMemWriteStream` wired in (docs/08 §3), and the
   recent-exchange bridge moved to Redis. Until then, the boot log should say
