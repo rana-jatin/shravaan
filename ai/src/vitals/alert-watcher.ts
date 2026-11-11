@@ -19,7 +19,12 @@
  *
  * The cost is seconds of latency. For a reading that was out of range that is
  * nothing. For an SOS it would matter, which is why an SOS is not handled here
- * at all — see `#interesting`.
+ * at all — see `#interesting`. For a fall it is half a minute nobody could
+ * explain, so where the deployment allows it the watcher also holds a
+ * DOORBELL: the safety service's alert stream (providers/alert-stream.ts),
+ * outbound like the poll, which rings when an alert is raised. A ring is only
+ * "poll now". The poll is still how an alert arrives, and the timer still
+ * runs, so a stream that is down costs what everything cost before it.
  *
  * IT NEVER SPEAKS AND NEVER NOTIFIES. It opens a record and stops. Every
  * utterance in this product that nobody asked for goes through one code path,
@@ -30,13 +35,15 @@
 
 import { openEscalation } from "../escalation/ladder.ts";
 import type { EscalationStore } from "../escalation/types.ts";
-import type { AlertFeed, OwnedAlert } from "../providers/elderguard.ts";
+import type { AlertDoorbell, AlertFeed, OwnedAlert } from "../providers/elderguard.ts";
 import type { Log } from "@sp-i/shared/domain/log.ts";
 
 export type WatcherLog = Log;
 
 export type AlertWatcherOptions = {
   feed: AlertFeed;
+  /** Rings when the service raised something. Absent, the timer alone. */
+  doorbell?: AlertDoorbell | undefined;
   escalations: EscalationStore;
   /** The capability name the ladders are filed under, so the sweep finds them. */
   capability: string;
@@ -60,6 +67,7 @@ const DEFAULT_INTERVAL_MS = 30_000;
 
 export class AlertWatcher {
   readonly #feed: AlertFeed;
+  readonly #doorbell: AlertDoorbell | null;
   readonly #escalations: EscalationStore;
   readonly #capability: string;
   readonly #intervalMs: number;
@@ -67,11 +75,15 @@ export class AlertWatcher {
   readonly #log: WatcherLog;
 
   #timer: ReturnType<typeof setInterval> | null = null;
+  #unlisten: (() => void) | null = null;
   #inFlight = false;
+  /** Woken while a pass was running: run one more as soon as it finishes. */
+  #again = false;
   #failing = false;
 
   constructor(opts: AlertWatcherOptions) {
     this.#feed = opts.feed;
+    this.#doorbell = opts.doorbell ?? null;
     this.#escalations = opts.escalations;
     this.#capability = opts.capability;
     this.#intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -83,12 +95,15 @@ export class AlertWatcher {
     if (this.#timer) return;
     this.#timer = setInterval(() => void this.poll(), this.#intervalMs);
     this.#timer.unref?.();
+    this.#unlisten = this.#doorbell?.listen(() => this.wake()) ?? null;
   }
 
   stop(): void {
     if (!this.#timer) return;
     clearInterval(this.#timer);
     this.#timer = null;
+    this.#unlisten?.();
+    this.#unlisten = null;
   }
 
   get running(): boolean {
@@ -110,7 +125,28 @@ export class AlertWatcher {
       return await this.#pass();
     } finally {
       this.#inFlight = false;
+      if (this.#again) {
+        this.#again = false;
+        this.wake();
+      }
     }
+  }
+
+  /**
+   * Poll now, because something says there is an alert to find.
+   *
+   * NOT `poll()` AGAIN, which returns at once while a pass is in flight. That
+   * pass may have read the feed a moment before the alert was written, so a
+   * ring that landed during it would be lost until the next tick: exactly the
+   * wait the ring exists to remove. A wake during a pass runs one more pass
+   * after it, and any number of wakes during one pass run exactly one.
+   */
+  wake(): void {
+    if (this.#inFlight) {
+      this.#again = true;
+      return;
+    }
+    this.poll().catch(() => {});
   }
 
   async #pass(): Promise<PollSummary | null> {

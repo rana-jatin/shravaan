@@ -63,7 +63,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 
 import { loadConfig, type Config } from "@sp-i/shared/config/env.ts";
 import { atLevel } from "@sp-i/shared/domain/log.ts";
-import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
+import { nodeStreamFetch, type HttpFetch, type StreamFetch } from "@sp-i/shared/providers/http.ts";
 import type { AsrFactory, LlmFactory, TtsFactory } from "@sp-i/ai/providers/factories.ts";
 import { assertMatrixIntegrity, SPEAKABLE } from "@sp-i/ai/domain/languages.ts";
 import { redundancyProfile } from "@sp-i/ai/domain/asr-failover.ts";
@@ -119,6 +119,8 @@ export type BootOverrides = {
   makeLlm?: LlmFactory;
   /** For every HTTP client composition builds: admission, care signals, capabilities. */
   fetch?: HttpFetch;
+  /** For the safety service's alert stream, the one response read as it arrives. */
+  streamFetch?: StreamFetch;
   /** The typed chat's model. */
   chatLlm?: ChatLlm;
 };
@@ -205,6 +207,7 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
     escalations,
     sessions,
     fetch,
+    streamFetch: overrides.streamFetch ?? nodeStreamFetch(),
     events: events.emit,
   });
   const { tools } = capabilities;

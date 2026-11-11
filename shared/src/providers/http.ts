@@ -36,6 +36,28 @@ export const nodeFetch = (): HttpFetch => globalThis.fetch;
 export type HttpInit = NonNullable<Parameters<HttpFetch>[1]>;
 
 /**
+ * A response read as it arrives, where `HttpFetch` waits for the whole body.
+ *
+ * A SECOND TYPE RATHER THAN A WIDER ONE. Every `HttpFetch` caller wants a
+ * finished answer and every fake hands one back; an optional `body` on that
+ * type would be one nobody's fake supplies and one caller needs. The one
+ * caller is the safety service's alert stream (ai/src/providers/alert-stream.ts),
+ * which stays open for minutes and is read a chunk at a time.
+ */
+export type StreamFetch = (
+  url: string,
+  init: { signal: AbortSignal; headers: Record<string, string> },
+) => Promise<{ ok: boolean; status: number; body: { getReader(): StreamReader } | null }>;
+
+export type StreamReader = {
+  read(): Promise<{ done: boolean; value?: Uint8Array | undefined }>;
+  cancel(reason?: unknown): Promise<void>;
+};
+
+/** The real thing. `globalThis.fetch` satisfies this one too. */
+export const nodeStreamFetch = (): StreamFetch => globalThis.fetch;
+
+/**
  * How long a request may take before it is abandoned.
  *
  * ⚠ `fetch` HAS NO TIMEOUT OF ITS OWN. A request to a host that accepts the

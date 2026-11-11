@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import WebSocket from "ws";
@@ -206,6 +206,8 @@ describe("device admission", () => {
   let safety: Server;
   let safetyDown = false;
   const seen: string[] = [];
+  /** The companion's alert stream, held open by the server under test. */
+  const streams: ServerResponse[] = [];
 
   function mint(claims: Record<string, unknown>, secret = SECRET): string {
     const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -253,6 +255,12 @@ describe("device admission", () => {
         return json(404, { detail: "No such device" });
       }
       if (url === "/api/v1/companion/alerts") return json(200, []);
+      if (url === "/api/v1/companion/alerts/stream") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("event: ready\ndata: {}\n\n");
+        streams.push(res);
+        return;
+      }
       return json(404, { detail: "No such user" });
     });
     await new Promise<void>((r) => safety.listen(0, "127.0.0.1", () => r()));
@@ -272,6 +280,7 @@ describe("device admission", () => {
 
   after(() => {
     authHandle?.shutdown();
+    for (const stream of streams) stream.end();
     safety?.close();
     for (const k of [
       "DEVICE_TOKEN_SECRET",
@@ -296,6 +305,20 @@ describe("device admission", () => {
     // names the owner, and the claimed uid appears nowhere.
     assert.ok(seen.includes(`/api/v1/companion/context/${OWNER}`), seen.join(", "));
     assert.ok(!seen.some((u) => u.includes("somebody-else-entirely")), seen.join(", "));
+  });
+
+  it("holds the safety service's alert stream, and polls when it opens", async () => {
+    // Connected at all means the key was sent: the fake refuses without it.
+    // The ring on `ready` is a poll, so the feed is read at boot rather than
+    // thirty seconds in.
+    for (let i = 0; i < 300 && streams.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(streams.length, 1, "the server never opened the alert stream");
+    for (let i = 0; i < 300 && !seen.includes("/api/v1/companion/alerts"); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(seen.includes("/api/v1/companion/alerts"), seen.join(", "));
   });
 
   it("serves a capability's route to a device's token, as that device's owner", async () => {

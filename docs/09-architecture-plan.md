@@ -9,7 +9,8 @@ on top of them (`50ca57c`), Phase 6 after that (`0e9106b`), and Phase 7 after
 that (`6aa5420`). F1, F2, F3, F5, F6, F7, F8, F10, F11, F12 and F13 are fixed.
 F9 is partly fixed (see 2.2). 5.2 was dropped by decision, so F4 stands. 8.1
 is committed (`6d9e5f2`); F14 is partly fixed (see 8.1). The boot line 8.2
-asks for is done. The rest of Phase 8 waits for a need.
+asks for is committed (`d05ee4d`), and 8.3 after it. The rest of Phase 8
+(the 8.2 routing, and 8.4) waits for a need.
 
 ## 1. Verdict
 
@@ -246,7 +247,26 @@ and the dashboard's sign-in form no longer leaves its promise unhandled.
 - **8.3 Alert push without breaking the one-direction rule:** the companion
   opens an SSE subscription to the safety service. The connection is still
   outbound, like polling. It becomes a second `AlertFeed`, with polling kept
-  as the fallback.
+  as the fallback. **Done 2026-11-11, as a doorbell rather than a second
+  feed.** `GET /companion/alerts/stream` on the safety service sends `ready`,
+  then an `alert` event carrying only the alert's id each time one is raised
+  (the telemetry bands, the SOS route, the MQTT SOS), and a comment every 15 s.
+  The companion's `ElderguardAlertStream` (`ai/src/providers/alert-stream.ts`)
+  holds it open and implements `AlertDoorbell`; a ring calls
+  `AlertWatcher.wake()`, which runs the same `allOpen()` poll as the timer, or
+  one more pass after a pass already in flight. Not a second `AlertFeed`,
+  because then two paths would decide whether an alert is new, and the stream
+  would carry readings and uids over a connection that lasts for hours; as a
+  ring, a lost one costs one poll interval and nothing else. The stream ends
+  itself every five minutes and the companion reconnects, because uvicorn's
+  graceful shutdown waits for open responses (the Dockerfile also passes
+  `--timeout-graceful-shutdown 5`). On by default (`VITALS_ALERT_STREAM`);
+  failures back off from 1 s to a minute and are logged once per outage.
+  `StreamFetch` sits beside `HttpFetch` in `shared/`, and `streamFetch` on the
+  capability context is null unless composition hands one in, so no test
+  opens a stream it did not ask for. The broadcaster is in-process: a safety
+  service run with `--workers N` rings only the streams its own worker holds,
+  and the poll covers the rest.
 - **8.4 Band readings on the phone:** an `HttpSensorService` showing what the
   wearable sent to the safety service. This needs a user-facing read endpoint
   there, which does not exist yet (its routes are `companion/*`, `auth`,

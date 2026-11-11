@@ -11,7 +11,7 @@ cd ..
 pip install -r elderguard-backend\requirements-dev.txt
 cd elderguard-backend
 alembic upgrade head
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --timeout-graceful-shutdown 5
 ```
 
 Interactive API documentation is available at `http://localhost:8000/docs`; OpenAPI JSON is at `/openapi.json`.
@@ -38,6 +38,8 @@ variable, rather than falling open.
 | `POST /companion/vitals/{uid}` | A reading the person said out loud. Stored as `source="self_reported"`. |
 | `GET /companion/vitals/{uid}` | The last few readings, newest first, across their devices. |
 | `GET /companion/snapshot/{uid}` | The newest reading of each kind and the newest fall, within `max_age_hours` (≤ 72). Numbers and times only — rendered into the prompt by a companion that opted in. See `docs/adr/0014-health-snapshot-in-prompt.md`. |
+| `GET /companion/alerts` | Every open alert, each with the uid it belongs to. What the companion polls. |
+| `GET /companion/alerts/stream` | Server-sent events: `ready`, then one `alert` carrying only an id each time an alert is raised, and a comment every 15 s. Ends itself after 5 minutes; the companion reconnects. |
 | `GET /companion/alerts/{uid}` | Alerts nobody has dealt with, oldest first. |
 | `POST /companion/alerts/{uid}/{alert_id}/ack` | Settle one, once the companion has asked. |
 | `GET /companion/context/{uid}` | Who the device is talking to. Carries no health data. |
@@ -46,11 +48,19 @@ variable, rather than falling open.
 **The arrow points one way.** The companion calls this service and this service
 never calls back — no inbound authentication to build on the Node side, no
 webhook to retry, and a companion that simply says it cannot store a reading
-when this service is down. The cost is that an alert raised here is seen on the
-companion's next poll rather than instantly, which is the right trade for an
-out-of-range reading and the wrong one for an SOS. That is why `POST
-/alerts/sos` still emails immediately and the companion's ladder is the second,
-slower thing that also happens.
+when this service is down. An alert raised here is seen on the companion's next
+poll, and the companion also holds `/companion/alerts/stream` open, which rings
+when one is raised so that poll happens within about a second. The connection
+is the companion's, outbound like the poll, and the ring carries an id and
+nothing else (`app/services/alert_stream.py`); when the stream is down the poll
+still finds everything. `POST /alerts/sos` still emails immediately, and the
+companion's ladder is the second thing that also happens.
+
+**Stop it with a timeout.** uvicorn's graceful shutdown waits for open
+responses, and the companion's stream is one. Each stream ends itself after
+five minutes, and the Dockerfile passes `--timeout-graceful-shutdown 5`; pass
+the same when running locally with `--reload` and a companion connected, or a
+reload waits for the stream.
 
 **`uid` is this service's user id, because pairing says so.** A device's
 `hello` to the companion carries the token `/devices/pair` returned. The

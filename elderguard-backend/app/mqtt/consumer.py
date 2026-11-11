@@ -44,6 +44,7 @@ from app.core.database import AsyncSessionLocal
 from app.models.device import Device
 from app.models.telemetry import Alert, AlertType, MotionState
 from app.schemas.telemetry import METRIC_FIELDS, TelemetryPoint
+from app.services.alert_stream import alert_broadcaster
 from app.services.notification_service import dispatch_emergency_alert
 from app.services.telemetry_service import save_telemetry_batch
 
@@ -206,6 +207,7 @@ async def apply_command(db: AsyncSession, command: Command) -> bool:
     db.add(alert)
     await db.commit()
     await db.refresh(alert)
+    alert_broadcaster.publish(alert.id)
 
     # The alert row is committed BEFORE the notification goes out. If the mail
     # relay is down, the SOS is still recorded and a caregiver looking at the

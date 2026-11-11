@@ -294,7 +294,11 @@ paraphrase the numbers away.
 - **Three loops, and only three.** The ticker fires a due schedule
   (`ai/src/scheduler/`), the sweep walks an unanswered reminder up its ladder
   (`ai/src/escalation/`), and the vitals watcher polls the safety service for
-  alerts raised where this process cannot see them (`ai/src/vitals/`). All
+  alerts raised where this process cannot see them (`ai/src/vitals/`), and
+  polls at once when that service's alert stream rings. The stream is not a
+  fourth loop: it carries an alert id and nothing else, the poll is still how
+  an alert arrives, and the connection is outbound like the poll
+  (`ai/src/providers/alert-stream.ts`, `VITALS_ALERT_STREAM`). All
   three are inert until a capability hands them work, so a default build starts
   none of them. A fourth loop should be a conversation, not a commit.
 - **`onOccurrence` never speaks.** The sweep owns every utterance the device

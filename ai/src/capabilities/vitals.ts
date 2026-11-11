@@ -39,6 +39,7 @@ import { t } from "../i18n/resolve.ts";
 import { Notifier } from "../notify/notifier.ts";
 import { buildTransport, transportGaps } from "../notify/transport.ts";
 import type { Recipient } from "../notify/types.ts";
+import { ElderguardAlertStream } from "../providers/alert-stream.ts";
 import { ElderguardClient } from "../providers/elderguard.ts";
 import { parseContacts } from "../tools/emergency.ts";
 import {
@@ -57,7 +58,7 @@ export const vitalsCapability: Capability = {
 
   register(
     registry,
-    { cfg, log, escalations, sessions, now, fetch },
+    { cfg, log, escalations, sessions, now, fetch, streamFetch },
     contributions,
   ): CapabilityReport {
     const apiBase = cfg.vitals.apiBase;
@@ -85,8 +86,17 @@ export const vitalsCapability: Capability = {
       timeoutMs: cfg.vitals.timeoutMs,
     });
 
+    // The stream only rings; the watcher still polls on its timer. Absent
+    // when the deployment turned it off, or when nothing was handed in to open
+    // one with (every test, unless it asks).
+    const doorbell =
+      cfg.vitals.alertStream && streamFetch
+        ? new ElderguardAlertStream({ apiBase, apiKey, fetch: streamFetch, log })
+        : undefined;
+
     const watcher = new AlertWatcher({
       feed: client,
+      doorbell,
       escalations,
       capability: VITALS_CAPABILITY,
       intervalMs: cfg.vitals.pollSeconds * 1000,
@@ -99,8 +109,9 @@ export const vitalsCapability: Capability = {
       // A reading the person just recited raised an alert. Poll now rather than
       // wait up to thirty seconds: the difference is being asked "are you all
       // right?" while the sentence is still in the air, or a minute later for
-      // no visible reason.
-      onAlerted: () => void watcher.poll().catch(() => {}),
+      // no visible reason. The stream would ring for it too; this does not wait
+      // for the stream, which may be down.
+      onAlerted: () => watcher.wake(),
       log,
     };
     const specs = [createLogVital(deps), createRecentVitals(deps)];
@@ -247,7 +258,15 @@ export const vitalsCapability: Capability = {
       // Said at boot because it is the promise the design rests on, and an
       // operator reading this line is the person who would notice it breaking.
       never: "the device does not say whether a reading is high, low or normal",
-      watching: `open alerts every ${cfg.vitals.pollSeconds}s — falls and out-of-range readings, never an SOS`,
+      watching:
+        `open alerts every ${cfg.vitals.pollSeconds}s` +
+        (doorbell ? " and when the service's alert stream rings" : "") +
+        " — falls and out-of-range readings, never an SOS",
+      alert_stream: doorbell
+        ? "on — outbound, rings only; the poll is still how an alert arrives"
+        : cfg.vitals.alertStream
+          ? "off — nothing to open it with"
+          : "off — VITALS_ALERT_STREAM=false",
       ladder: `ask, again after ${cfg.vitals.nudgeAfterMinutes}m, tell somebody after a further ${cfg.vitals.escalateAfterMinutes}m, stop at ${cfg.vitals.abandonAfterMinutes}m`,
       alerts_to: canEscalate ? contacts.map((c) => c.name) : [],
       unreviewed_languages: [...new Set(pendingVitalsReview().map((e) => e.language))],

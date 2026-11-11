@@ -7,7 +7,7 @@
  * errors are reported in.
  */
 
-import { num } from "../read.ts";
+import { num, opt } from "../read.ts";
 
 export function vitalsSection({
   snapshotEnabled,
@@ -71,6 +71,18 @@ export function vitalsSection({
        * an SOS does not come through here at all.
        */
       pollSeconds: num("VITALS_POLL_SECONDS", 30),
+      /**
+       * Also hold the service's alert stream open, so a raised alert is
+       * polled for at once rather than on the next tick.
+       *
+       * ON BY DEFAULT because it changes when, never what: a ring carries an
+       * alert id and the watcher answers it with the same poll it makes on
+       * its timer, which keeps running. The connection is outbound, like the
+       * poll, with the same key. `false` is for a safety service from before
+       * the stream existed, which answers it 404 (and the poll works anyway).
+       * See ai/src/providers/alert-stream.ts.
+       */
+      alertStream: opt("VITALS_ALERT_STREAM", "true") !== "false",
       /**
        * The ladder for an alert, and it is the FASTEST one in the product.
        *

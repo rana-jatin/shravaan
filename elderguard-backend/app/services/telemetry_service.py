@@ -26,6 +26,7 @@ from app.core.config import settings
 from app.models.device import Device
 from app.models.telemetry import Alert, AlertStatus, AlertType, MotionState, TelemetryRecord
 from app.schemas.telemetry import TelemetryPoint
+from app.services.alert_stream import alert_broadcaster
 from app.services.ml_eval_service import Finding, alert_type_for, evaluate_anomaly
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,8 @@ async def raise_alerts_for(
     db.add(alert)
     await db.commit()
     await db.refresh(alert)
+    # After the commit, so the poll the ring sets off finds the row.
+    alert_broadcaster.publish(alert.id)
 
     # WARNING rather than INFO: until the companion is wired to it, this log
     # line is the only place a raised anomaly is visible to a human at all.

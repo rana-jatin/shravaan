@@ -13,7 +13,7 @@
  */
 
 import type { Config } from "@sp-i/shared/config/env.ts";
-import { nodeFetch, type HttpFetch } from "@sp-i/shared/providers/http.ts";
+import { nodeFetch, type HttpFetch, type StreamFetch } from "@sp-i/shared/providers/http.ts";
 import { ToolRegistry } from "../tools/registry.ts";
 import { MemoryScheduleStore } from "../scheduler/memory-schedule-store.ts";
 import type { ScheduleStore } from "../scheduler/types.ts";
@@ -81,6 +81,11 @@ export type RegisterOptions = {
   now?: () => number;
   /** Outbound HTTP for every client a capability builds. Defaults to the global fetch. */
   fetch?: HttpFetch | undefined;
+  /**
+   * For a stream a capability holds open. Defaults to none, so no stream:
+   * see `CapabilityContext.streamFetch` for why this one is not the global.
+   */
+  streamFetch?: StreamFetch | undefined;
   /** Where capabilities report ops events. Defaults to nowhere. */
   events?: OpsEventSink | undefined;
 };
@@ -102,6 +107,7 @@ export function registerCapabilities(
   const sessions = opts.sessions ?? new SessionRegistry();
   const now = opts.now ?? Date.now;
   const fetch = opts.fetch ?? nodeFetch();
+  const streamFetch = opts.streamFetch ?? null;
   const events = opts.events ?? noOpsEvents;
 
   const tools = new ToolRegistry();
@@ -129,7 +135,7 @@ export function registerCapabilities(
     try {
       const report = capability.register(
         tools,
-        { cfg, log, schedules, escalations, sessions, now, fetch, events },
+        { cfg, log, schedules, escalations, sessions, now, fetch, streamFetch, events },
         contributions,
       );
       reports.push(report);

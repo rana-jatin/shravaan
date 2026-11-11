@@ -13,11 +13,12 @@ THE DIRECTION OF THE ARROW IS DELIBERATE. The companion calls this service;
 this service never calls the companion. It means no inbound authentication to
 build on the Node side, no webhook to retry, and — when this service is down —
 a companion that simply cannot store a reading and says so, rather than one
-half-holding state for a service it cannot reach. The cost is that an alert
-raised here is seen when the companion next polls, which is seconds, not
-instant. For an out-of-range reading that is the right trade. For an SOS it is
-not, which is why the SOS path still sends its own email immediately and this
-is the second, slower thing that also happens.
+half-holding state for a service it cannot reach. An alert raised here is seen
+when the companion next polls, and the companion also holds `/alerts/stream`
+open, which rings when one is raised so that poll happens at once. That
+connection is the companion's too, outbound like the poll; see
+services/alert_stream.py. The SOS path still sends its own email immediately,
+and the companion is the second thing that also happens.
 
 ⚠ NOTHING HERE RETURNS FREE TEXT AND NOTHING HERE ACCEPTS IT. See the note at
 the top of schemas/companion.py: the companion holds a transcript of somebody's
@@ -26,10 +27,12 @@ joined by accident.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +55,7 @@ from app.schemas.companion import (
 )
 from app.schemas.preferences import AgentPreferences, AgentPreferencesPatch
 from app.schemas.telemetry import TelemetryPoint
+from app.services.alert_stream import StreamTiming, alert_broadcaster, alert_events, stream_timing
 from app.services.preferences_service import read_preferences, write_preferences
 from app.services.telemetry_service import save_telemetry_batch
 
@@ -290,6 +294,41 @@ async def all_open_alerts(
         OwnedAlert(**{c.name: getattr(alert, c.name) for c in Alert.__table__.columns}, uid=owner_id)
         for alert, owner_id in rows.all()
     ]
+
+
+@router.get(
+    "/alerts/stream",
+    response_class=StreamingResponse,
+    summary="A ring each time an alert is raised, as server-sent events",
+)
+async def alert_stream(timing: StreamTiming = Depends(stream_timing)) -> StreamingResponse:
+    """
+    WHAT THE COMPANION HOLDS OPEN so it can poll `/alerts` the moment there is
+    something to find, instead of up to thirty seconds later. See
+    services/alert_stream.py for why it carries an id and nothing more.
+
+    DECLARED BEFORE `/alerts/{uid}`, and that order is load-bearing: routes
+    match in the order they are added, and the other way round "stream" is a
+    uid and this is a 404 from `get_elder`.
+
+    The key is checked by the router before the stream opens, like every route
+    here; a refused caller gets a 401 and never a stream.
+    """
+
+    async def body() -> AsyncIterator[str]:
+        # Subscribed BEFORE `ready` is written, so the poll the companion makes
+        # on `ready` and the rings after it leave no gap between them.
+        with alert_broadcaster.subscribe() as queue:
+            async for chunk in alert_events(queue, timing):
+                yield chunk
+
+    return StreamingResponse(
+        body(),
+        media_type="text/event-stream",
+        # No cache, and no buffering in an nginx in front: a ring held in a
+        # proxy's buffer until it fills is a ring that never arrives.
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get(

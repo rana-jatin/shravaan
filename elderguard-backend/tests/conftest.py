@@ -31,11 +31,12 @@ os.environ.setdefault("SMTP_HOST", "")
 # it later would be testing the unconfigured path everywhere by accident.
 os.environ.setdefault("COMPANION_API_KEY", "test-companion-key")
 
-from collections.abc import AsyncGenerator  # noqa: E402
+from collections.abc import AsyncGenerator, Generator  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
@@ -121,18 +122,13 @@ def fake_redis() -> FakeRedis:
     return FakeRedis()
 
 
-@pytest_asyncio.fixture
-async def client(
+@pytest.fixture
+def api(
     db_sessionmaker: async_sessionmaker[AsyncSession],
     fake_redis: FakeRedis,
-) -> AsyncGenerator[AsyncClient, None]:
+) -> Generator[FastAPI, None, None]:
     """
-    An HTTP client wired to the app, with no server and no lifespan.
-
-    ASGITransport does not run startup/shutdown, which is exactly what we want:
-    the lifespan's only jobs are connecting Redis and the MQTT consumer, and
-    both are supplied or disabled here. Background tasks DO still run, so the
-    SOS route's notification dispatch is exercised rather than skipped.
+    The app `client` talks to, for a test that overrides one more dependency.
     """
     app = create_app()
 
@@ -145,12 +141,23 @@ async def client(
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_redis] = override_redis
+    yield app
+    app.dependency_overrides.clear()
 
-    transport = ASGITransport(app=app)
+
+@pytest_asyncio.fixture
+async def client(api: FastAPI) -> AsyncGenerator[AsyncClient, None]:
+    """
+    An HTTP client wired to the app, with no server and no lifespan.
+
+    ASGITransport does not run startup/shutdown, which is exactly what we want:
+    the lifespan's only jobs are connecting Redis and the MQTT consumer, and
+    both are supplied or disabled here. Background tasks DO still run, so the
+    SOS route's notification dispatch is exercised rather than skipped.
+    """
+    transport = ASGITransport(app=api)
     async with AsyncClient(transport=transport, base_url="http://testserver") as http:
         yield http
-
-    app.dependency_overrides.clear()
 
 
 PASSWORD = "a-sufficiently-long-test-password"

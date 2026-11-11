@@ -31,7 +31,7 @@
 
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { Log } from "@sp-i/shared/domain/log.ts";
-import type { HttpFetch } from "@sp-i/shared/providers/http.ts";
+import type { HttpFetch, StreamFetch } from "@sp-i/shared/providers/http.ts";
 import type { AgentPreferencesPatch, JsonContext } from "@sp-i/shared/domain/types.ts";
 import type { HealthSnapshot } from "../domain/vitals.ts";
 import type { SaveOutcome } from "../providers/elderguard.ts";
@@ -102,6 +102,16 @@ export type CapabilityContext = {
    * request code, not to wiring.
    */
   fetch: HttpFetch;
+  /**
+   * Outbound HTTP read as it arrives, for a stream a capability holds open:
+   * the safety service's alert stream, so far.
+   *
+   * NULL MEANS NO STREAM, unlike `fetch`, which defaults to the global one. A
+   * stream connects the moment it is built, so a default here would put the
+   * network into every test that configures the safety service. Composition
+   * (backend/src/server.ts) hands in the real one.
+   */
+  streamFetch: StreamFetch | null;
   /**
    * Ops events, for a capability that changes something an operator watches:
    * medication settles a reminder when the person confirms it, between

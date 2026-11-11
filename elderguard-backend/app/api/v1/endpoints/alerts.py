@@ -5,6 +5,7 @@ from app.api.deps import get_db, get_device_from_token
 from app.models.device import Device
 from app.models.telemetry import Alert, AlertType
 from app.schemas.telemetry import AlertRead, SosRequest
+from app.services.alert_stream import alert_broadcaster
 from app.services.notification_service import dispatch_emergency_alert
 
 router = APIRouter(prefix="/alerts", tags=["Emergency Alerts"])
@@ -21,5 +22,6 @@ async def trigger_sos(
     db.add(alert)
     await db.commit()
     await db.refresh(alert)
+    alert_broadcaster.publish(alert.id)
     background_tasks.add_task(dispatch_emergency_alert, {"alert_id": alert.id, "device_id": device.id, "source": request.source, "details": request.details})
     return alert

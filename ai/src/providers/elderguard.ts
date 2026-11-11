@@ -115,6 +115,20 @@ export interface AlertFeed {
   settle(uid: string, alertId: string, status: "acknowledged" | "resolved"): Promise<void>;
 }
 
+/**
+ * A ring when the safety service may have raised an alert. It carries nothing.
+ *
+ * NOT A SECOND FEED. Whoever hears a ring reads `AlertFeed.allOpen()`, the
+ * same as on a timer, so the feed stays the one place an alert is read from
+ * and the decision whether it is new stays in one place (the watcher). A ring
+ * that never comes costs one poll interval, which is what everything cost
+ * before there was a ring. See ./alert-stream.ts.
+ */
+export interface AlertDoorbell {
+  /** `ring` is called on each ring until the returned function is called. */
+  listen(ring: () => void): () => void;
+}
+
 export type DeviceOwner =
   | { found: true; uid: string }
   /**
