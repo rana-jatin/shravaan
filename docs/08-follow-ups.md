@@ -233,6 +233,17 @@ is.
 
 ## 4. Things that will bite at scale, not at one device
 
+### One replica only
+
+Every boot logs `single replica only` with the list of what lives in the
+process: live sessions, chat threads, photo notes and read-aloud tokens, the
+recent-exchange bridge, `mem:writes` and long-term memory, and the ops events.
+A second replica would not see any of them, so a reminder due on one could
+not reach a conversation open on the other. `REDIS_URL` shares sessions,
+schedules and escalations and none of the above, which is why the line is a
+warning when it is set. docs/09 step 8.2 is the fix: the registry routed over
+Redis pub/sub, `RedisMemWriteStream` wired in (§3), and the bridge in Redis.
+
 ### The caches are per process
 
 `TtlCache` is in-memory, so two servers keep two copies and a restart

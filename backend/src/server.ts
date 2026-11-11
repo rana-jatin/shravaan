@@ -395,6 +395,29 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
     ttsRate: cfg.audio.ttsSampleRate,
     store: cfg.redisUrl ? "redis" : "memory",
   });
+
+  // Said at every boot rather than discovered when a second replica's
+  // reminders go unsaid. Each of these lives in this process and nothing
+  // routes between processes, so a scheduler on one replica cannot reach a
+  // conversation open on another (docs/09 F15; what fixing it takes is 8.2).
+  // A warning only where REDIS_URL is set, because that is when somebody could
+  // reasonably think the server already scales out.
+  log(cfg.redisUrl ? "warn" : "info", "single replica only", {
+    in_process: [
+      "live sessions",
+      "chat threads, photo notes and read-aloud tokens",
+      "the recent-exchange bridge",
+      "mem:writes and long-term memory",
+      "ops events",
+    ],
+    effect:
+      "a second replica cannot reach a conversation open on this one: its reminders go " +
+      "unsaid, and chat and voice there stop sharing memory",
+    ...(cfg.redisUrl
+      ? { note: "REDIS_URL shares sessions, schedules and escalations, not the above" }
+      : {}),
+  });
+
   // Sarvam is India-resident; this hop is only as resident as its host. A
   // decision recorded in docs/05 Q14 — test data only — said where an operator
   // reads it, not only in a document.

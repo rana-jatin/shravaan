@@ -19,6 +19,8 @@ import type { ServerHandle } from "../src/server.ts";
 
 const PORT = 18099;
 let handle: ServerHandle;
+/** What the first server said at boot. */
+const booted: Array<{ level: string; msg: string; extra: Record<string, unknown> }> = [];
 
 describe("device transport", () => {
   before(async () => {
@@ -29,7 +31,10 @@ describe("device transport", () => {
     // say who they are and are believed, as every device was before tokens.
     process.env["DEV_TRUSTED_UID"] = "true";
     const { start } = await import("../src/server.ts");
-    handle = start(fakeProviders());
+    handle = start({
+      ...fakeProviders(),
+      log: (level, msg, extra = {}) => void booted.push({ level, msg, extra }),
+    });
   });
 
   after(() => {
@@ -151,6 +156,15 @@ describe("device transport", () => {
       status: "ready",
       degraded: { store: false, mem_writes_buffering: false },
     });
+  });
+
+  it("says at boot that it is one replica, and what a second would not share", () => {
+    // docs/09 F15: discovered at boot, not when a second replica's reminders
+    // go unsaid. An info line here, with no REDIS_URL to suggest otherwise.
+    const line = booted.find((l) => l.msg === "single replica only");
+    assert.ok(line, booted.map((l) => l.msg).join(", "));
+    assert.equal(line.level, "info");
+    assert.ok((line.extra["in_process"] as string[]).includes("live sessions"));
   });
 
   it("has no ops event stream without OPERATOR_TOKEN, rather than an open one", async () => {

@@ -285,6 +285,12 @@ paraphrase the numbers away.
   real instance and were green, so the line that used to sit here — that they
   had never been executed — is no longer true. CI still does not run them, so
   they will drift silently unless somebody runs them before trusting the path.
+- **One replica only, and the boot log says so.** Live sessions, chat
+  threads, the recent-exchange bridge, `mem:writes`, long-term memory and the
+  ops events all live in the process, and nothing routes between processes:
+  a reminder on one replica cannot reach a conversation open on another.
+  `REDIS_URL` does not change that (the line is a warning then). docs/09 8.2
+  is what fixing it takes.
 - **Three loops, and only three.** The ticker fires a due schedule
   (`ai/src/scheduler/`), the sweep walks an unanswered reminder up its ladder
   (`ai/src/escalation/`), and the vitals watcher polls the safety service for

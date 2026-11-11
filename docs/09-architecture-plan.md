@@ -4,12 +4,12 @@ Audited 2026-11-09 on `restructure-v2` (uncommitted working tree). The goal
 was: any component reachable over an HTTP API or a WebSocket without
 rewriting it, while keeping the design modular.
 
-**Status, 2026-11-10:** Phases 0–3 are committed (`4c7f923`), Phase 4 and 5.1
-on top of them (`50ca57c`), Phase 6 after that (`0e9106b`), and Phase 7 is
-done and not yet committed. F1, F2, F3, F5, F6, F7, F8, F10, F11, F12 and F13
-are fixed. F9 is partly fixed (see 2.2). 5.2 was dropped by decision, so F4
-stands. 8.1 is done and not yet committed; F14 is partly fixed (see 8.1). The
-rest of Phase 8 waits for a need.
+**Status, 2026-11-11:** Phases 0–3 are committed (`4c7f923`), Phase 4 and 5.1
+on top of them (`50ca57c`), Phase 6 after that (`0e9106b`), and Phase 7 after
+that (`6aa5420`). F1, F2, F3, F5, F6, F7, F8, F10, F11, F12 and F13 are fixed.
+F9 is partly fixed (see 2.2). 5.2 was dropped by decision, so F4 stands. 8.1
+is committed (`6d9e5f2`); F14 is partly fixed (see 8.1). The boot line 8.2
+asks for is done. The rest of Phase 8 waits for a need.
 
 ## 1. Verdict
 
@@ -236,7 +236,13 @@ and the dashboard's sign-in form no longer leaves its promise unhandled.
 - **8.2 More than one replica:** `SessionRegistry` routed over Redis pub/sub
   ("say this to uid"), `RedisMemWriteStream` wired in (docs/08 §3), and the
   recent-exchange bridge moved to Redis. Until then, the boot log should say
-  "single replica only" (F15).
+  "single replica only" (F15). **That line is done, 2026-11-10:** every boot
+  says `single replica only` and lists what lives in the process (live
+  sessions; chat threads, photo notes and read-aloud tokens; the
+  recent-exchange bridge; `mem:writes` and long-term memory; ops events). It
+  is `info`, and `warn` with a note where `REDIS_URL` is set, since Redis
+  shares sessions, schedules and escalations and none of those. The routing
+  itself is not built.
 - **8.3 Alert push without breaking the one-direction rule:** the companion
   opens an SSE subscription to the safety service. The connection is still
   outbound, like polling. It becomes a second `AlertFeed`, with polling kept
