@@ -325,6 +325,12 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
     log,
     deviceAuth,
     sessions,
+    // What a device's sensors report, to whichever capability keeps it.
+    // Empty unless DEVICE_SENSORS_ENABLED. See ai/src/capabilities/sensors.ts.
+    telemetry: capabilities.telemetryHandlers,
+    // The motion stream, to the fall model. Empty unless FALL_DETECTOR_URL.
+    // See ai/src/capabilities/fall.ts.
+    motion: capabilities.motionHandlers,
     session: {
       cfg,
       store,

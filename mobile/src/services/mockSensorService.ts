@@ -15,6 +15,7 @@ import type {
   SleepStage,
   Trend,
 } from "../types/sensors";
+import { gapsIn, startOfDay, startOfToday, xTicksFor } from "./chart";
 import { formatDuration } from "./format";
 
 /**
@@ -184,20 +185,6 @@ const TODAY_GAP = { fromHour: 7.5, toHour: 8.25 };
 const MONTH_GAP_DAY_OFFSET = 11;
 /** The night in the week's sleep record that was not captured. */
 const SLEEP_GAP_NIGHT_OFFSET = 4;
-
-function startOfToday(now: number): number {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
-
-/** Midnight of the day `offset` days back. 0 is today. */
-function startOfDay(now: number, offset: number): number {
-  const d = new Date(startOfToday(now));
-  d.setDate(d.getDate() - offset);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
 
 function dateKey(ms: number): string {
   const d = new Date(ms);
@@ -415,65 +402,6 @@ const UNITS: Record<MetricId, string> = {
   temperature: "°C",
 };
 
-function formatClock(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function gapsIn(points: SamplePoint[]): { from: number; to: number }[] {
-  const gaps: { from: number; to: number }[] = [];
-  let open: number | null = null;
-  points.forEach((point, i) => {
-    if (point.value === null && open === null) {
-      open = points[i - 1]?.t ?? point.t;
-    } else if (point.value !== null && open !== null) {
-      gaps.push({ from: open, to: point.t });
-      open = null;
-    }
-  });
-  const last = points[points.length - 1];
-  if (open !== null && last) gaps.push({ from: open, to: last.t });
-  return gaps;
-}
-
-function xTicksFor(
-  range: Range,
-  points: SamplePoint[],
-  now: number,
-): { at: number; label: string }[] {
-  const first = points[0]?.t;
-  const last = points[points.length - 1]?.t;
-  if (first === undefined || last === undefined) return [];
-
-  if (range === "today") {
-    const dayStart = startOfToday(now);
-    return [6, 12, 18]
-      .map((h) => ({ at: dayStart + h * HOUR, label: formatClock(dayStart + h * HOUR) }))
-      .filter((tick) => tick.at >= first && tick.at <= last);
-  }
-
-  const ticks: { at: number; label: string }[] = [];
-  if (range === "week") {
-    for (let dayOff = 6; dayOff >= 0; dayOff -= 1) {
-      const at = startOfDay(now, dayOff);
-      if (at < first || at > last) continue;
-      ticks.push({
-        at,
-        label: new Date(at).toLocaleDateString([], { weekday: "short" }).slice(0, 1),
-      });
-    }
-    return ticks;
-  }
-  for (let dayOff = 28; dayOff >= 0; dayOff -= 7) {
-    const at = startOfDay(now, dayOff);
-    if (at < first || at > last) continue;
-    ticks.push({
-      at,
-      label: new Date(at).toLocaleDateString([], { day: "numeric", month: "short" }),
-    });
-  }
-  return ticks;
-}
-
 /**
  * The band's charge, as a function of the time of day.
  *
@@ -507,11 +435,12 @@ export class MockSensorService implements SensorService {
   #scenario: Scenario = { status: "connected", temperature: true, sleep: true };
   #state: SensorState = {
     source: "band",
+    scripted: true,
     status: "syncing",
     lastSyncedAt: null,
     snapshot: null,
     loading: true,
-    availability: { temperature: true, sleep: true },
+    availability: { temperature: true, sleep: true, steps: true },
     anomaly: null,
   };
   /** Kept so a disconnected device shows its last reading rather than a zero. */
@@ -816,6 +745,7 @@ export class MockSensorService implements SensorService {
 
     this.#state = {
       source: "band",
+      scripted: true,
       status,
       lastSyncedAt,
       snapshot,
@@ -824,7 +754,11 @@ export class MockSensorService implements SensorService {
       // disconnected band still has a last-known charge, which is the useful
       // thing to show beside "last synced 18 min ago".
       ...(status === "no-device" ? {} : { batteryPercent: batteryAt(now) }),
-      availability: { temperature: this.#scenario.temperature, sleep: this.#scenario.sleep },
+      availability: {
+        temperature: this.#scenario.temperature,
+        sleep: this.#scenario.sleep,
+        steps: true,
+      },
       anomaly: snapshot !== null && status === "connected" ? this.#anomalyFor(snapshot) : null,
     };
     this.#publish();

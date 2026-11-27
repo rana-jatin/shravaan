@@ -409,14 +409,15 @@ service would therefore light up the vitals half and leave the activity and
 sleep halves still reading a mock, which is a worse state than either end of it.
 Deciding where those come from is a product decision (§1), not an integration.
 
-### Light mode stops at the health tab
+### The theme switch is only reachable on the mock feed
 
-`theme/theme.ts` has both palettes and the toggle is in the ⋮ menu, but
-`ChatPanel` and `VoicePanel` still draw the hex literals they shipped with. So
-the shell themes its header and tab bar only while Health is open
-(`LEGACY_DARK` in `App.tsx`), because a light shell around a dark chat panel is
-worse than either theme applied whole. Taking those two panels through the
-tokens removes that branch and the constant with it.
+All three tabs now draw from `theme/theme.ts`, and the app opens on the calm
+light palette; dark is opt-in. But the only switch is in the health header's ⋮
+menu, and that menu exists only for the mock feed (it is the demo surface). With
+`VITE_SENSORS=phone` or `device` there is no way to reach dark at all. That is
+acceptable while light is the product's face, and a settings screen is the
+natural home for the switch once there is one; putting it back in a menu that
+otherwise forces mock states would mix a real setting with scaffolding.
 
 ### Pulse and temperature have no detail screen
 

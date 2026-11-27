@@ -96,12 +96,13 @@ export class PhoneSensorService implements SensorService {
 
   #state: SensorState = {
     source: "phone",
+    scripted: false,
     status: "syncing",
     lastSyncedAt: null,
     snapshot: null,
     loading: true,
-    // Neither is something a phone can report.
-    availability: { temperature: false, sleep: false },
+    // Neither is something a phone can report. Steps are what it can.
+    availability: { temperature: false, sleep: false, steps: true },
     anomaly: null,
   };
   #unsubscribe: (() => void) | null = null;

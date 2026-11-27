@@ -24,12 +24,10 @@ import { VoicePanel } from "./VoicePanel";
  * Health shares nothing with either, which is the honest reflection of it
  * being a different source.
  *
- * WHY THE CHROME IS THEMED PER TAB. The health tab supports light and dark; chat
- * and voice were asked to stay exactly as they were, and they still draw their own
- * dark literals. A light shell around a dark chat panel would be a worse outcome
- * than either theme alone, so the header and tab bar follow the theme only where
- * the theme actually reaches. When the chat and voice panels are taken through the
- * tokens, `LEGACY_DARK` and this comment both go.
+ * ONE THEME FOR ALL THREE TABS. Chat and voice used to draw their own dark
+ * literals while health followed the theme, and the shell switched its chrome
+ * per tab to match. All three now read the same tokens (`theme/theme.ts`), so
+ * the header and tab bar simply follow the theme too.
  */
 
 type Tab = "chat" | "health" | "voice";
@@ -51,13 +49,10 @@ function tabFromHash(): Tab {
   return TABS.find((tab) => tab === hash) ?? "chat";
 }
 
-/** The literals `ChatPanel` and `VoicePanel` were written against. */
-const LEGACY_DARK = {
-  background: "#0f172a",
-  border: "#1e293b",
-  text: "#e2e8f0",
-  textMuted: "#64748b",
-  accent: "#3b82f6",
+/** What the header says under the name, per tab — what this screen is for, in plain words. */
+const SUBTITLE: Record<Exclude<Tab, "health">, string> = {
+  chat: "Type a message, or show me a photo",
+  voice: "Talk with me out loud",
 };
 
 export function App() {
@@ -84,24 +79,13 @@ function Shell() {
     setTab(next);
   }
 
-  const chrome =
-    tab === "health"
-      ? {
-          background: colors.background,
-          border: colors.border,
-          text: colors.text,
-          textMuted: colors.textMuted,
-          accent: colors.accent,
-        }
-      : LEGACY_DARK;
-
   return (
     <div
       style={{
         display: "flex",
         flexDirection: "column",
         height: "100dvh",
-        background: chrome.background,
+        background: colors.background,
       }}
     >
       {/* The health tab draws its own safe-area header, with the greeting and the
@@ -110,20 +94,26 @@ function Shell() {
       {tab !== "health" && (
         <header
           style={{
-            padding: "14px 16px 10px",
-            borderBottom: `1px solid ${chrome.border}`,
-            color: chrome.text,
+            display: "flex",
+            alignItems: "center",
+            gap: space.x1_5,
+            padding: `calc(${space.x1_5}px + env(safe-area-inset-top, 0px)) ${space.x2}px ${space.x1_5}px`,
+            borderBottom: `1px solid ${colors.border}`,
+            background: colors.background,
           }}
         >
-          <h1 style={{ margin: 0, fontSize: "1.15rem" }}>Shravaan</h1>
-          <p style={{ margin: "2px 0 0", fontSize: "0.8rem", color: chrome.textMuted }}>
-            {tab === "chat" ? "Text chat, powered by Groq" : "Voice mode, powered by Sarvam"}
-          </p>
+          <AppMark />
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ ...typography.section, margin: 0, color: colors.text }}>Shravaan</h1>
+            <p style={{ ...typography.body, margin: "1px 0 0", color: colors.textMuted }}>
+              {SUBTITLE[tab]}
+            </p>
+          </div>
         </header>
       )}
 
       <main style={{ flex: 1, minHeight: 0 }}>
-        {tab === "chat" && <ChatScreen />}
+        {tab === "chat" && <ChatScreen onOpenVoice={() => openTab("voice")} />}
         {tab === "health" && <HealthDashboardScreen />}
         {tab === "voice" && <VoicePanel />}
       </main>
@@ -136,10 +126,10 @@ function Shell() {
         style={{
           display: "flex",
           gap: space.half,
-          padding: `${space.half}px ${space.x1}px`,
-          paddingBottom: `calc(${space.half}px + env(safe-area-inset-bottom, 0px))`,
-          borderTop: `1px solid ${chrome.border}`,
-          background: chrome.background,
+          padding: `${space.x1}px ${space.x1}px`,
+          paddingBottom: `calc(${space.x1}px + env(safe-area-inset-bottom, 0px))`,
+          borderTop: `1px solid ${colors.border}`,
+          background: colors.card,
         }}
       >
         <TabButton
@@ -147,24 +137,21 @@ function Shell() {
           onClick={() => openTab("chat")}
           label="Chat"
           hint="Typed conversation with Shravaan"
-          icon={<ChatIcon size={21} />}
-          chrome={chrome}
+          icon={<ChatIcon size={22} />}
         />
         <TabButton
           active={tab === "health"}
           onClick={() => openTab("health")}
           label="Health"
           hint="Your vitals, activity and sleep"
-          icon={<HeartPulseIcon size={21} />}
-          chrome={chrome}
+          icon={<HeartPulseIcon size={22} />}
         />
         <TabButton
           active={tab === "voice"}
           onClick={() => openTab("voice")}
           label="Voice"
           hint="Talk to Shravaan out loud"
-          icon={<MicIcon size={21} />}
-          chrome={chrome}
+          icon={<MicIcon size={22} />}
         />
       </nav>
     </div>
@@ -172,18 +159,51 @@ function Shell() {
 }
 
 /**
+ * The app's mark beside its name: the three bars of the home-screen icon
+ * (scripts/make-icons.py), in a soft accent tile. It is the one piece of
+ * identity on the chat and voice screens, and it is decorative — the name next
+ * to it is the heading.
+ */
+function AppMark() {
+  const { colors } = useTheme();
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: 40,
+        height: 40,
+        flex: "0 0 auto",
+        borderRadius: radius.md,
+        background: colors.accentSoft,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 3,
+      }}
+    >
+      {[10, 18, 10].map((h, i) => (
+        <span
+          key={i}
+          style={{ width: 4, height: h, borderRadius: radius.pill, background: colors.accent }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/**
  * One tab.
  *
  * THREE SIGNALS FOR THE ACTIVE STATE, AND COLOUR IS ONLY ONE (§25). The open tab
- * gets the accent, a slightly heavier label, and a short indicator bar above the
- * icon. Anyone who cannot separate the accent from the muted grey still has the
- * bar, and a screen reader has `aria-current="page"`, which is the fact the
- * colour is only a picture of.
+ * gets the accent, a heavier label, and a soft pill behind its icon. Anyone who
+ * cannot separate the accent from the muted grey still has the pill, and a
+ * screen reader has `aria-current="page"`, which is the fact the colour is only
+ * a picture of.
  *
- * THE INDICATOR IS ALWAYS IN THE LAYOUT. It is rendered on every tab and made
+ * THE PILL IS ALWAYS IN THE LAYOUT. It is rendered on every tab and made
  * transparent on the inactive ones, rather than mounted only on the active one —
- * so switching tabs does not shift the icons by 3px, and the bar can transition
- * its own colour and width instead of appearing from nothing.
+ * so switching tabs does not shift the icons, and the pill can transition its
+ * own colour instead of appearing from nothing.
  *
  * THE PRESS IS A SURFACE, NOT A SCALE, for the same reason `PressableCard` says
  * so: a tab bar that rubber-bands under the thumb is the first thing to feel
@@ -195,14 +215,12 @@ function TabButton({
   label,
   hint,
   icon,
-  chrome,
 }: {
   active: boolean;
   onClick: () => void;
   label: string;
   hint: string;
   icon: React.ReactNode;
-  chrome: typeof LEGACY_DARK;
 }) {
   const { colors } = useTheme();
   const { pressed, handlers } = usePressState();
@@ -224,33 +242,36 @@ function TabButton({
       style={{
         flex: 1,
         minHeight: TOUCH_MIN,
-        padding: `${space.half}px 0 ${space.x1}px`,
+        padding: `${space.half}px 0`,
         border: "none",
         borderRadius: radius.md,
-        background: pressed ? colors.cardPressed : "transparent",
-        color: active ? chrome.accent : chrome.textMuted,
+        background: "transparent",
+        color: active ? colors.accent : colors.textMuted,
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        gap: 3,
-        ...typography.caption,
-        fontWeight: active ? 650 : 500,
+        gap: space.half,
+        ...typography.label,
+        fontWeight: active ? 700 : 500,
         cursor: "pointer",
-        transition: `color ${motion.fast}ms ${motion.standard}, background-color ${motion.fast}ms ${motion.standard}`,
+        transition: `color ${motion.fast}ms ${motion.standard}`,
       }}
     >
       <span
         aria-hidden="true"
         style={{
-          width: active ? 18 : 6,
-          height: 3,
+          width: 60,
+          height: 32,
           borderRadius: radius.pill,
-          background: active ? chrome.accent : "transparent",
-          marginBottom: 3,
-          transition: `width ${motion.base}ms ${motion.standard}, background-color ${motion.fast}ms ${motion.standard}`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: active ? colors.accentSoft : pressed ? colors.cardPressed : "transparent",
+          transition: `background-color ${motion.base}ms ${motion.standard}`,
         }}
-      />
-      {icon}
+      >
+        {icon}
+      </span>
       {label}
     </button>
   );

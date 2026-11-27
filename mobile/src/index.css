@@ -22,14 +22,69 @@ body {
     "Segoe UI",
     Roboto,
     sans-serif;
-  background: #0f172a;
-  color: #0f172a;
+  /* The light theme's own background and text, so the first frame before React
+     mounts is already the calm palette rather than a flash of navy.
+     ThemeProvider takes over from here. */
+  background: #f6f4ef;
+  color: #24302d;
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
 }
 
-button {
+button,
+input,
+select,
+textarea {
   font: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--sh-faint, #8b9590);
+  opacity: 1;
+}
+
+/* A keyboard user's focus, in the accent. Pointer taps do not draw it. */
+:focus-visible {
+  outline: 2px solid var(--sh-accent, #2f7a6f);
+  outline-offset: 2px;
+}
+
+/* The composer draws its own focus on the pill around the input. */
+.sh-composer-input:focus-visible {
+  outline: none;
+}
+
+/*
+ * Chat and voice. Both are decoration beside words that already say the same
+ * thing — the typing dots carry an aria-label, and the listening halo sits
+ * under "Listening… tap to stop" — so the reduced-motion block below can switch
+ * them off like everything else.
+ */
+@keyframes sh-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: translate3d(0, 0, 0);
+  }
+  30% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes sh-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.2;
+  }
 }
 
 /*

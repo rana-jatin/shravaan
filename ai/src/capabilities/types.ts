@@ -29,6 +29,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import type { Motion, Telemetry } from "@sp-i/protocol/device.ts";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { Log } from "@sp-i/shared/domain/log.ts";
 import type { HttpFetch, StreamFetch } from "@sp-i/shared/providers/http.ts";
@@ -150,7 +151,9 @@ export type SessionContributions = {
    * and entitlements belong in it; a health record does not, however
    * convenient the same client makes it. The service refuses to put one there
    * and there is a test on that side asserting the absence. Readings reach a
-   * prompt by `fetchHealthSnapshot` below or not at all.
+   * prompt only by `fetchHealthSnapshot`. The device's separate sensor buffer
+   * reaches the model only when it asks, through the `device_readings` tool
+   * (tools/device-sensors.ts).
    */
   fetchContext?: (uid: string) => Promise<JsonContext | null>;
   /**
@@ -244,7 +247,38 @@ export type CapabilityReport = {
    * gates; a route serves a screen. See docs/09 §7.
    */
   routes?: CapabilityRoute[];
+
+  /**
+   * What a device's own sensors reported (`telemetry` on the device socket),
+   * for the person that device was admitted as.
+   *
+   * ON THE REPORT for the reason `routes` is: a capability that is not
+   * configured has no handler, and the gateway drops the message, as it drops
+   * any message nobody uses. Synchronous, and must not throw: it runs inside
+   * the socket's message handler, every couple of seconds per device.
+   */
+  onTelemetry?: TelemetryHandler;
+
+  /**
+   * A device's raw motion stream (`motion` on the device socket), a batch every
+   * quarter second per device. Same rules as `onTelemetry`: absent when
+   * unconfigured, synchronous, must not throw. Anything slow (a network hop)
+   * is the handler's to queue.
+   */
+  onMotion?: MotionHandler;
 };
+
+/** `uid` is who the device was admitted as, never anything the message says. */
+export type TelemetryHandler = (uid: string, reading: Telemetry) => void;
+
+/**
+ * Where a batch came from. `connection` is new for every connection, so one
+ * device's stream is never continued by another's, nor by its own after a
+ * reconnect, when its frames no longer follow on.
+ */
+export type MotionSource = { uid: string; connection: string };
+
+export type MotionHandler = (from: MotionSource, batch: Motion) => void;
 
 /**
  * Who is calling a capability route. Always somebody.

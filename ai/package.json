@@ -11,6 +11,7 @@
     "typecheck": "tsc -p . --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "device": "node --experimental-strip-types --env-file=../.env scripts/device-client.ts",
+    "sensors:fake": "node --experimental-strip-types scripts/fake-sensors.ts",
     "render:holding": "node --experimental-strip-types --env-file=../.env scripts/render-holding-audio.ts",
     "verify:tools": "node --experimental-strip-types --env-file=../.env scripts/verify-tool-calling.ts",
     "verify:panchang": "node --experimental-strip-types --env-file=../.env scripts/verify-panchang.ts",

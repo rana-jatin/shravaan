@@ -24,6 +24,9 @@ import { calendarCapability } from "./calendar.ts";
 import { panchangCapability } from "./panchang.ts";
 import { emergencyCapability } from "./emergency.ts";
 import { voiceCapability } from "./voice.ts";
+import { sensorsCapability } from "./sensors.ts";
+import { talkCapability } from "./talk.ts";
+import { fallCapability } from "./fall.ts";
 
 export const CAPABILITIES: readonly Capability[] = [
   coreCapability,
@@ -50,4 +53,13 @@ export const CAPABILITIES: readonly Capability[] = [
   // Last: it is about the device, not about anything the person asks after,
   // and it is off unless a deployment decided who may consent (ADR 0015 OQ3).
   voiceCapability,
+  // About the device too, and it has no tools at all: it keeps what the
+  // device's sensors report, for the phone's Health tab.
+  sensorsCapability,
+  // And this: it opens the device's ear when the phone is tapped, and has no
+  // tools either. Off unless TAP_TO_TALK_ENABLED.
+  talkCapability,
+  // And this: the ESP32's motion stream, to the fall model in its own
+  // process. No tools. Off unless FALL_DETECTOR_URL.
+  fallCapability,
 ];

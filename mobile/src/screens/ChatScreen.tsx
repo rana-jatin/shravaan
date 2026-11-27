@@ -1,18 +1,14 @@
 import { ChatPanel } from "../ChatPanel";
 
 /**
- * The chat tab, unchanged.
+ * The chat tab.
  *
- * A pass-through, and deliberately nothing more: `ChatPanel` and its Groq client
- * were left exactly as they were when the health tab was added, so nothing about
- * the typed conversation moved. This file exists to give the tab the same
+ * A pass-through, and deliberately nothing more: `ChatPanel` owns the Groq
+ * client and the transcript. This file exists to give the tab the same
  * screen-shaped entry point the health screens have — `screens/` is where a tab
- * begins — rather than to wrap the panel in anything.
- *
- * It is also where the chat screen would pick up the theme if the tokens are ever
- * taken through it. Today it does not: the panel still draws its own dark
- * literals, which is why the shell keeps the chat tab dark in both themes.
+ * begins — and to carry the one thing the panel needs from the shell: a way to
+ * send somebody to the Voice tab from the welcome screen.
  */
-export function ChatScreen() {
-  return <ChatPanel />;
+export function ChatScreen({ onOpenVoice }: { onOpenVoice?: () => void }) {
+  return <ChatPanel onOpenVoice={onOpenVoice} />;
 }

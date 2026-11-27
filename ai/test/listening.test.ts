@@ -84,6 +84,14 @@ describe("listening — a device that streams all day", () => {
     assert.equal(sent(h, "listen"), 0);
     assert.equal(sent(h, "sleep"), 0);
   });
+
+  it("reads as always listening, with no ear for anybody to wake", async () => {
+    const h = makeSession();
+    await h.session.start();
+
+    assert.equal(h.session.wakesOnDemand, false);
+    assert.equal(h.session.listening, true);
+  });
 });
 
 describe("listening — a device that waits to be woken", () => {
@@ -197,6 +205,26 @@ describe("listening — going back to sleep", () => {
     assert.equal(h.asr().closes, 1);
   });
 
+  // What the phone's tap to talk reads (capabilities/talk.ts) to say
+  // "listening" under the button, and to stop saying it.
+  it("reads as listening from the wake to the sleep, and not after a close", async () => {
+    const h = await onWake({ cfg: wakeConfig(20) });
+    assert.equal(h.session.wakesOnDemand, true);
+    assert.equal(h.session.listening, false, "asleep from hello");
+
+    h.session.wake("phone_tap");
+    assert.equal(h.session.listening, true, "from the moment it is asked, before the socket opens");
+    h.asr().open();
+
+    await waitFor(() => sent(h, "sleep") === 1, "the sleep");
+    assert.equal(h.session.listening, false);
+
+    h.session.wake("phone_tap");
+    assert.equal(h.session.listening, true);
+    h.session.close("test");
+    assert.equal(h.session.listening, false, "a closed session hears nothing, whatever its socket");
+  });
+
   it("is not an outage: no reopen, no degradation, no failover", async () => {
     const h = await onWake({ cfg: wakeConfig(20) });
     h.session.wake("push_to_talk");
@@ -306,6 +334,84 @@ describe("listening — going back to sleep", () => {
 
     h.session.mediaEnded();
     await waitFor(() => sent(h, "sleep") === 1, "the sleep once the music ended");
+  });
+});
+
+// The phone's stop (capabilities/talk.ts). A microphone somebody turned off
+// goes off then, not at the next quiet pause, and stays off until something
+// opens it again on purpose.
+describe("listening — stopped from the phone", () => {
+  it("closes the ear at once, without waiting for a quiet pause", async () => {
+    const h = await onWake(); // a minute's quiet time: only the stop can close it here
+    h.session.wake("phone_tap");
+    h.asr().open();
+
+    h.session.sleep("phone_tap");
+
+    assert.equal(sent(h, "sleep"), 1, "the device is told to stop streaming");
+    assert.equal(h.asr().closes, 1);
+    assert.equal(h.session.listening, false);
+    assert.ok(
+      h.logs.some(
+        (l) =>
+          l.msg === "asr asleep" &&
+          l.extra["why"] === "asked" &&
+          l.extra["trigger"] === "phone_tap",
+      ),
+    );
+  });
+
+  it("cuts somebody off mid-sentence, because they pressed stop", async () => {
+    const h = await onWake();
+    h.session.wake("phone_tap");
+    h.asr().open();
+    h.asr().speechStart();
+    h.asr().partial("mujhe yeh batao");
+
+    h.session.sleep("phone_tap");
+
+    assert.equal(sent(h, "sleep"), 1);
+    assert.equal(h.session.listening, false);
+  });
+
+  it("cancels a reopen, so the ear does not come back a moment after the stop", async () => {
+    const h = await onWake();
+    h.session.wake("phone_tap");
+    h.asr().open();
+    h.asr().dropSocket(1006);
+    assert.equal(h.session.listening, true, "between reopen attempts still counts as listening");
+
+    h.session.sleep("phone_tap");
+    await pause(500);
+
+    assert.equal(h.asrs.length, 1, "no socket reopened after the stop");
+    assert.equal(sent(h, "sleep"), 1);
+    assert.equal(h.session.listening, false);
+  });
+
+  it("does nothing for a device that streams all day, or for an ear already shut", async () => {
+    const always = makeSession();
+    await always.session.start();
+    always.session.sleep("phone_tap");
+    assert.equal(always.asr().closes, 0);
+    assert.equal(sent(always, "sleep"), 0);
+
+    const h = await onWake();
+    h.session.sleep("phone_tap");
+    assert.equal(sent(h, "sleep"), 0, "asleep since hello: there is nothing to stop");
+  });
+
+  it("is not a mute: a reminder still opens the ear for its answer", async () => {
+    const h = await onWake();
+    h.session.wake("phone_tap");
+    h.asr().open();
+    h.session.sleep("phone_tap");
+
+    const result = await h.session.speakProactively(REMINDER);
+
+    assert.equal(result.spoken, true);
+    assert.equal(sent(h, "listen"), 2);
+    assert.equal(h.session.listening, true);
   });
 });
 

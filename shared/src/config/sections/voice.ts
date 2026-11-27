@@ -103,6 +103,17 @@ export function voiceSection({
        * it is an unconfirmed dose, and the ladder already handles that.
        */
       idleMs: positive("LISTEN_IDLE_MS", 10000),
+      /**
+       * Let the phone wake the person's device: a tap on the Voice tab calls
+       * `POST /api/cap/talk/wake` (ai/src/capabilities/talk.ts), for a device
+       * with no wake word of its own, like the ESP32 in esp32/.
+       *
+       * OFF BY DEFAULT, because it lets an HTTP caller open a microphone in
+       * somebody's home. The caller is admitted the way the device socket
+       * admits a device, and learns only whether the ear opened, never what
+       * it heard.
+       */
+      tapToTalk: opt("TAP_TO_TALK_ENABLED", "false") === "true",
     },
 
     /**

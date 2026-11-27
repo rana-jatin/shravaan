@@ -13,7 +13,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEVICE_TO_SERVER_TYPES,
+  MAX_MOTION_FRAMES,
   SERVER_TO_DEVICE_TYPES,
+  motionFrameCount,
   parseDeviceMessage,
   parseServerMessage,
 } from "../src/device.ts";
@@ -99,6 +101,62 @@ test("a device field of the wrong type is dropped and the rest of the message st
 
   const wake = parseDeviceMessage({ type: "wake", trigger: 7, voice: { match: "no" } });
   assert.deepEqual(wake, { ok: true, message: { type: "wake" } });
+});
+
+test("telemetry keeps the numbers it was sent and drops anything that is not one", () => {
+  const parsed = parseDeviceMessage({
+    type: "telemetry",
+    heart_rate_bpm: 71,
+    spo2_percent: "97",
+    pulse_rate_bpm: null,
+    temperature_c: 36.2,
+    accel_g: [0, 0, 1],
+  });
+  assert.deepEqual(parsed, {
+    ok: true,
+    message: { type: "telemetry", heart_rate_bpm: 71, temperature_c: 36.2 },
+  });
+
+  // Nothing measured is still a message: the device is there.
+  assert.deepEqual(parseDeviceMessage({ type: "telemetry" }), {
+    ok: true,
+    message: { type: "telemetry" },
+  });
+});
+
+test("motion is whole frames of base64 with a place in the stream, or it is nothing", () => {
+  const frame = "AAD4AAAAAAAAAAAA"; // one 12-byte frame is exactly 16 characters
+  assert.equal(motionFrameCount(frame), 1);
+  assert.equal(motionFrameCount(frame.repeat(MAX_MOTION_FRAMES)), MAX_MOTION_FRAMES);
+  assert.equal(
+    motionFrameCount(frame.repeat(MAX_MOTION_FRAMES + 1)),
+    null,
+    "more than two seconds",
+  );
+  assert.equal(motionFrameCount(""), null, "no frames");
+  assert.equal(motionFrameCount("AAD4AAAAAAAA"), null, "nine bytes: not a whole frame");
+  assert.equal(motionFrameCount("AAD4AAAAAAAAAA=="), null, "padding means a partial frame");
+  assert.equal(motionFrameCount("AAD4AAAA!AAAAAAA"), null, "not base64");
+
+  const ok = { type: "motion", seq: 400, hz: 200, frames: frame };
+  assert.deepEqual(parseDeviceMessage({ ...ok, extra: 1 }), { ok: true, message: ok });
+
+  // One bad field spoils the batch, unlike telemetry: frames with no place in
+  // the stream, or that are not whole, would put every sample after them out.
+  for (const bad of [
+    { ...ok, seq: -1 },
+    { ...ok, seq: 1.5 },
+    { ...ok, seq: "400" },
+    { ...ok, hz: 0 },
+    { ...ok, frames: "AAD4" },
+    { type: "motion", seq: 0, hz: 200 },
+  ]) {
+    assert.deepEqual(
+      parseDeviceMessage(bad),
+      { ok: false, reason: "malformed", type: "motion" },
+      JSON.stringify(bad),
+    );
+  }
 });
 
 test("a device message that cannot mean anything is malformed, and says which type it claimed", () => {

@@ -1,12 +1,18 @@
 import type { CSSProperties } from "react";
 
 /**
- * The design tokens the health dashboard is drawn from.
+ * The design tokens every tab is drawn from — chat, voice and health alike.
  *
- * The chat UI wrote its colours as literals inline (`#0f172a`, `#3b82f6`); this
- * module is those same values named, plus the ones a light theme needs. Chat is
- * deliberately left on its literals — it is unchanged, and a token sweep across
- * it would be a refactor riding along on a feature.
+ * CALM AND LIGHT BY DEFAULT. The app opened on a near-black navy for its first
+ * versions; it now opens on a warm off-white with white cards, soft charcoal
+ * text and one muted teal accent. The people this is for are often older and
+ * reading in daylight, and a dark screen full of saturated blue read as a
+ * developer tool rather than a companion. Dark is still here, opt-in from the
+ * health tab's ⋮ menu, for the evening.
+ *
+ * Text is never pure black and the background never pure white: both ends of
+ * the scale are pulled in a little, which keeps body text well above 4.5:1
+ * while taking the glare out of a full white page.
  *
  * Two rules the palette below is built to keep:
  *
@@ -119,6 +125,16 @@ export type ThemeColors = {
   /** The scrim behind the device sheet. */
   scrim: string;
   sleep: { deep: string; light: string; rem: string; awake: string };
+  /**
+   * The three axes of a motion sensor, on the fall detector's charts. Three
+   * hues because x, y and z are three things, not one thing at three strengths,
+   * and the same three mark the axes of the 3D view so a line in the chart can
+   * be found in the cube. Identity only: an axis is never coloured by what it
+   * read. Blue, orange and aqua, in that order, are a set that stays apart for
+   * the common colour-vision deficiencies on both surfaces; the charts still
+   * name each line, because aqua on white is under 3:1.
+   */
+  axes: { x: string; y: string; z: string };
 };
 
 export type Theme = {
@@ -158,31 +174,40 @@ const dark: ThemeColors = {
   skeletonSheen: "#243357",
   scrim: "rgba(2, 6, 23, 0.62)",
   sleep: { deep: "#2f6fe0", light: "#5f93ee", rem: "#9bbdf7", awake: "#475569" },
+  axes: { x: "#3987e5", y: "#d95926", z: "#199e70" },
 };
 
+/**
+ * The default. A warm paper background, white cards, and a teal accent that
+ * carries white text at 5:1. `live` is a yellower green than the accent so the
+ * "Live" dot never reads as a button, and the sleep ramp is lavender — still one
+ * hue, still distinguishable without colour vision, and the colour people
+ * already associate with night.
+ */
 const light: ThemeColors = {
-  background: "#f4f6fb",
+  background: "#f6f4ef",
   card: "#ffffff",
   cardRaised: "#ffffff",
-  cardPressed: "#eef2f9",
-  cardSunken: "#f0f3f9",
-  border: "#e3e8f0",
-  borderStrong: "#cfd6e3",
-  text: "#101828",
-  textMuted: "#5a6478",
-  textFaint: "#8a93a6",
-  accent: "#2563eb",
-  accentSoft: "rgba(37, 99, 235, 0.10)",
+  cardPressed: "#efece5",
+  cardSunken: "#f2efe9",
+  border: "#e8e3da",
+  borderStrong: "#d6cfc3",
+  text: "#24302d",
+  textMuted: "#5d6965",
+  textFaint: "#8b9590",
+  accent: "#2f7a6f",
+  accentSoft: "rgba(47, 122, 111, 0.11)",
   accentInk: "#ffffff",
-  live: "#0f9d6e",
-  liveSoft: "rgba(15, 157, 110, 0.12)",
-  notice: "#b45309",
-  noticeSoft: "rgba(180, 83, 9, 0.10)",
-  track: "#e7ecf5",
-  skeleton: "#e9edf4",
-  skeletonSheen: "#f4f7fb",
-  scrim: "rgba(16, 24, 40, 0.34)",
-  sleep: { deep: "#2563eb", light: "#6a9bf2", rem: "#a7c4f8", awake: "#c3cad8" },
+  live: "#3a8550",
+  liveSoft: "rgba(58, 133, 80, 0.11)",
+  notice: "#a5600f",
+  noticeSoft: "rgba(196, 128, 40, 0.11)",
+  track: "#ece8e0",
+  skeleton: "#ece8e0",
+  skeletonSheen: "#f6f3ee",
+  scrim: "rgba(36, 48, 45, 0.28)",
+  sleep: { deep: "#5b60b5", light: "#8b8fd4", rem: "#b9bbe7", awake: "#d9d4ca" },
+  axes: { x: "#2a78d6", y: "#eb6834", z: "#1baf7a" },
 };
 
 export const themes: Record<ThemeMode, Theme> = {
@@ -195,7 +220,9 @@ export const themes: Record<ThemeMode, Theme> = {
   light: {
     mode: "light",
     colors: light,
-    cardShadow: "0 1px 2px rgba(16, 24, 40, 0.05)",
-    raisedShadow: "0 2px 10px rgba(16, 24, 40, 0.07), 0 1px 2px rgba(16, 24, 40, 0.05)",
+    // Warm-tinted rather than blue-black, so a card's edge reads as paper on
+    // paper instead of a grey smudge on cream.
+    cardShadow: "0 1px 2px rgba(64, 52, 32, 0.05)",
+    raisedShadow: "0 4px 16px rgba(64, 52, 32, 0.07), 0 1px 2px rgba(64, 52, 32, 0.04)",
   },
 };

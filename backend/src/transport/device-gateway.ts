@@ -25,6 +25,8 @@ import { parseDeviceMessage, type Hello, type ServerToDevice } from "@sp-i/proto
 import type { Log } from "@sp-i/shared/domain/log.ts";
 import { Session, type SessionDeps } from "@sp-i/ai/orchestrator/session.ts";
 import type { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
+import { randomUUID } from "node:crypto";
+import type { MotionHandler, TelemetryHandler } from "@sp-i/ai/capabilities/types.ts";
 import type { Credentials, DeviceAuth } from "../composition/device-auth.ts";
 
 /** What a transport must offer for a device on it. */
@@ -68,6 +70,15 @@ export type DeviceGatewayDeps = {
   deviceAuth: DeviceAuth;
   sessions: SessionRegistry;
   session: SharedSessionDeps;
+  /**
+   * Who keeps a device's `telemetry`: the capabilities that asked for it.
+   * Empty or absent, and the message is dropped like any other nobody uses.
+   */
+  telemetry?: readonly TelemetryHandler[];
+  /** Who reads a device's `motion` stream. Same rule: absent, it is dropped. */
+  motion?: readonly MotionHandler[];
+  /** A new id per connection, for motion handlers. A test pins it. */
+  connectionId?: () => string;
 };
 
 export type DeviceGateway = {
@@ -87,10 +98,16 @@ export function credentialsOf(hello: Hello): Credentials {
 
 export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
   const { log, deviceAuth, sessions } = deps;
+  const telemetryHandlers = deps.telemetry ?? [];
+  const motionHandlers = deps.motion ?? [];
+  const connectionId = deps.connectionId ?? randomUUID;
 
   return {
     attach(conn) {
       let session: Session | null = null;
+      // Not the sid: a device that reconnects resumes its sid, and its frames
+      // after a reconnect do not follow on from the ones before it.
+      const connection = connectionId();
       // Set on the first hello, not when its session exists: admission is a
       // network hop now, and a second hello sent while the first is being
       // checked must not open a second session.
@@ -202,6 +219,43 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
             case "voice_forgotten":
               session?.voiceForgotten(msg.existed);
               return;
+
+            // What the device's sensors measured, filed under the person the
+            // device was ADMITTED as. Before admission there is nobody to file
+            // it under, and it is dropped, like audio before a hello. A
+            // handler that throws costs that one reading, not the connection.
+            case "telemetry": {
+              if (!session) return;
+              const uid = session.uid;
+              for (const handle of telemetryHandlers) {
+                try {
+                  handle(uid, msg);
+                } catch (err) {
+                  log("error", "telemetry handler failed", {
+                    err: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              }
+              return;
+            }
+
+            // The motion sensor's raw stream, for the fall model. Filed like
+            // telemetry, under the admitted person and never before a hello,
+            // and keyed by this connection so streams never join up.
+            case "motion": {
+              if (!session) return;
+              const from = { uid: session.uid, connection };
+              for (const handle of motionHandlers) {
+                try {
+                  handle(from, msg);
+                } catch (err) {
+                  log("error", "motion handler failed", {
+                    err: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              }
+              return;
+            }
 
             case "hello":
               if (helloSeen) return;

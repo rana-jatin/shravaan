@@ -35,7 +35,7 @@ const SOURCES = [
   { label: "SpO₂", key: "always" },
   { label: "Pulse", key: "always" },
   { label: "Temperature", key: "temperature" },
-  { label: "Steps", key: "always" },
+  { label: "Steps", key: "steps" },
   { label: "Sleep", key: "sleep" },
 ] as const;
 
@@ -68,7 +68,7 @@ export function DeviceSheet({
   onSync: () => void;
   onClose: () => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, mode } = useTheme();
   const panel = useRef<HTMLDivElement>(null);
   const restoreTo = useRef<Element | null>(null);
 
@@ -130,7 +130,13 @@ export function DeviceSheet({
           borderTopLeftRadius: radius.xl,
           borderTopRightRadius: radius.xl,
           padding: `${space.x1_5}px ${space.x2}px calc(${space.x3}px + env(safe-area-inset-bottom, 0px))`,
-          boxShadow: "0 -8px 40px rgba(2, 6, 23, 0.4)",
+          // Lift is what separates the sheet from the page in both themes, but a
+          // navy shadow on the cream page reads as a smudge, so light gets a
+          // warm, softer one.
+          boxShadow:
+            mode === "light"
+              ? "0 -8px 32px rgba(64, 52, 32, 0.12)"
+              : "0 -8px 40px rgba(2, 6, 23, 0.4)",
           animation: `sensor-sheet-in ${motion.slow}ms ${motion.standard} both`,
         }}
       >
@@ -311,7 +317,11 @@ export function DeviceSheet({
             const available =
               paired &&
               (row.key === "always" ||
-                (row.key === "temperature" ? availability.temperature : availability.sleep));
+                (row.key === "temperature"
+                  ? availability.temperature
+                  : row.key === "steps"
+                    ? availability.steps
+                    : availability.sleep));
             return (
               <KeyValueRow
                 key={row.label}

@@ -8,11 +8,21 @@
  * outside the conversation needs a way in, and this is the only one.
  *
  * IT IS DELIBERATELY THE NARROWEST DOOR THAT WORKS. A holder of a `LiveSession`
- * can say one prepared thing and read the session's phase and language. It
- * cannot run a turn, reach the model, touch the store, or read the transcript.
- * The reason is not tidiness: a background job that could drive a conversation
- * is a background job that can talk over a person indefinitely, and the failure
- * would be invisible to everyone except the person in the room.
+ * can say one prepared thing, open or close the ear of a device that waits to be
+ * woken, and read the session's phase and language. It cannot run a turn, reach the
+ * model, touch the store, or read the transcript. The reason is not tidiness: a
+ * background job that could drive a conversation is a background job that can
+ * talk over a person indefinitely, and the failure would be invisible to
+ * everyone except the person in the room.
+ *
+ * WAKE AND SLEEP ARE THE VERBS THAT ARE NOT SPEECH. Waking is here because a
+ * reminder already does it (speaking opens the ear for the answer) and the
+ * phone's tap to talk needs it too (capabilities/talk.ts). What it opens is the
+ * person's own conversation, answered on their own device: the caller learns
+ * that the ear is open and never a word of what it heard. It closes itself
+ * after LISTEN_IDLE_MS of quiet. Sleep closes it at once, because the person
+ * pressed stop on the phone and a microphone somebody turned off must go off
+ * then, not at the next gap. Closing an ear can only ever hear less.
  *
  * WHY A STRUCTURAL TYPE AND NOT `Session`. Nothing here imports the
  * orchestrator, so the registry is testable against a two-line fake and
@@ -73,7 +83,27 @@ export type LiveSession = {
   readonly phase: TurnPhase;
   readonly state: Readonly<SessionState>;
   readonly closed: boolean;
+  /**
+   * The device holds its microphone until something wakes it (`hello.listen:
+   * "on_wake"`). False for a device that streams all day, which has no ear to
+   * open because it never closed one.
+   */
+  readonly wakesOnDemand: boolean;
+  /** The ear is open now, or reopening after a dropped socket. */
+  readonly listening: boolean;
   speakProactively(utterance: ProactiveSpeech): Promise<ProactiveResult>;
+  /**
+   * Open the ear, exactly as the device's own wake would, and with nobody's
+   * voice attached: what follows is `unknown`, which withholds nothing. Does
+   * nothing for a device that streams all day, or for a closed session.
+   */
+  wake(trigger: string): void;
+  /**
+   * Close the ear now, mid-sentence if need be, and tell the device to stop
+   * streaming. A reminder can still open it again. Does nothing for a device
+   * that streams all day, a closed session, or an ear already shut.
+   */
+  sleep(trigger: string): void;
 };
 
 export class SessionRegistry {

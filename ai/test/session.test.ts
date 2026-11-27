@@ -917,5 +917,6 @@ describe("session — the health snapshot (ADR 0014)", () => {
     const h = await opened({ clock: movableClock() });
     await turn(h, "Namaste");
     assert.ok(!system(h).includes("Health readings"));
+    assert.ok(!system(h).includes("Fresh companion-device sensor readings"));
   });
 });

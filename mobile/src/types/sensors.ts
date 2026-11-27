@@ -14,7 +14,9 @@
  *  - Nothing here carries a severity, a band, or a verdict. An `Anomaly` is a
  *    comparison against this person's own recent readings, phrased as one; it is
  *    not a judgement about the reading, and there is no field in which one could
- *    be smuggled to the UI.
+ *    be smuggled to the UI. The one exception is `FallReport`, which carries the
+ *    fall model's decision, labelled as the model's, with a time and nothing
+ *    more.
  */
 
 /** A vital with a live value, its own detail view, and a place in the grid. */
@@ -28,7 +30,9 @@ export type ConnectionState = "connected" | "syncing" | "disconnected" | "no-dev
  * Where the readings come from. A band measures the vitals; a phone measures
  * only how it moves, so a phone feed has no heart rate, SpO₂, pulse,
  * temperature or sleep, and the screen says that plainly rather than drawing
- * dashes that read as "waiting" (docs/09 step 7.4).
+ * dashes that read as "waiting" (docs/09 step 7.4). The companion device's own
+ * sensors (deviceSensorService.ts) are a band in this sense: they measure
+ * vitals.
  */
 export type SensorSource = "band" | "phone";
 
@@ -57,6 +61,47 @@ export type SensorSnapshot = {
   /** minutes, today */
   activeMinutes?: number;
   timestamp: number;
+};
+
+/**
+ * The companion device's motion sensor (an MPU-6050), newest sample. Raw
+ * physics, not a verdict: no step count, no "fall", no "active". Acceleration
+ * includes gravity, so a device lying still reads about 1 g in total.
+ */
+export type MotionReading = {
+  /** g, per device axis */
+  accel: { x: number; y: number; z: number };
+  /** degrees per second, per device axis */
+  gyro: { x: number; y: number; z: number };
+  at: number;
+};
+
+/**
+ * The fall detector's state for this person, as the server reports it
+ * (`GET /api/cap/fall/status`, ai/src/capabilities/fall.ts):
+ *
+ *   watching       the device's motion is arriving and being scored
+ *   starting       motion is arriving, and no answer has come back yet
+ *   not_answering  motion is arriving, and the detector is not running
+ *   refused        the detector will not score this device's motion
+ *   no_motion      nothing from the device's motion sensor lately
+ */
+export type FallDetectorState = "watching" | "starting" | "not_answering" | "refused" | "no_motion";
+
+/**
+ * What the SisFall model decided about this person's motion: the ONE verdict
+ * in this file, and it is the model's, not this app's. A time per fall and
+ * nothing else: no probability, no severity. The detector was validated on
+ * SisFall recordings and not on this device, and nobody is notified of a fall
+ * it reports. The card says both.
+ */
+export type FallReport = {
+  state: FallDetectorState;
+  /** The artifact that scored the motion, e.g. `fall_detector_v1`; null if none has. */
+  model: string | null;
+  lastScoredAt: number | null;
+  /** Newest first, the last day's, on this phone's clock. */
+  falls: { at: number }[];
 };
 
 /** One point on a chart. `value: null` means "no reading", which is not zero. */
@@ -138,10 +183,20 @@ export type Availability = {
   temperature: boolean;
   /** There is a sleep record for last night. */
   sleep: boolean;
+  /**
+   * The feed counts steps. False for a device with no step counter, and then
+   * the activity card says there is no step data rather than showing 0 steps.
+   */
+  steps: boolean;
 };
 
 export type SensorState = {
   source: SensorSource;
+  /**
+   * The mock: its states can be forced by hand from the ⋮ menu. A real feed's
+   * state is whatever it reports, so it gets no menu.
+   */
+  scripted: boolean;
   status: ConnectionState;
   lastSyncedAt: number | null;
   /**
@@ -157,6 +212,14 @@ export type SensorState = {
   loading: boolean;
   availability: Availability;
   anomaly: Anomaly | null;
+  /** The device's MPU-6050, when it has one and has sent a sample. */
+  motion?: MotionReading | null;
+  /**
+   * The fall detector, where the server runs one for this device. Absent for a
+   * feed that has none (the mock, the phone), and null when the server does
+   * not detect falls (no FALL_DETECTOR_URL), so the card is not drawn at all.
+   */
+  fall?: FallReport | null;
 };
 
 /** What the ⋮ menu can force, so every state in the brief is reachable by hand. */

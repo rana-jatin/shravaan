@@ -29,7 +29,9 @@ import {
   type Capability,
   type CapabilityLog,
   type CapabilityReport,
+  type MotionHandler,
   type SessionContributions,
+  type TelemetryHandler,
 } from "./types.ts";
 
 export type CapabilityWiring = {
@@ -54,6 +56,13 @@ export type CapabilityWiring = {
    * means composition starts no sweep.
    */
   escalationHandlers: Map<string, EscalationHandler>;
+  /**
+   * Who keeps what a device's sensors report. Empty means the device gateway
+   * drops `telemetry`, as it did before any capability wanted it.
+   */
+  telemetryHandlers: TelemetryHandler[];
+  /** Who reads a device's `motion` stream. Empty means the gateway drops it. */
+  motionHandlers: MotionHandler[];
   /** Release every capability's timers. Called from the server's shutdown. */
   dispose(): void;
 };
@@ -117,6 +126,8 @@ export function registerCapabilities(
   const disposers: Array<() => void> = [];
   const occurrenceHandlers = new Map<string, OccurrenceHandler>();
   const escalationHandlers = new Map<string, EscalationHandler>();
+  const telemetryHandlers: TelemetryHandler[] = [];
+  const motionHandlers: MotionHandler[] = [];
 
   for (const capability of capabilities) {
     if (!capability.isConfigured(cfg)) {
@@ -142,6 +153,8 @@ export function registerCapabilities(
       if (report.dispose) disposers.push(report.dispose);
       if (report.onOccurrence) occurrenceHandlers.set(report.name, report.onOccurrence);
       if (report.escalation) escalationHandlers.set(report.name, report.escalation);
+      if (report.onTelemetry) telemetryHandlers.push(report.onTelemetry);
+      if (report.onMotion) motionHandlers.push(report.onMotion);
     } catch (err) {
       log("error", "capability failed to register — continuing without it", {
         capability: capability.name,
@@ -158,6 +171,8 @@ export function registerCapabilities(
     unconfigured,
     occurrenceHandlers,
     escalationHandlers,
+    telemetryHandlers,
+    motionHandlers,
     dispose() {
       for (const stop of disposers) {
         try {

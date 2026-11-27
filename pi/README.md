@@ -27,6 +27,9 @@ package is the same idea, ported to Linux + Python, with sensors added.
   (`docs/07-defect-register.md` D13).
 - `pi_client/fall/detector.py` — the SisFall model (`../SisFall_model/`) on
   the IMU's live stream.
+- `pi_client/fall/serve.py` — the same detector over HTTP on the laptop, for
+  the ESP32, which cannot run the model itself. Not used on the Pi. See
+  `../esp32/README.md`, "Fall detection".
 
 Sensor readings are published over MQTT by `sensor_loop` in `main.py`.
 Configure `DEVICE_ID` and `MQTT_BROKER_HOST` before running. An optional GPIO

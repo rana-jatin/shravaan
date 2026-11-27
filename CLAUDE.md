@@ -19,8 +19,9 @@ wiring-proof starter. `mobile/` is a phone-facing companion app: typed chat by
 default, answered by Groq rather than the voice pipeline, with a Voice mode
 that hands off to the same Sarvam ASR/LLM/TTS pipeline everything else in this
 file describes, and a Health tab — vitals, activity, sleep and trends from a
-wearable — which talks to no backend at all and reads a deterministic local
-mock instead. Chat and voice are two models but can be one memory: with
+wearable — which by default talks to no backend at all and reads a
+deterministic local mock instead (opted in, it reads the phone's own motion
+sensor, or the companion device's sensors through `backend`). Chat and voice are two models but can be one memory: with
 `CHAT_SHARED_MEMORY` on, what is typed (or photographed) in one is known in the
 other.
 
@@ -70,7 +71,13 @@ mobile/    React + Vite + TS phone UI — Groq text chat (POST, or the /chat
            health dashboard over a mock sensor feed, or the phone's own motion
            sensor with VITE_SENSORS=phone. Imports @sp-i/protocol and
            @sp-i/web-client, and no other workspace package
-pi/        Python — the real device: mic in/speaker out, onboard sensors
+pi/        Python — the real device: mic in/speaker out, onboard sensors.
+           Also the fall model's HTTP service for the ESP32
+           (`pi_client.fall.serve`), which runs on the laptop, not the Pi
+esp32/     Arduino — the same device on an ESP32-S3: mic, speaker, two
+           pulse sensors, a thermometer and a motion sensor, whose readings
+           it sends as `telemetry` on the voice socket, and every motion
+           frame as `motion`. Not npm; see its README
 elderguard-backend/
            Python — telemetry from the band, the anomaly bands, alerts, and
            the identity the companion reads at the top of a session. NOT an
@@ -155,8 +162,9 @@ pi/ ──ws──▶ backend/server.ts ──▶ ai/orchestrator Session (the t
                                             from ai/ + shared/config
 
 The three loops reach a live conversation through `SessionRegistry`, which
-hands back one verb: say this prepared sentence. A capability holding it cannot
-run a turn, reach the model, or read a transcript.
+hands back three verbs: say this prepared sentence, and open or close the ear
+of a device that waits to be woken. A capability holding it cannot run a turn,
+reach the model, or read a transcript.
 ```
 
 **The layering, and it points one way.**
@@ -415,8 +423,8 @@ paraphrase the numbers away.
   (ADR 0015 W-2). The voiceprint never leaves the device; the server only ever
   sees `{ match, score, model }`, and "learn my voice" is off unless
   `VOICE_ENROLMENT_ENABLED` (consent is ADR 0015 open question 3).
-- **The mobile Health tab reads a mock or the phone, never the safety
-  service.** By default vitals, activity, sleep and trends in `mobile/` come
+- **The mobile Health tab reads a mock, the phone, or the device, never the
+  safety service.** By default vitals, activity, sleep and trends in `mobile/` come
   from `mobile/src/services/mockSensorService.ts` — no WebSocket, no HTTP, no
   `elderguard-backend`. With `VITE_SENSORS=phone` they come from the phone
   (`phoneSensorService.ts`): steps from its accelerometer while the page is
@@ -429,7 +437,63 @@ paraphrase the numbers away.
   so swapping the feed is one implementation plus one argument to
   `useSensorData`. The tab compares a reading against the same person's recent
   readings and never against a band — the bands live in the Python service and
-  nowhere else, and that rule does not stop at the server.
+  nowhere else, and that rule does not stop at the server. The third feed is
+  `VITE_SENSORS=device` (`deviceSensorService.ts`): see the next entry. One
+  section reads none of the three: "How fall detection works", at the foot of
+  the tab, draws SisFall's own recordings cut into the fall model's 2 s windows
+  (`mobile/src/data/fall-windows.json`, written by
+  `mobile/scripts/make-fall-windows.py` with the model's own preprocessing and
+  the subject-held-out fold models). It is somebody else's data on purpose and
+  says so on screen; `mobile/test/fall-windows.test.ts` holds the file to
+  `preprocess.py`'s window grid and labels.
+- **A device's `telemetry` stays in this process, not the safety service.** With
+  `DEVICE_SENSORS_ENABLED`, a device's heart rate, SpO₂, pulse and temperature
+  (esp32/ sends them every two seconds) are kept per person for 24 hours IN THE
+  PROCESS by the `sensors` capability, and served at
+  `GET /api/cap/sensors/readings`, which the phone polls as `VITE_UID`. They
+  never reach the safety service, so they never meet its anomaly bands and
+  never alert anybody. That is a second, smaller copy of somebody's readings,
+  which the Vitals block of `.env.example` warns against, and it is kept small
+  on purpose: a display buffer, not a record. docs/09 8.4 is the path that
+  would put them in the record. It needs a phone credential, and 5.2 decided
+  phones do not log in. The device computes the numbers itself; the server
+  only drops values no person has (the safety service's ingest limits). The
+  voice model does not see them by default. `DEVICE_SENSORS_TOOL` registers
+  `device_readings`, a tool it calls when asked, which returns the latest frame
+  only if it is at most 10 seconds old. Nothing goes in the prompt: it was a
+  prompt block first, and a block that moved every turn sat ahead of the whole
+  history and broke the cached prefix (ADR 0016). A turn that asks costs one
+  more model round. Whether the model picks this tool over `recent_vitals` has
+  not been measured. Typed chat, sensor history, raw light levels and the
+  safety service stay outside it.
+- **The ESP32's falls are detected in another process, and only shown.** The
+  SisFall model cannot run on that chip, so the board sends every 200 Hz frame
+  of its MPU-6050 as `motion` (raw FIFO bytes, base64, a batch every quarter
+  second), and with `FALL_DETECTOR_URL` the `fall` capability forwards each
+  connection's stream, in order, to `python -m pi_client.fall.serve` on the
+  laptop. That runs the Pi's own `FallDetector`, `decode_fifo` and axis map, so
+  there is still one preprocessing implementation. A hole in `seq` starts the
+  detector again, never a window across it. A fall becomes a `FALL detected`
+  log line and a row on the phone's Health tab (`GET /api/cap/fall/status`,
+  the day's falls kept in the process, a time each and no probability), and
+  NOTHING ELSE: no alert, no question to the person, no family email, because
+  the companion's routes on the safety service cannot file a fall and the board
+  has no credential there. Making it alert is a change on that service, not
+  this one. See `ai/src/capabilities/fall.ts`.
+- **The phone can open a device's microphone, under `TAP_TO_TALK_ENABLED`.**
+  Off by default. The mobile Voice tab then offers "This device" (its own call,
+  as before) or "Companion device", where it closes its own call and a tap
+  calls `POST /api/cap/talk/wake`: every session of that person whose device
+  said `listen: "on_wake"` wakes, as a device's own wake would, and sleeps
+  after `LISTEN_IDLE_MS`. A second tap, or switching back to "This device",
+  calls `POST /api/cap/talk/sleep`, which closes the ear AT ONCE, mid-sentence
+  if need be (`Session#sleep`), and cancels a pending ASR reopen so the stop
+  is not undone a moment later. It is not a mute: a reminder can still open
+  the ear for its answer. `wake` and `sleep` are the verbs on `LiveSession`
+  beside speaking, and the caller learns whether the ear is open and never what
+  it heard. The ESP32 now says `on_wake`, since it has no wake word: before, it
+  streamed all day, and in the same room as the laptop's call both answered.
+  See `ai/src/capabilities/talk.ts`.
 - **Typed chat and the voice line share a memory only under
   `CHAT_SHARED_MEMORY`** — off by default, separate from `GROQ_ENABLED`,
   because it sends what was SAID on the India-resident line to Groq (docs/05
@@ -508,4 +572,4 @@ paraphrase the numbers away.
 | `docs/07-defect-register.md` | Known defects, with the mechanism for each. |
 | `docs/08-follow-ups.md` | What was deliberately not done, and why. |
 | `CONTRIBUTING.md` | Adding a capability, and the rules that go with it. |
-| `docs/adr/` | Fifteen decisions, including the ones still Proposed. |
+| `docs/adr/` | Sixteen decisions, including the ones still Proposed. |

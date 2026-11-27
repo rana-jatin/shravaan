@@ -86,7 +86,101 @@ export type VoiceEnrolment = { type: "voice_enrolment" } & EnrolmentReport;
 
 export type VoiceForgotten = { type: "voice_forgotten"; existed: boolean };
 
-export type DeviceToServer = Hello | Wake | MediaEnded | VoiceEnrolment | VoiceForgotten;
+/**
+ * What the device's own sensors measured just now, sent every few seconds
+ * (the ESP32 firmware in esp32/ sends one every two).
+ *
+ * EVERY FIELD IS OPTIONAL, AND ABSENT MEANS NOT MEASURED, never zero: no finger
+ * on the pulse sensor is no heart rate, not a heart rate of 0. A telemetry
+ * with no fields at all is still worth sending. It says the device is there
+ * and measuring nothing, which is what the phone shows as "connected".
+ *
+ * The device computes these values itself. Raw PPG samples do not travel. The
+ * server keeps them only where the `sensors` capability is configured, and
+ * drops them otherwise, the same as any message it does not use.
+ */
+export type Telemetry = {
+  type: "telemetry";
+  heart_rate_bpm?: number;
+  spo2_percent?: number;
+  /** A second pulse sensor's rate, where the device has one. */
+  pulse_rate_bpm?: number;
+  /** Skin temperature, in °C. */
+  temperature_c?: number;
+  /** MPU-6050 acceleration in g, device axes. Gravity included: at rest |a| is about 1. */
+  accel_x_g?: number;
+  accel_y_g?: number;
+  accel_z_g?: number;
+  /** MPU-6050 angular rate in degrees per second. */
+  gyro_x_dps?: number;
+  gyro_y_dps?: number;
+  gyro_z_dps?: number;
+};
+
+/** The MPU-6050's six channels, as they travel in `telemetry`. */
+export const MOTION_FIELDS = [
+  "accel_x_g",
+  "accel_y_g",
+  "accel_z_g",
+  "gyro_x_dps",
+  "gyro_y_dps",
+  "gyro_z_dps",
+] as const;
+
+/**
+ * Every frame the motion sensor sampled, for the fall model. The ESP32 sends a
+ * batch every quarter second while it is connected, whether or not its
+ * microphone is open.
+ *
+ * `telemetry` carries one motion sample every two seconds, which says where the
+ * device is pointing and is nowhere near enough to see a fall: the SisFall
+ * model reads two-second windows of an unbroken 200 Hz stream. So the stream
+ * travels on its own, and only where a device has one to send.
+ *
+ * THE BYTES ARE THE CHIP'S OWN FIFO FRAMES, not numbers formatted from them:
+ * `MOTION_FRAME_BYTES` each, ax ay az gx gy gz as big-endian int16, at ±16 g
+ * (2048 LSB per g) and ±2000 °/s (16.4 LSB per °/s), the ranges the model was
+ * trained at. The fall service decodes them with the function the Pi decodes
+ * its own FIFO with (pi/pi_client/sensors/imu.py `decode_fifo`), so the two
+ * devices cannot come to disagree about what a frame says.
+ *
+ * `seq` numbers frames within one unbroken stream. The device starts again at
+ * 0 whenever it lost samples (its FIFO overflowed, or it fell behind sending),
+ * so a receiver that is handed a `seq` other than the one it expected knows the
+ * stream has a hole in it. The detector then starts again, rather than scoring
+ * a window across the hole: a window that spans one is a signal nobody
+ * recorded.
+ */
+export type Motion = {
+  type: "motion";
+  /** The first frame's index in the device's current stream. */
+  seq: number;
+  /** What the chip samples at. The fall model takes 200 and nothing else. */
+  hz: number;
+  /** Base64 of whole frames: at least one, at most `MAX_MOTION_FRAMES`. */
+  frames: string;
+};
+
+/** ax ay az gx gy gz, two bytes each: the MPU-6050's FIFO frame with temperature left out. */
+export const MOTION_FRAME_BYTES = 12;
+/** Two seconds at 200 Hz, which is as far as the ESP32 lets itself fall behind. */
+export const MAX_MOTION_FRAMES = 400;
+
+/**
+ * How many frames a `motion` message's `frames` holds, or `null` unless it is
+ * base64 of a whole number of them, within bounds. Twelve bytes are exactly
+ * sixteen base64 characters, so whole frames never carry padding.
+ */
+export function motionFrameCount(frames: string): number | null {
+  const chars = (MOTION_FRAME_BYTES / 3) * 4;
+  // The length first, so a megabyte of junk never reaches the pattern.
+  if (frames.length === 0 || frames.length % chars !== 0) return null;
+  if (frames.length > MAX_MOTION_FRAMES * chars) return null;
+  return /^[A-Za-z0-9+/]+$/.test(frames) ? frames.length / chars : null;
+}
+
+export type DeviceToServer =
+  Hello | Wake | MediaEnded | VoiceEnrolment | VoiceForgotten | Telemetry | Motion;
 
 // ── server -> device ────────────────────────────────────────────────────────
 
@@ -159,6 +253,8 @@ const DEVICE_TYPES: Record<DeviceToServer["type"], true> = {
   media_ended: true,
   voice_enrolment: true,
   voice_forgotten: true,
+  telemetry: true,
+  motion: true,
 };
 
 const SERVER_TYPES: Record<ServerToDevice["type"], true> = {
@@ -299,6 +395,36 @@ export function parseDeviceMessage(raw: unknown): Parsed<DeviceToServer> {
     }
     case "voice_forgotten":
       return { ok: true, message: { type: "voice_forgotten", existed: raw["existed"] === true } };
+    case "telemetry": {
+      // Field by field, like a hello: a value that is not a finite number is
+      // dropped and the rest stand. Whether a number is one a person could
+      // have is the server's question, not the parser's.
+      const telemetry: Telemetry = { type: "telemetry" };
+      if (isNumber(raw["heart_rate_bpm"])) telemetry.heart_rate_bpm = raw["heart_rate_bpm"];
+      if (isNumber(raw["spo2_percent"])) telemetry.spo2_percent = raw["spo2_percent"];
+      if (isNumber(raw["pulse_rate_bpm"])) telemetry.pulse_rate_bpm = raw["pulse_rate_bpm"];
+      if (isNumber(raw["temperature_c"])) telemetry.temperature_c = raw["temperature_c"];
+      for (const key of MOTION_FIELDS) {
+        const value = raw[key];
+        if (isNumber(value)) telemetry[key] = value;
+      }
+      return { ok: true, message: telemetry };
+    }
+    case "motion": {
+      // NOT field by field, unlike telemetry: no part of a batch means
+      // anything without the rest. Frames with no `seq` cannot be placed in
+      // the stream, and frames that are not whole would misalign every
+      // sample after them.
+      const { seq, hz, frames } = raw;
+      if (!isNumber(seq) || !Number.isSafeInteger(seq) || seq < 0) {
+        return { ok: false, reason: "malformed", type };
+      }
+      if (!isNumber(hz) || hz <= 0) return { ok: false, reason: "malformed", type };
+      if (!isString(frames) || motionFrameCount(frames) === null) {
+        return { ok: false, reason: "malformed", type };
+      }
+      return { ok: true, message: { type: "motion", seq, hz, frames } };
+    }
     default:
       return isString(type)
         ? { ok: false, reason: "unknown_type", type }

@@ -29,6 +29,7 @@
     "frontend": "npm run dev -w frontend",
     "mobile": "npm run dev -w mobile",
     "device": "npm run device -w ai",
+    "sensors:fake": "npm run sensors:fake -w ai --",
     "render:holding": "npm run render:holding -w ai",
     "verify:tools": "npm run verify:tools -w ai",
     "verify:alert": "npm run verify:alert -w ai",

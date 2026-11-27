@@ -22,6 +22,11 @@ import { SleepDetailScreen } from "./SleepDetailScreen";
 import { SpO2DetailScreen } from "./SpO2DetailScreen";
 import type { MetricId, SensorService } from "../types/sensors";
 import { PhoneSensorCard } from "../components/PhoneSensorCard";
+import { MotionCard } from "../components/MotionCard";
+import { FallCard } from "../components/FallCard";
+import { FallWindowCard } from "../components/FallWindowCard";
+import { FallWindowDetailScreen } from "./FallWindowDetailScreen";
+import { FallLiveScreen } from "./FallLiveScreen";
 
 /**
  * The health tab: the overview, and the four screens it opens.
@@ -54,6 +59,12 @@ import { PhoneSensorCard } from "../components/PhoneSensorCard";
  * ONE FEED FOR THE WHOLE TAB. `useSensorData()` is called here and passed down,
  * so the detail screens read the same live snapshot the cards do and there is
  * one subscription rather than five.
+ *
+ * ONE SECTION IS NOT THIS PERSON'S. "How fall detection works" closes the
+ * scroll, below the trends, and opens a screen of SisFall's own recordings cut
+ * into the fall model's windows. It reads no feed, so it is the same in every
+ * mode, and it is last because it explains the detector rather than reporting
+ * on anybody.
  */
 
 /**
@@ -67,7 +78,9 @@ const PERSON = "Jatin";
 /** How far the dashboard scrolls before the header contracts. */
 const COMPACT_AFTER = 24;
 
-type Route = { name: "dashboard" | "heartRate" | "spo2" | "activity" | "sleep" };
+type Route = {
+  name: "dashboard" | "heartRate" | "spo2" | "activity" | "sleep" | "fallWindow" | "fallLive";
+};
 
 export function HealthDashboardScreen({ service }: { service?: SensorService }) {
   // The feed is a parameter so this screen can be rendered against a stub — the
@@ -101,6 +114,8 @@ export function HealthDashboardScreen({ service }: { service?: SensorService }) 
         {route.name === "spo2" && <SpO2DetailScreen feed={feed} onBack={back} />}
         {route.name === "activity" && <ActivityDetailScreen feed={feed} onBack={back} />}
         {route.name === "sleep" && <SleepDetailScreen feed={feed} onBack={back} />}
+        {route.name === "fallWindow" && <FallWindowDetailScreen onBack={back} />}
+        {route.name === "fallLive" && <FallLiveScreen onBack={back} />}
       </div>
     );
   }
@@ -159,6 +174,7 @@ function Overview({
 
   const activity = paired ? feed.service.activity("today").today : null;
   const night = paired ? feed.service.lastNight() : null;
+  const trends = paired ? feed.service.trends() : [];
 
   function onScroll(top: number) {
     scrollTop.current = top;
@@ -194,10 +210,10 @@ function Overview({
         // of a sync is for. The first read is reported by the skeletons.
         syncing={feed.refreshing}
         onOpenDevice={() => setDeviceOpen(true)}
-        // The ⋮ menu forces the mock's states by hand. A phone's state is
-        // whatever the phone says, so it has no menu.
+        // The ⋮ menu forces the mock's states by hand. A phone's or a real
+        // device's state is whatever it reports, so neither has a menu.
         actions={
-          feed.source === "band"
+          feed.scripted
             ? {
                 onSync: () => void feed.refresh(),
                 onSetStatus: (status) => feed.setScenario({ status }),
@@ -311,7 +327,12 @@ function Overview({
 
               <Reveal index={4} as="section" aria-label="Activity">
                 <SectionLabel>Activity</SectionLabel>
-                <ActivityCard day={activity} available={paired} onOpen={() => onOpen("activity")} />
+                <ActivityCard
+                  day={activity}
+                  available={paired && feed.availability.steps}
+                  countsSteps={feed.availability.steps}
+                  onOpen={() => onOpen("activity")}
+                />
               </Reveal>
 
               <Reveal index={5} as="section" aria-label="Sleep">
@@ -319,16 +340,38 @@ function Overview({
                 <SleepCard night={night} onOpen={() => onOpen("sleep")} />
               </Reveal>
 
+              {feed.fall != null && (
+                <Reveal index={5} as="section" aria-label="Fall detection">
+                  <SectionLabel>Fall detection</SectionLabel>
+                  <FallCard fall={feed.fall} now={now} onOpen={() => onOpen("fallLive")} />
+                </Reveal>
+              )}
+
+              {feed.motion != null && (
+                <Reveal index={5} as="section" aria-label="Motion">
+                  <SectionLabel>Motion</SectionLabel>
+                  <MotionCard motion={feed.motion} now={now} />
+                </Reveal>
+              )}
+
               {/* Trends are a week of the person's own record. With nothing
                   paired there is no record, and a week's averages rendered
-                  beside four dashes would be four numbers from nowhere. */}
-              {paired && (
+                  beside four dashes would be four numbers from nowhere. A
+                  feed that keeps no week (the device's) has none to show. */}
+              {trends.length > 0 && (
                 <Reveal index={6} as="section" aria-label="Trends">
                   <SectionLabel>This week</SectionLabel>
-                  <TrendGrid trends={feed.service.trends()} />
+                  <TrendGrid trends={trends} />
                 </Reveal>
               )}
             </>
+          )}
+
+          {!feed.loading && (
+            <Reveal index={7} as="section" aria-label="How fall detection works">
+              <SectionLabel>How fall detection works</SectionLabel>
+              <FallWindowCard onOpen={() => onOpen("fallWindow")} />
+            </Reveal>
           )}
         </main>
       </PullToRefresh>

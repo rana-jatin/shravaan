@@ -271,7 +271,15 @@ and the dashboard's sign-in form no longer leaves its promise unhandled.
   wearable sent to the safety service. This needs a user-facing read endpoint
   there, which does not exist yet (its routes are `companion/*`, `auth`,
   `devices`, `preferences` and telemetry ingest), and a phone credential (5.2).
-  7.4 covers what the phone measures itself.
+  7.4 covers what the phone measures itself. **A stopgap, 2026-11-25, and not
+  this item:** a device that sends `telemetry` on its voice socket (esp32/)
+  has its readings kept for 24 hours in the companion's process by the
+  `sensors` capability (`DEVICE_SENSORS_ENABLED`), and the phone reads them at
+  `GET /api/cap/sensors/readings` with `VITE_SENSORS=device`. The readings
+  never reach the safety service, so the anomaly bands and the family alerts
+  do not see them. `DEVICE_SENSORS_TOOL` separately lets the voice model ask
+  for the newest frame while it is fresh (the `device_readings` tool, ADR
+  0016); it does not change that record/alert boundary. This item is still what would fix the safety-service gap.
 
 ## 6. Decisions (settled 2026-11-09)
 

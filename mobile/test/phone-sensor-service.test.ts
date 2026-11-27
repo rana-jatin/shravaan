@@ -86,7 +86,8 @@ describe("the phone as the Health tab's feed", () => {
     assert.equal(state.source, "phone");
     assert.equal(state.status, "connected");
     assert.equal(state.loading, false);
-    assert.deepEqual(state.availability, { temperature: false, sleep: false });
+    assert.deepEqual(state.availability, { temperature: false, sleep: false, steps: true });
+    assert.equal(state.scripted, false);
     const snap = state.snapshot!;
     for (const vital of [
       "heartRate",

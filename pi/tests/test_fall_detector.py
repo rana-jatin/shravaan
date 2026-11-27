@@ -185,12 +185,66 @@ def test_a_reset_starts_a_new_stream(P) -> None:  # noqa: N803
 
 
 def test_memory_stays_bounded_on_a_long_stream(P) -> None:  # noqa: N803
-    from pi_client.fall.detector import FallDetector
+    from pi_client.fall.detector import KEEP_WINDOWS, FallDetector
 
     detector = FallDetector(P, _ImpactModel(P), threshold=0.5)
     _stream(detector, _resting(120), chunk=200)
     # A window, its two margins, and at most one drain of slack.
     assert len(detector._buf) <= (2.0 + 2 * 0.5 + 1.0) * 200
+    # And the scored windows nobody took (the Pi never takes them).
+    assert len(detector.take_windows()) == KEEP_WINDOWS
+
+
+def test_every_scored_window_is_handed_over_as_a_decision(P) -> None:  # noqa: N803
+    # What the phone's live graph draws: each window on the 0.48 s grid, two
+    # seconds long, and whether it fired, and the ones that fired are the ones
+    # the event came from.
+    from dataclasses import fields
+
+    from pi_client.fall.detector import FallDetector
+
+    x = _resting(12)
+    x[1200:1210, 1] = -4.0  # t = 6 s
+    detector = FallDetector(P, _ImpactModel(P), threshold=0.5)
+    events = _stream(detector, x)
+    windows = detector.take_windows()
+
+    names = [f.name for f in fields(windows[0])]
+    assert names == ["t_start_s", "t_end_s", "fired", "magnitude"], "no probability"
+    assert [w.t_start_s for w in windows] == pytest.approx([i * 0.48 for i in range(len(windows))])
+    assert all(w.t_end_s - w.t_start_s == pytest.approx(2.0) for w in windows)
+    fired = [w for w in windows if w.fired]
+    assert fired and all(w.t_start_s <= 6.05 and w.t_end_s >= 6.0 for w in fired)
+    assert (fired[0].t_start_s + fired[0].t_end_s) / 2 == pytest.approx(events[0].t_center_s)
+    assert detector.take_windows() == [], "taking them forgets them"
+
+
+def test_the_windows_magnitude_is_the_signal_the_model_read(P) -> None:  # noqa: N803
+    # End to end, the windows' `magnitude` is |a| of the model's own 50 Hz
+    # signal: the whole-file decimation, away from the stream's first edge,
+    # with no sample twice and none missing. And every window the stand-in
+    # fired on (smv_max > 2.5) has that peak in its stretch of the trace.
+    from pi_client.fall.detector import FallDetector
+
+    x = _resting(12)
+    x[1200:1210, 1] = -4.0
+    detector = FallDetector(P, _ImpactModel(P), threshold=0.5)
+    _stream(detector, x)
+    windows = detector.take_windows()
+    trace = np.array([v for w in windows for v in w.magnitude])
+
+    assert len(windows[0].magnitude) == 100 and all(len(w.magnitude) == 24 for w in windows[1:])
+    assert len(trace) == round(windows[-1].t_end_s * 50)
+    whole = P.to_50hz(x, 200.0)
+    expected = np.sqrt((whole[:, :3] ** 2).sum(axis=1))[: len(trace)]
+    assert trace[50:] == pytest.approx(expected[50:], abs=1e-6)
+    for w in windows:
+        span = trace[round(w.t_start_s * 50) : round(w.t_end_s * 50)]
+        assert (span.max() > 2.5) == w.fired
+
+    detector.reset()
+    _stream(detector, x[:600])
+    assert len(detector.take_windows()[0].magnitude) == 100, "a restart begins the trace again"
 
 
 # --------------------------------------------------------------------------

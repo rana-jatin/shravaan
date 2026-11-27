@@ -418,6 +418,22 @@ export class Session {
     return this.#closed || this.#terminating;
   }
 
+  /** The device said `listen: "on_wake"`. See LiveSession. */
+  get wakesOnDemand(): boolean {
+    return this.#onWake;
+  }
+
+  /**
+   * The ear is open, or the reopen ladder is bringing it back. For a device
+   * that streams all day that is the whole life of the session, outages
+   * aside. For one that waits to be woken, it is from a wake to the next
+   * sleep. Asleep is `#asr` null with no reopen pending, and that is what
+   * this reads.
+   */
+  get listening(): boolean {
+    return !this.closed && (this.#asr !== null || this.#asrReopenTimer !== null);
+  }
+
   /**
    * The session as a tool sees it — see SessionToolHost.
    *
@@ -1313,25 +1329,62 @@ export class Session {
     this.#sleepNow("idle");
   }
 
-  /** Close the ear now. The caller has decided this is a gap. */
-  #sleepNow(why: "idle" | "enrolment"): void {
+  /**
+   * Close the ear now, because somebody asked: the stop on the phone's tap to
+   * talk (capabilities/talk.ts), the other half of `wake`.
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * NOT FROM A GAP, unlike the idle sleep, and that is the point: the person
+   * pressed stop, and a microphone they turned off must go off now, not when
+   * the conversation allows. So it closes mid-sentence too. What they were
+   * saying is dropped, and the utterance deadline (D14) skips the turn it
+   * started. A reply already being written still plays. It is not a hang-up.
+   *
+   * IT ALSO CANCELS A REOPEN. Between attempts the ladder holds a timer and no
+   * socket, and left alone that timer would open the ear again a moment after
+   * the stop. The count the ladder kept stands: sleeping is not recovery.
+   *
+   * A REMINDER CAN STILL OPEN IT, the same as after any sleep, so that "time
+   * for your tablet" can be answered. Stop is "stop listening now", not "never
+   * listen again". Nothing for a device that streams all day.
+   * ───────────────────────────────────────────────────────────────────────────
+   */
+  sleep(trigger: string): void {
+    if (!this.#onWake || this.#closed || this.#terminating) return;
+    // A wake still waiting for start() is withdrawn with it.
+    this.#wakeRequested = false;
+    const reopen = this.#asrReopenTimer;
+    if (reopen) clearTimeout(reopen);
+    this.#asrReopenTimer = null;
+    if (!this.#asr && !reopen) return; // already asleep
+    this.#sleepNow("asked", trigger);
+  }
+
+  /** Close the ear now. The caller has decided this is a gap, or was asked. */
+  #sleepNow(why: "idle" | "enrolment" | "asked", trigger?: string): void {
     const asr = this.#asr;
-    if (!asr) return;
+    // Nothing open is nothing to close, except after a stop that cancelled a
+    // reopen: the device is still streaming, toward a socket that is not coming.
+    if (!asr && why !== "asked") return;
     if (this.#sleepTimer) clearTimeout(this.#sleepTimer);
     this.#sleepTimer = null;
-    this.#asleep.add(asr);
+    if (asr) this.#asleep.add(asr);
     this.#asr = null;
     this.#asrReady = false;
     // The stretch the verdict was about is over. Whoever speaks next either
     // wakes it, and says who they are, or answers a reminder, and is unknown.
     this.#attribution = "unknown";
     this.#dropHeldAudio();
-    asr.close();
+    asr?.close();
     this.#d.device.sendControl({ type: "sleep" });
     this.#log(
       "info",
       "asr asleep",
-      why === "idle" ? { idle_ms: this.#d.cfg.listening.idleMs } : { why },
+      why === "idle"
+        ? { idle_ms: this.#d.cfg.listening.idleMs }
+        : why === "asked"
+          ? { why, trigger }
+          : { why },
     );
   }
 

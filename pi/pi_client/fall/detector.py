@@ -32,6 +32,20 @@ windows belongs to it — the same grouping `preprocess.merge_events` makes, so
 the count of events here and in `predict.py` agree. Reporting on the first
 window rather than the peak is the latency trade: the probability that goes
 with it is the first window's, and it is marked as such.
+
+EVERY SCORED WINDOW IS KEPT, BRIEFLY, AS A DECISION: where it was, whether it
+fired, and the total acceleration it added to the stream, never its
+probability (docs/adr/0014). `take_windows()` hands them over; the fall service
+does, for the phone's live graph. The Pi's own loop never asks, so the list is
+bounded rather than drained.
+
+THAT ACCELERATION IS THE MODEL'S OWN 50 Hz SIGNAL, cut from the window as it
+was scored, not the raw frames. Measured on SisFall's SA06/F01: the raw 200 Hz
+|a| peaks at 16.6 g at the impact, the decimated signal the model reads at
+4.9 g. A graph of the raw frames, even thinned to 50 Hz by taking the largest
+of each four, drew the impact three times taller than anything the detector
+was given, and three times taller than the same fall on the phone's "How fall
+detection works" screen.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -39,6 +53,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections import deque
 from dataclasses import dataclass
 from types import ModuleType
 from typing import Any, Protocol
@@ -49,6 +64,10 @@ import numpy as np
 #: The decimator's FIR is 81 taps at 200 Hz, so its reach is 0.2 s either side;
 #: half a second is that with room to spare.
 MARGIN_S = 0.5
+
+#: Scored windows held for `take_windows()`. A caller that never takes them
+#: (the Pi's own loop) holds this many at most: about 30 s of windows.
+KEEP_WINDOWS = 64
 
 
 class _Model(Protocol):
@@ -64,6 +83,21 @@ class FallEvent:
     #: That window's probability — not the run's peak, which is not known yet.
     first_proba: float
     threshold: float
+
+
+@dataclass(frozen=True)
+class ScoredWindow:
+    """One window the detector scored, as a decision. Its probability is not here on purpose."""
+
+    #: Seconds since the stream started, at the window's first and last sample.
+    t_start_s: float
+    t_end_s: float
+    #: Probability at or over the threshold.
+    fired: bool
+    #: |a| in g at the model's rate, for the samples this window added to the
+    #: stream: all of the first window after a (re)start, then the last stride
+    #: of each. End to end, the windows' `magnitude` is the signal the model read.
+    magnitude: tuple[float, ...] = ()
 
 
 class FallDetector:
@@ -101,6 +135,16 @@ class FallDetector:
         #: Centre time of the last firing window in the current run, if any.
         self._run_last_t: float | None = None
         self.latest: tuple[float, ...] | None = None
+        #: Scored since the last `take_windows()`, oldest first.
+        self._windows: deque[ScoredWindow] = deque(maxlen=KEEP_WINDOWS)
+        #: End (50 Hz index) of the last window scored, for `ScoredWindow.magnitude`.
+        self._scored_to: int | None = None
+
+    def take_windows(self) -> list[ScoredWindow]:
+        """Every window scored since the last call, oldest first, and forget them."""
+        taken = list(self._windows)
+        self._windows.clear()
+        return taken
 
     @property
     def seen_s(self) -> float:
@@ -152,6 +196,17 @@ class FallDetector:
         feats = self._P.extract_features(window[None, ...])
         proba = float(self._model.predict_proba(feats)[0, 1])
         t_center = (s50 + self._win // 2) / self._fs
+        fresh = e50 - (s50 if self._scored_to is None else max(s50, self._scored_to))
+        magnitude = np.sqrt((window[-fresh:, :3] ** 2).sum(axis=1)) if fresh > 0 else np.empty(0)
+        self._scored_to = e50
+        self._windows.append(
+            ScoredWindow(
+                t_start_s=s50 / self._fs,
+                t_end_s=e50 / self._fs,
+                fired=proba >= self._threshold,
+                magnitude=tuple(float(v) for v in magnitude),
+            )
+        )
 
         if proba < self._threshold:
             # `merge_events` ends a run at the first window that does not fire.
@@ -174,6 +229,14 @@ class LoadedModel:
     name: str
     threshold: float
     rationale: str
+    #: What `detector` was built from, for a caller that scores several streams
+    #: at once and needs a detector for each (serve.py, for the ESP32s).
+    preprocess: ModuleType
+    model: _Model
+
+    def new_detector(self) -> FallDetector:
+        """Another detector on the same model and threshold, with a stream of its own."""
+        return FallDetector(self.preprocess, self.model, self.threshold)
 
 
 def load(model_path: str) -> LoadedModel:
@@ -211,4 +274,6 @@ def load(model_path: str) -> LoadedModel:
         name=os.path.splitext(os.path.basename(model_path))[0],
         threshold=threshold,
         rationale=rationale,
+        preprocess=preprocess,
+        model=bundle["model"],
     )

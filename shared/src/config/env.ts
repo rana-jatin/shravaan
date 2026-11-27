@@ -25,6 +25,7 @@ import { toolsSection } from "./sections/tools.ts";
 import { remindersSection } from "./sections/reminders.ts";
 import { vitalsSection } from "./sections/vitals.ts";
 import { alertsSection } from "./sections/alerts.ts";
+import { sensorsSection } from "./sections/sensors.ts";
 
 const ASR_ALLOWED_RATES = [8000, 16000] as const;
 const TTS_MAX_STREAMING_RATE = 24000;
@@ -122,5 +123,6 @@ export function loadConfig() {
     ...remindersSection(),
     ...vitalsSection({ snapshotEnabled, snapshotMaxAgeHours, snapshotRefreshSeconds }),
     ...alertsSection(),
+    ...sensorsSection(),
   };
 }

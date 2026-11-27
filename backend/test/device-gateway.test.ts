@@ -10,7 +10,8 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ServerToDevice } from "@sp-i/protocol/device.ts";
+import type { Motion, ServerToDevice, Telemetry } from "@sp-i/protocol/device.ts";
+import type { MotionHandler, MotionSource, TelemetryHandler } from "@sp-i/ai/capabilities/types.ts";
 import { loadConfig, type Config } from "@sp-i/shared/config/env.ts";
 import { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
 import { fakeProviders } from "@sp-i/ai/testing/fake-providers.ts";
@@ -67,7 +68,11 @@ function memoryConnection(): Recorded {
   };
 }
 
-function gateway(auth: DeviceAuth = trustedDeviceAuth()) {
+function gateway(
+  auth: DeviceAuth = trustedDeviceAuth(),
+  telemetry: readonly TelemetryHandler[] = [],
+  motion: { handlers?: readonly MotionHandler[]; connectionId?: () => string } = {},
+) {
   const sessions = new SessionRegistry();
   const logged: string[] = [];
   const providers = fakeProviders();
@@ -76,6 +81,9 @@ function gateway(auth: DeviceAuth = trustedDeviceAuth()) {
     deviceAuth: auth,
     sessions,
     session: { cfg: config(), log: () => {}, ...providers },
+    telemetry,
+    ...(motion.handlers ? { motion: motion.handlers } : {}),
+    ...(motion.connectionId ? { connectionId: motion.connectionId } : {}),
   });
   return { gw, sessions, logged, providers };
 }
@@ -200,5 +208,88 @@ describe("device gateway", () => {
     assert.equal(sessions.size, 1);
     ep.closed();
     assert.equal(sessions.size, 0);
+  });
+
+  it("files telemetry under the admitted person, and drops it before a hello", async () => {
+    const got: Array<{ uid: string; reading: Telemetry }> = [];
+    const { gw } = gateway(trustedDeviceAuth(), [(uid, reading) => got.push({ uid, reading })]);
+    const c = memoryConnection();
+    const ep = gw.attach(c.conn);
+    const reading = JSON.stringify({ type: "telemetry", heart_rate_bpm: 72 });
+
+    ep.text(reading);
+    assert.deepEqual(got, []);
+
+    hello(ep);
+    await settle();
+    ep.text(reading);
+    assert.deepEqual(got, [{ uid: "u-gw", reading: { type: "telemetry", heart_rate_bpm: 72 } }]);
+    ep.closed();
+  });
+
+  it("costs a reading, not the connection, when a telemetry handler throws", async () => {
+    const { gw, logged } = gateway(trustedDeviceAuth(), [
+      () => {
+        throw new Error("boom");
+      },
+    ]);
+    const c = memoryConnection();
+    const ep = gw.attach(c.conn);
+    hello(ep);
+    await settle();
+    ep.text(JSON.stringify({ type: "telemetry", temperature_c: 36.5 }));
+    assert.ok(logged.includes("telemetry handler failed"));
+    assert.deepEqual(c.closes, []);
+    ep.closed();
+  });
+
+  it("files motion under the admitted person and its own connection, and never before a hello", async () => {
+    const got: Array<{ from: MotionSource; batch: Motion }> = [];
+    let n = 0;
+    const { gw } = gateway(trustedDeviceAuth(), [], {
+      handlers: [(from, batch) => got.push({ from, batch })],
+      connectionId: () => `conn-${++n}`,
+    });
+    const batch = { type: "motion" as const, seq: 0, hz: 200, frames: "AAD4AAAAAAAAAAAA" };
+
+    const first = gw.attach(memoryConnection().conn);
+    first.text(JSON.stringify(batch));
+    assert.deepEqual(got, [], "before admission there is nobody to file it under");
+    hello(first);
+    await settle();
+    first.text(JSON.stringify(batch));
+    first.text(JSON.stringify({ ...batch, frames: "AAD4" })); // not a whole frame: dropped
+
+    // The same person again on a second connection is a second stream, so
+    // its frames are never read as following on from the first's.
+    const second = gw.attach(memoryConnection().conn);
+    hello(second);
+    await settle();
+    second.text(JSON.stringify({ ...batch, seq: 50 }));
+
+    assert.deepEqual(got, [
+      { from: { uid: "u-gw", connection: "conn-1" }, batch },
+      { from: { uid: "u-gw", connection: "conn-2" }, batch: { ...batch, seq: 50 } },
+    ]);
+    first.closed();
+    second.closed();
+  });
+
+  it("costs a batch, not the connection, when a motion handler throws", async () => {
+    const { gw, logged } = gateway(trustedDeviceAuth(), [], {
+      handlers: [
+        () => {
+          throw new Error("boom");
+        },
+      ],
+    });
+    const c = memoryConnection();
+    const ep = gw.attach(c.conn);
+    hello(ep);
+    await settle();
+    ep.text(JSON.stringify({ type: "motion", seq: 0, hz: 200, frames: "AAD4AAAAAAAAAAAA" }));
+    assert.ok(logged.includes("motion handler failed"));
+    assert.deepEqual(c.closes, []);
+    ep.closed();
   });
 });

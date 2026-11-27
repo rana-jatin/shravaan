@@ -52,7 +52,7 @@ const LABEL_GUTTER = 16;
  */
 const TOP_PAD = 10;
 
-function useElementWidth(fallback = 320): [(node: HTMLDivElement | null) => void, number] {
+export function useElementWidth(fallback = 320): [(node: HTMLDivElement | null) => void, number] {
   const [width, setWidth] = useState(fallback);
   const observer = useRef<ResizeObserver | null>(null);
 

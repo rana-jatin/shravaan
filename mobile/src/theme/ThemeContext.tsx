@@ -2,14 +2,20 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { themes, type Theme, type ThemeMode } from "./theme";
 
 /**
- * Dark first, light supported, and the choice survives a reload.
+ * Light first, dark supported, and the choice survives a reload.
  *
- * Dark is the default rather than `prefers-color-scheme` on purpose: this screen
- * is most often opened at the edges of the day, and the chat tab it sits beside
- * has always been dark. A stored choice wins over both.
+ * Light is the default for every tab now — chat and voice included — because the
+ * calm palette is the product's face (see `theme.ts`). Dark is offered from the
+ * health tab's ⋮ menu for whoever wants it in the evening. A stored choice wins.
+ *
+ * THE KEY IS NEW ON PURPOSE. Under the old key dark was the default, and a
+ * stored "dark" there was mostly a developer flipping the toggle to look at the
+ * light theme and back. Carrying it over would open those browsers on the dark
+ * screen this change exists to retire — and with the device or phone feed there
+ * is no ⋮ menu to switch it back from.
  */
 
-const STORAGE_KEY = "shravaan.theme";
+const STORAGE_KEY = "shravaan.theme.v2";
 
 type ThemeContextValue = { theme: Theme; mode: ThemeMode; toggle: () => void };
 
@@ -17,10 +23,10 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function storedMode(): ThemeMode {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark";
+    return localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light";
   } catch {
     // Private browsing throws on access rather than returning null.
-    return "dark";
+    return "light";
   }
 }
 
@@ -40,10 +46,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // The body background shows through behind the scroll overscroll area and
-  // under the address bar, so it has to follow the theme too.
+  // under the address bar, so it has to follow the theme too. The custom
+  // properties are for the few things inline styles cannot reach — an input's
+  // placeholder and the keyboard focus ring (index.css).
   useEffect(() => {
-    document.body.style.background = themes[mode].colors.background;
-    document.documentElement.style.colorScheme = mode;
+    const { colors } = themes[mode];
+    const root = document.documentElement;
+    document.body.style.background = colors.background;
+    document.body.style.color = colors.text;
+    root.style.colorScheme = mode;
+    root.style.setProperty("--sh-faint", colors.textFaint);
+    root.style.setProperty("--sh-accent", colors.accent);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", colors.background);
   }, [mode]);
 
   const value = useMemo(() => ({ theme: themes[mode], mode, toggle }), [mode, toggle]);

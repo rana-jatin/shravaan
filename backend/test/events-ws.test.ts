@@ -199,7 +199,11 @@ describe("the snapshot", () => {
         started_at: "2026-11-09T04:00:00.000Z",
         last_activity_at: "2026-11-09T04:05:00.000Z",
       } as unknown as SessionState,
+      wakesOnDemand: false,
+      listening: true,
       speakProactively: async () => ({ spoken: false, reason: "busy" }) as const,
+      wake: () => {},
+      sleep: () => {},
     } satisfies LiveSession;
     const reports: CapabilityReport[] = [
       {

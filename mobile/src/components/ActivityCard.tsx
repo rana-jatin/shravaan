@@ -32,10 +32,16 @@ import type { ActivityDay } from "../types/sensors";
 export function ActivityCard({
   day,
   available,
+  countsSteps,
   onOpen,
 }: {
   day: ActivityDay | null;
   available: boolean;
+  /**
+   * False for a device with no step counter, which is connected and still has
+   * no steps to show. The empty card then says that, not "connect".
+   */
+  countsSteps?: boolean;
   onOpen: () => void;
 }) {
   const { colors } = useTheme();
@@ -59,7 +65,11 @@ export function ActivityCard({
       >
         <EmptyState
           title="No step data yet"
-          body="Connect your wearable to see today's steps, distance and active time."
+          body={
+            countsSteps === false
+              ? "This device does not count steps."
+              : "Connect your wearable to see today's steps, distance and active time."
+          }
         />
       </PressableCard>
     );

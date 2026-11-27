@@ -27,9 +27,12 @@ from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent.parent / "public"
 
-# The app's own colours: index.html's theme-color and the chat's accent blue.
-BG = "#0f172a"
-ACCENT = "#3b82f6"
+# The app's own colours, from mobile/src/theme/theme.ts: the accent teal as the
+# tile, and the page's cream background as the mark. Inverted from the app
+# itself on purpose — a cream tile with teal bars all but disappears on a light
+# launcher wallpaper, and a home-screen icon has to be found before it is read.
+BG = "#2f7a6f"
+ACCENT = "#f6f4ef"
 
 SIZE = 512
 CORNER = 112  # rounded-square corner on the icons that are not cropped by the OS

@@ -34,11 +34,15 @@ function fakeLive(over: Partial<LiveSession> & { sid: string; uid: string }): Li
   const session: LiveSession = {
     phase: "listening",
     closed: false,
+    wakesOnDemand: false,
+    listening: true,
     state: { last_activity_at: "2026-09-06T02:00:00.000Z" } as unknown as SessionState,
     speakProactively: async (u): Promise<ProactiveResult> => {
       heard.push(u);
       return { spoken: true, language: "hi-IN", text: u.text("hi-IN") };
     },
+    wake: () => {},
+    sleep: () => {},
     ...over,
   };
   return session;

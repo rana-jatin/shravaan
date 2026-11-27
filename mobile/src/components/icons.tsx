@@ -188,3 +188,80 @@ export function RefreshIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/*
+ * The chat and voice tabs' icons. They replace the emoji those tabs were drawn
+ * with (📷 📎 🎙 🔊 ✕) for the reason the header of this file gives: an emoji
+ * arrives in the platform's colours, and these take the theme's.
+ */
+
+export function CameraIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.4-2h5l1.4 2h1.6A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5Z" />
+      <circle cx="12" cy="12.5" r="3.5" />
+    </Svg>
+  );
+}
+
+/** A picture from the gallery: the picker that is not the camera. */
+export function ImageIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+      <circle cx="9" cy="10" r="1.6" />
+      <path d="m20.5 15.5-4.6-4.6a1.5 1.5 0 0 0-2.1 0L5.5 19.2" />
+    </Svg>
+  );
+}
+
+/** An arrow pointing up: send, as every phone's messaging app draws it. */
+export function SendIcon(props: IconProps) {
+  return (
+    <Svg {...props} strokeWidth={props.strokeWidth ?? 2.2}>
+      <path d="M12 19V5.5M6 11.5l6-6 6 6" />
+    </Svg>
+  );
+}
+
+export function CloseIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+    </Svg>
+  );
+}
+
+export function SpeakerIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" />
+      <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+    </Svg>
+  );
+}
+
+/** A filled square: stop. Filled, because an outline at 14px reads as a box. */
+export function StopIcon({ size = 16 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      style={{ display: "block", flex: "0 0 auto" }}
+    >
+      <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function GlobeIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5s1.1-6.1 3.4-8.5Z" />
+    </Svg>
+  );
+}

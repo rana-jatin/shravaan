@@ -49,6 +49,12 @@ export type RenderableExchanges = {
  * conversations whenever the person uses another channel, and the snapshot
  * every turn, so this order extends the byte-identical prefix Sarvam prices at
  * roughly a third instead of stranding it behind something that moves.
+ *
+ * That prefix still ends at the first byte of the system message that moved,
+ * and the history comes AFTER the system message. So a block that changes
+ * every turn costs the cache the whole history behind it, not just itself.
+ * That is part of why the device's own sensor readings are a tool
+ * (tools/device-sensors.ts) and were taken out of here.
  */
 export function buildMessages(
   turns: readonly Turn[],

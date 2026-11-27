@@ -9,6 +9,10 @@ import {
 import { fileToDataUrl, ImageInputError } from "./imageInput";
 import { markPhotoNoticeSeen, PHOTO_NOTICE, photoNoticeSeen } from "./photoNotice";
 import { SpeakButton } from "./SpeakButton";
+import { CameraIcon, ChatIcon, CloseIcon, ImageIcon, MicIcon, SendIcon } from "./components/icons";
+import { TOUCH_MIN, usePressState } from "./components/primitives";
+import { useTheme } from "./theme/ThemeContext";
+import { motion, radius, space, typography } from "./theme/theme";
 
 /**
  * Text chat, via Groq (see backend.ts, @sp-i/web-client/chat.ts, and
@@ -28,6 +32,12 @@ import { SpeakButton } from "./SpeakButton";
  * the normal case for a photo, not the exception — the key this was measured
  * on allows about three a minute — and making somebody find and attach the
  * same picture again is where they give up.
+ *
+ * DRAWN FROM THE THEME, AND SET LARGE. Message text is 17px rather than the
+ * 14px the dashboard's body uses: a conversation is read, not glanced at, and
+ * many of the people it is for read with glasses. Every control is at least
+ * 44px, and the welcome screen offers the two things a first visit most needs
+ * — a photo, or the Voice tab — as buttons rather than as instructions.
  */
 
 /**
@@ -39,7 +49,12 @@ const send: typeof sendChatOverSocket = CHAT_OVER_SOCKET ? sendChatOverSocket : 
 /** One send, kept whole so a retry repeats it exactly. */
 type Outgoing = { text: string; image: string | null; history: ChatTurn[] };
 
-export function ChatPanel() {
+/** Message text, larger than the dashboard's body: see the header above. */
+const MESSAGE_TEXT = { fontSize: 17, lineHeight: 1.5 } as const;
+
+export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefined }) {
+  const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
   const [thread] = useState(() => crypto.randomUUID());
   const [messages, setMessages] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
@@ -123,24 +138,26 @@ export function ChatPanel() {
     void deliver({ text, image, history });
   }
 
+  const canSend = (input.trim() !== "" || pending !== null) && sending === null;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div
         style={{
           flex: 1,
           overflowY: "auto",
-          padding: "16px",
+          padding: space.x2,
           display: "flex",
           flexDirection: "column",
-          gap: 10,
+          gap: space.x1_5,
         }}
       >
         {messages.length === 0 && (
-          <p style={{ color: "#64748b", textAlign: "center", marginTop: "2rem" }}>
-            Say hello — this is a typed conversation with Shravaan, answered by Groq. Take a photo
-            with 📷, or pick one with 📎, to ask about something you can see — a medicine strip, a
-            letter — or switch to the Voice tab to talk instead.
-          </p>
+          <Welcome
+            onCamera={() => cameraRef.current?.click()}
+            onOpenVoice={onOpenVoice}
+            disabled={sending !== null}
+          />
         )}
 
         {messages.map((m, i) => (
@@ -150,30 +167,30 @@ export function ChatPanel() {
         {sending && (
           <Bubble
             role="assistant"
-            // A photo takes longer than text, and "…" alone for ten seconds
-            // reads as nothing happening.
-            text={streamed ?? (sending.image ? "Looking at your picture…" : "…")}
+            // A photo takes longer than text, and dots alone for ten seconds
+            // read as nothing happening.
+            text={streamed ?? (sending.image ? "Looking at your picture…" : "")}
             pending
           />
         )}
         {error && (
-          <div style={{ textAlign: "center" }}>
-            <p style={{ color: "#f87171", fontSize: "0.9rem", margin: "0 0 8px" }}>{error}</p>
+          <div
+            role="alert"
+            style={{
+              alignSelf: "center",
+              maxWidth: 360,
+              textAlign: "center",
+              padding: `${space.x1_5}px ${space.x2}px`,
+              borderRadius: radius.lg,
+              background: colors.noticeSoft,
+              border: `1px solid ${colors.border}`,
+            }}
+          >
+            <p style={{ ...typography.body, color: colors.text, margin: 0 }}>{error}</p>
             {failed && (
-              <button
-                type="button"
-                onClick={() => void deliver(failed)}
-                style={{
-                  padding: "8px 18px",
-                  borderRadius: 20,
-                  border: "1px solid #334155",
-                  background: "#1e293b",
-                  color: "#e2e8f0",
-                  fontSize: "0.95rem",
-                }}
-              >
-                Try again
-              </button>
+              <div style={{ marginTop: space.x1 }}>
+                <PillButton onClick={() => void deliver(failed)}>Try again</PillButton>
+              </div>
             )}
           </div>
         )}
@@ -183,30 +200,31 @@ export function ChatPanel() {
       <form
         onSubmit={(e) => void handleSend(e)}
         style={{
-          padding: "10px 12px",
-          borderTop: "1px solid #1e293b",
-          background: "#0f172a",
+          padding: `${space.x1_5}px ${space.x1_5}px`,
+          borderTop: `1px solid ${colors.border}`,
+          background: colors.background,
         }}
       >
         {pending && (
           <div
             style={{
               display: "flex",
-              alignItems: "center",
-              gap: 10,
-              marginBottom: 8,
-              padding: 6,
-              borderRadius: 12,
-              background: "#1e293b",
+              alignItems: "flex-start",
+              gap: space.x1_5,
+              marginBottom: space.x1_5,
+              padding: space.x1,
+              borderRadius: radius.lg,
+              background: colors.card,
+              border: `1px solid ${colors.border}`,
             }}
           >
             <img
               src={pending}
               alt="Attached"
-              style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 8 }}
+              style={{ width: 52, height: 52, objectFit: "cover", borderRadius: radius.sm }}
             />
-            <span style={{ flex: 1, color: "#94a3b8", fontSize: "0.85rem", lineHeight: 1.35 }}>
-              Picture attached.
+            <span style={{ ...typography.body, flex: 1, color: colors.textMuted }}>
+              <span style={{ color: colors.text, fontWeight: 600 }}>Picture attached.</span>
               {/* The biggest difference measured: the same carton held close was
                   read without a wrong value in five tries, and at arm's length
                   it was not (backend/scripts/verify-vision.ts). */}
@@ -219,107 +237,304 @@ export function ChatPanel() {
                 </>
               )}
             </span>
-            <button
-              type="button"
-              onClick={() => setPending(null)}
-              aria-label="Remove picture"
-              style={{
-                border: "none",
-                background: "transparent",
-                color: "#94a3b8",
-                fontSize: "1.1rem",
-                padding: "0 6px",
-              }}
-            >
-              ✕
-            </button>
+            <IconButton label="Remove picture" onClick={() => setPending(null)} size={36}>
+              <CloseIcon size={18} />
+            </IconButton>
           </div>
         )}
 
-        <div style={{ display: "flex", gap: 8 }}>
-          {/* Two ways in. `capture` opens the back camera directly — one tap
-              where the picker is three, for somebody holding a strip of
-              tablets in the other hand. The 📎 picker still offers the gallery,
-              and on most phones the camera too. */}
-          <input
-            ref={cameraRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={(e) => void handlePick(e)}
-            style={{ display: "none" }}
-          />
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => void handlePick(e)}
-            style={{ display: "none" }}
-          />
-          <button
-            type="button"
-            onClick={() => cameraRef.current?.click()}
-            disabled={sending !== null}
-            aria-label="Take a photo"
-            style={{
-              width: 42,
-              borderRadius: 20,
-              border: "1px solid #334155",
-              background: "#1e293b",
-              color: "#94a3b8",
-              fontSize: "1.1rem",
-            }}
-          >
-            📷
-          </button>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            disabled={sending !== null}
-            aria-label="Attach a picture"
-            style={{
-              width: 42,
-              borderRadius: 20,
-              border: "1px solid #334155",
-              background: "#1e293b",
-              color: "#94a3b8",
-              fontSize: "1.1rem",
-            }}
-          >
-            📎
-          </button>
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={pending ? "Add a note, or just send…" : "Type a message…"}
+        {/* Two ways in. `capture` opens the back camera directly — one tap
+            where the picker is three, for somebody holding a strip of
+            tablets in the other hand. The gallery button still offers the
+            gallery, and on most phones the camera too. */}
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => void handlePick(e)}
+          style={{ display: "none" }}
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handlePick(e)}
+          style={{ display: "none" }}
+        />
+
+        <div style={{ display: "flex", alignItems: "flex-end", gap: space.x1 }}>
+          {/* One pill holding the input and both picture buttons, so the bar
+              reads as a single place to write rather than a row of four
+              separate controls. */}
+          <div
             style={{
               flex: 1,
               minWidth: 0,
-              padding: "10px 14px",
-              borderRadius: 20,
-              border: "1px solid #334155",
-              background: "#1e293b",
-              color: "#e2e8f0",
-              fontSize: "1rem",
-            }}
-          />
-          <button
-            type="submit"
-            disabled={(!input.trim() && !pending) || sending !== null}
-            style={{
-              padding: "0 18px",
-              borderRadius: 20,
-              border: "none",
-              background: (input.trim() || pending) && sending === null ? "#3b82f6" : "#334155",
-              color: "white",
-              fontWeight: 600,
+              display: "flex",
+              alignItems: "center",
+              gap: 2,
+              minHeight: 52,
+              padding: `0 ${space.half}px 0 ${space.x2}px`,
+              borderRadius: radius.pill,
+              background: colors.card,
+              border: `1.5px solid ${focused ? colors.accent : colors.borderStrong}`,
+              transition: `border-color ${motion.fast}ms ${motion.standard}`,
             }}
           >
-            Send
+            <input
+              className="sh-composer-input"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              placeholder={pending ? "Add a note, or just send…" : "Type a message…"}
+              aria-label="Message"
+              style={{
+                ...MESSAGE_TEXT,
+                flex: 1,
+                minWidth: 0,
+                padding: `${space.x1}px 0`,
+                border: "none",
+                outline: "none",
+                background: "transparent",
+                color: colors.text,
+              }}
+            />
+            <IconButton
+              label="Take a photo"
+              onClick={() => cameraRef.current?.click()}
+              disabled={sending !== null}
+            >
+              <CameraIcon size={22} />
+            </IconButton>
+            <IconButton
+              label="Attach a picture"
+              onClick={() => fileRef.current?.click()}
+              disabled={sending !== null}
+            >
+              <ImageIcon size={22} />
+            </IconButton>
+          </div>
+          <button
+            type="submit"
+            disabled={!canSend}
+            aria-label="Send"
+            style={{
+              width: 52,
+              height: 52,
+              flex: "0 0 auto",
+              display: "grid",
+              placeItems: "center",
+              borderRadius: radius.pill,
+              border: "none",
+              background: canSend ? colors.accent : colors.track,
+              color: canSend ? colors.accentInk : colors.textFaint,
+              cursor: canSend ? "pointer" : "default",
+              transition: `background-color ${motion.fast}ms ${motion.standard}, color ${motion.fast}ms ${motion.standard}`,
+            }}
+          >
+            <SendIcon size={22} />
           </button>
         </div>
       </form>
     </div>
+  );
+}
+
+/**
+ * The first screen of a conversation: a greeting, the two things a first visit
+ * most often wants as real buttons, and where typed words go.
+ *
+ * The last line is the disclosure the header used to carry ("powered by Groq"):
+ * typed chat leaves the country, which the voice line does not (docs/05 Q14),
+ * so it is said once here in plain words rather than dropped with the provider
+ * name.
+ */
+function Welcome({
+  onCamera,
+  onOpenVoice,
+  disabled,
+}: {
+  onCamera: () => void;
+  onOpenVoice?: (() => void) | undefined;
+  disabled: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <div
+      data-motion="enter"
+      style={{
+        margin: "auto 0",
+        padding: `${space.x3}px ${space.x1}px`,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        textAlign: "center",
+        gap: space.x2,
+        animation: `sensor-rise ${motion.base}ms ${motion.standard} both`,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: 64,
+          height: 64,
+          borderRadius: radius.pill,
+          display: "grid",
+          placeItems: "center",
+          background: colors.accentSoft,
+          color: colors.accent,
+        }}
+      >
+        <ChatIcon size={30} />
+      </span>
+      <div>
+        <h2 style={{ ...typography.title, margin: 0, color: colors.text }}>
+          Hello! How can I help today?
+        </h2>
+        <p
+          style={{
+            ...MESSAGE_TEXT,
+            margin: `${space.x1}px auto 0`,
+            maxWidth: "30ch",
+            color: colors.textMuted,
+          }}
+        >
+          Type a message below, or show me a medicine strip or a letter and I’ll read it for you.
+        </p>
+      </div>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          gap: space.x1,
+        }}
+      >
+        <PillButton onClick={onCamera} disabled={disabled} icon={<CameraIcon size={19} />}>
+          Show a photo
+        </PillButton>
+        {onOpenVoice && (
+          <PillButton onClick={onOpenVoice} icon={<MicIcon size={19} />}>
+            Talk instead
+          </PillButton>
+        )}
+      </div>
+      <p style={{ ...typography.caption, margin: 0, color: colors.textFaint, maxWidth: "36ch" }}>
+        Typed messages are answered by Groq, a service outside India.
+      </p>
+    </div>
+  );
+}
+
+/** A quiet bordered pill: the secondary action, at 44px. */
+function PillButton({
+  children,
+  onClick,
+  icon,
+  disabled = false,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+}) {
+  const { colors } = useTheme();
+  const { pressed, handlers } = usePressState();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      {...handlers}
+      style={{
+        ...typography.heading,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: space.x1,
+        minHeight: TOUCH_MIN,
+        padding: `0 ${space.x2}px`,
+        borderRadius: radius.pill,
+        border: `1px solid ${colors.borderStrong}`,
+        background: pressed && !disabled ? colors.cardPressed : colors.card,
+        color: colors.text,
+        opacity: disabled ? 0.5 : 1,
+        cursor: disabled ? "default" : "pointer",
+        transition: `background-color ${motion.fast}ms ${motion.standard}`,
+      }}
+    >
+      {icon && <span style={{ color: colors.accent }}>{icon}</span>}
+      {children}
+    </button>
+  );
+}
+
+/** A round icon-only button inside the composer. Its label is what it announces. */
+function IconButton({
+  children,
+  label,
+  onClick,
+  disabled = false,
+  size = TOUCH_MIN,
+}: {
+  children: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  size?: number;
+}) {
+  const { colors } = useTheme();
+  const { pressed, handlers } = usePressState();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      {...handlers}
+      style={{
+        width: size,
+        height: size,
+        flex: "0 0 auto",
+        display: "grid",
+        placeItems: "center",
+        borderRadius: radius.pill,
+        border: "none",
+        background: pressed && !disabled ? colors.cardPressed : "transparent",
+        color: colors.textMuted,
+        opacity: disabled ? 0.45 : 1,
+        cursor: disabled ? "default" : "pointer",
+        transition: `background-color ${motion.fast}ms ${motion.standard}`,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Three dots while a reply is on its way. The label is the fact; the motion is not. */
+function TypingDots() {
+  const { colors } = useTheme();
+  return (
+    <span
+      role="status"
+      aria-label="Shravaan is replying"
+      style={{ display: "inline-flex", gap: 5, padding: "6px 2px" }}
+    >
+      {[0, 1, 2].map((i) => (
+        <span
+          key={i}
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: radius.pill,
+            background: colors.textFaint,
+            animation: `sh-typing 1.2s ${i * 0.16}s ease-in-out infinite`,
+          }}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -337,23 +552,28 @@ function Bubble({
   speak?: string | undefined;
   pending?: boolean;
 }) {
+  const { colors, cardShadow } = useTheme();
   const mine = role === "user";
   return (
     <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
       <div
         style={{
-          maxWidth: "80%",
+          ...MESSAGE_TEXT,
+          maxWidth: "82%",
           // An image-only turn has no text, and the usual padding would frame
-          // it in a band of blue. Tighten to the picture and let it be the
+          // it in a band of colour. Tighten to the picture and let it be the
           // bubble.
-          padding: image && !text ? 4 : "10px 14px",
-          borderRadius: 16,
-          borderBottomRightRadius: mine ? 4 : 16,
-          borderBottomLeftRadius: mine ? 16 : 4,
-          background: mine ? "#3b82f6" : "#1e293b",
-          color: mine ? "white" : "#e2e8f0",
+          padding: image && !text ? 4 : `${space.x1_5}px ${space.x2}px`,
+          borderRadius: radius.xl,
+          borderBottomRightRadius: mine ? 6 : radius.xl,
+          borderBottomLeftRadius: mine ? radius.xl : 6,
+          background: mine ? colors.accent : colors.card,
+          border: mine ? "none" : `1px solid ${colors.border}`,
+          boxShadow: mine ? undefined : cardShadow,
+          color: mine ? colors.accentInk : colors.text,
           whiteSpace: "pre-wrap",
-          opacity: pending ? 0.6 : 1,
+          overflowWrap: "anywhere",
+          opacity: pending && text ? 0.75 : 1,
         }}
       >
         {image && (
@@ -363,12 +583,12 @@ function Bubble({
             style={{
               display: "block",
               maxWidth: "100%",
-              borderRadius: 12,
-              marginBottom: text ? 8 : 0,
+              borderRadius: radius.lg,
+              marginBottom: text ? space.x1 : 0,
             }}
           />
         )}
-        {text}
+        {pending && !text ? <TypingDots /> : text}
         {speak && text && <SpeakButton text={text} token={speak} />}
       </div>
     </div>

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { PcmPlayer } from "@sp-i/web-client/audio.ts";
 import { ChatApiError, readAloud } from "./backend";
+import { SpeakerIcon, StopIcon } from "./components/icons";
+import { TOUCH_MIN } from "./components/primitives";
+import { useTheme } from "./theme/ThemeContext";
+import { motion, radius, space, typography } from "./theme/theme";
 
 /**
  * 🔊 on a photo's reply: somebody who photographed small print because they
@@ -26,6 +30,7 @@ export function SpeakButton({
   token: string;
   onPlaying?: (playing: boolean) => void;
 }) {
+  const { colors } = useTheme();
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
   const [error, setError] = useState<string | null>(null);
   const run = useRef<Reading | null>(null);
@@ -77,23 +82,34 @@ export function SpeakButton({
 
   const busy = state !== "idle";
   return (
-    <div style={{ marginTop: 8 }}>
+    <div style={{ marginTop: space.x1_5 }}>
       <button
         type="button"
         onClick={() => (busy ? stop() : start())}
         aria-label={busy ? "Stop reading aloud" : "Read aloud"}
         style={{
-          padding: "6px 14px",
-          borderRadius: 16,
-          border: "1px solid #334155",
-          background: busy ? "#334155" : "#0f172a",
-          color: "#e2e8f0",
-          fontSize: "0.95rem",
+          ...typography.heading,
+          display: "inline-flex",
+          alignItems: "center",
+          gap: space.x1,
+          minHeight: TOUCH_MIN,
+          padding: `0 ${space.x2}px`,
+          borderRadius: radius.pill,
+          border: "none",
+          background: busy ? colors.accent : colors.accentSoft,
+          color: busy ? colors.accentInk : colors.accent,
+          cursor: "pointer",
+          transition: `background-color ${motion.fast}ms ${motion.standard}, color ${motion.fast}ms ${motion.standard}`,
         }}
       >
-        {state === "loading" ? "… Stop" : state === "playing" ? "■ Stop" : "🔊 Read aloud"}
+        {busy ? <StopIcon size={16} /> : <SpeakerIcon size={20} />}
+        {state === "loading" ? "Starting… Stop" : state === "playing" ? "Stop" : "Read aloud"}
       </button>
-      {error && <p style={{ color: "#f87171", fontSize: "0.85rem", margin: "6px 0 0" }}>{error}</p>}
+      {error && (
+        <p style={{ ...typography.body, color: colors.notice, margin: `${space.half}px 0 0` }}>
+          {error}
+        </p>
+      )}
     </div>
   );
 }
