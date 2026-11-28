@@ -79,6 +79,7 @@ import { buildMemory } from "./composition/memory.ts";
 import { buildEscalationStore, startEscalationRunner } from "./composition/escalation.ts";
 import { buildScheduleStore, startScheduler } from "./composition/scheduler.ts";
 import { CAPABILITIES, externalSummary, registerCapabilities } from "./composition/tools.ts";
+import { deviceReadingJudge } from "./composition/device-alerts.ts";
 import type { Log } from "./composition/types.ts";
 import { capabilityRoutes } from "./transport/capability-routes.ts";
 import { createDeviceGateway } from "./transport/device-gateway.ts";
@@ -209,6 +210,9 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
     fetch,
     streamFetch: overrides.streamFetch ?? nodeStreamFetch(),
     events: events.emit,
+    // The anomaly bands, for a device's own readings (DEVICE_ALERTS_ENABLED).
+    // Always handed in; the capabilities use it only when that is on.
+    judge: deviceReadingJudge,
   });
   const { tools } = capabilities;
 

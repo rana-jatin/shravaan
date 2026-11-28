@@ -1,15 +1,19 @@
-import type { ConnectionState, MetricId } from "../types/sensors";
+import type { ConnectionState, DeviceAlert, MetricId, VitalStatus } from "../types/sensors";
 
 /**
  * The words the dashboard is allowed to say about a reading.
  *
  * Copy lives here rather than inline in components for one reason: the phrasing
  * rules for this screen are strict, and a rule is only keepable if there is one
- * place to keep it. Nothing in this file says a reading is fine, normal, healthy
- * or safe. What it can say is where a number sits against this person's own
- * record ("within your usual range"), how old it is, and that it came from a
- * sensor. A vital sign is judged by the anomaly service and by the people who
- * read the numbers — never by a string in the client.
+ * place to keep it. What it can say is where a number sits against this
+ * person's own record ("within your usual range"), how old it is, and that it
+ * came from a sensor. A vital sign is judged by the anomaly bands on the server
+ * and by the people who read the numbers — never by a string in the client.
+ *
+ * ONE EXCEPTION, DECIDED IN docs/adr/0018: `VITAL_STATUS_COPY` words the
+ * server's band status as "Safe" or "Unsafe". The judgement is still the
+ * server's; this only names it. Nothing else in this file says a reading is
+ * fine, normal, healthy or safe.
  *
  * The screen-reader wordings matter as much as the visible ones: "74 bpm" is
  * read aloud as "74 bee pee em" by most screen readers, so every label spells
@@ -314,3 +318,45 @@ export const RANGE_LABEL = {
   week: "Last 7 days",
   month: "Last 30 days",
 } as const;
+
+/**
+ * The server's band status for a reading, in the words the product chose
+ * (docs/adr/0018).
+ *
+ * ⚠ "SAFE" MEANS "NOT OUTSIDE ITS BAND", AND THE BANDS ARE WIDE ON PURPOSE:
+ * a pulse of 40–180, SpO₂ of 90 and up, 35–39 °C. A resting pulse of 175 is
+ * "Safe" here. The spoken form says what was checked, so a screen reader
+ * hears the band rather than a clinical claim.
+ */
+export const VITAL_STATUS_COPY: Record<
+  VitalStatus,
+  { label: string; tone: "live" | "notice"; spoken: string }
+> = {
+  in_range: { label: "Safe", tone: "live", spoken: "safe, inside its alert range" },
+  out_of_range: { label: "Unsafe", tone: "notice", spoken: "unsafe, outside its alert range" },
+};
+
+/**
+ * What the banner says about one open alert: what happened, and how far the
+ * ladder has got. The stages are the server's (ai/src/escalation/types.ts):
+ * nothing said yet, asked once, asked twice, the family emailed.
+ */
+export function deviceAlertCopy(
+  alert: DeviceAlert,
+  now: number,
+): { title: string; detail: string } {
+  const title =
+    alert.kind === "fall"
+      ? "Possible fall"
+      : `Unsafe reading${alert.metrics.length > 0 ? `: ${alert.metrics.map((m) => METRIC_LABEL[m]).join(", ")}` : ""}`;
+  const when = relativeTime(alert.observedAt, now);
+  const where =
+    alert.familyTold || alert.stage === "escalated"
+      ? "No reply, so the family has been emailed."
+      : alert.stage === "nudged"
+        ? "The device asked twice with no reply. The family is emailed next."
+        : alert.stage === "reminded"
+          ? "The device asked if everything is all right, and is waiting for a reply."
+          : "The device is about to ask if everything is all right.";
+  return { title, detail: `${when === "just now" ? "Just now" : `Detected ${when}`}. ${where}` };
+}

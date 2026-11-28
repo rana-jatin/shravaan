@@ -5,13 +5,15 @@ import { AnimatedNumber } from "./motion";
 import { SPARK_MIN_SPAN, Sparkline } from "./Sparkline";
 import { ChevronRightIcon } from "./icons";
 import {
+  VITAL_STATUS_COPY,
   baselineCopy,
   dayDescriptor,
   relativeTime,
   spokenBaseline,
   spokenMetric,
 } from "../services/format";
-import type { Anomaly, ConnectionState, SamplePoint } from "../types/sensors";
+import { VitalStatusChip } from "./VitalStatusChip";
+import type { Anomaly, ConnectionState, SamplePoint, VitalStatus } from "../types/sensors";
 
 /**
  * The three-second card (brief §1, §3): one reading, where it sits, how old.
@@ -33,7 +35,10 @@ import type { Anomaly, ConnectionState, SamplePoint } from "../types/sensors";
  * always a band — which is the one thing this client is not allowed to draw
  * (CLAUDE.md: "the anomaly bands live in the Python service and nowhere else").
  * The visual element around the reading is a sparkline of the person's own day,
- * which makes a claim we can actually support.
+ * which makes a claim we can actually support. The one verdict on this card is
+ * the server's: under DEVICE_ALERTS_ENABLED, `vitalStatus` is its band for the
+ * newest heart rate, drawn as a "Safe" or "Unsafe" chip beside the label
+ * (docs/adr/0018). Still no ring: the band is named, not drawn.
  *
  * EVERY WORD ON IT IS ABOUT THE RECORD, NOT THE PERSON. "Your readings look
  * steady today" describes what the band wrote down. "You are fine" describes
@@ -49,6 +54,7 @@ export function HeroSnapshot({
   lastSyncedAt,
   now,
   anomaly,
+  vitalStatus,
   onOpen,
 }: {
   /** `null` is no reading. It is never rendered as a zero. */
@@ -61,11 +67,14 @@ export function HeroSnapshot({
   lastSyncedAt: number | null;
   now: number;
   anomaly: Anomaly | null;
+  /** The server's band for the newest heart rate. Absent: not judged, and no chip. */
+  vitalStatus?: VitalStatus | undefined;
   onOpen: () => void;
 }) {
   const { colors } = useTheme();
 
   const hasReadings = heartRate !== null;
+  const shownStatus = hasReadings ? vitalStatus : undefined;
   const descriptor = dayDescriptor(status, hasReadings, anomaly !== null);
   const comparison = baselineCopy(heartRate, baseline, "bpm");
   const deviating = comparison.tone === "notice";
@@ -78,6 +87,7 @@ export function HeroSnapshot({
   const spoken = [
     descriptor,
     spokenMetric("heartRate", heartRate),
+    shownStatus === undefined ? "" : VITAL_STATUS_COPY[shownStatus].spoken,
     hasReadings ? spokenBaseline(heartRate, baseline, "bpm") : "",
     freshness,
   ]
@@ -139,8 +149,18 @@ export function HeroSnapshot({
                 always what the band reported.
               */}
               <ValueUnit value={<AnimatedNumber value={heartRate} />} unit="bpm" size="hero" />
-              <div style={{ ...typography.body, color: colors.textMuted, marginTop: 2 }}>
+              <div
+                style={{
+                  ...typography.body,
+                  color: colors.textMuted,
+                  marginTop: 2,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: space.x1,
+                }}
+              >
                 Heart rate
+                {shownStatus !== undefined && <VitalStatusChip status={shownStatus} />}
               </div>
             </div>
 

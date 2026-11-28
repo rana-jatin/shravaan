@@ -196,7 +196,7 @@ def test_memory_stays_bounded_on_a_long_stream(P) -> None:  # noqa: N803
 
 
 def test_every_scored_window_is_handed_over_as_a_decision(P) -> None:  # noqa: N803
-    # What the phone's live graph draws: each window on the 0.48 s grid, two
+    # What the phone draws around a fall: each window on the 0.48 s grid, two
     # seconds long, and whether it fired, and the ones that fired are the ones
     # the event came from.
     from dataclasses import fields

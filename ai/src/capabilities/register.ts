@@ -23,6 +23,7 @@ import type { EscalationStore } from "../escalation/types.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
 import { SessionRegistry } from "../orchestrator/session-registry.ts";
 import { noOpsEvents, type OpsEventSink } from "../events/bus.ts";
+import { DeviceAlerts, type ReadingJudge } from "../vitals/device-alerts.ts";
 import { CAPABILITIES } from "./catalogue.ts";
 import {
   notRegistered,
@@ -97,6 +98,15 @@ export type RegisterOptions = {
   streamFetch?: StreamFetch | undefined;
   /** Where capabilities report ops events. Defaults to nowhere. */
   events?: OpsEventSink | undefined;
+  /**
+   * The anomaly bands, for a device's own readings (DEVICE_ALERTS_ENABLED).
+   *
+   * HANDED IN BECAUSE THIS PACKAGE MAY NOT HOLD THEM: the bands live in
+   * `@sp-i/safety`, which `ai/` may not import (docs/adr/0017).
+   * backend/composition passes `judgeDeviceReadings`. Absent with the feature
+   * on, and device_alerts refuses to register and says so at boot.
+   */
+  judge?: ReadingJudge | undefined;
 };
 
 export function registerCapabilities(
@@ -118,6 +128,19 @@ export function registerCapabilities(
   const fetch = opts.fetch ?? nodeFetch();
   const streamFetch = opts.streamFetch ?? null;
   const events = opts.events ?? noOpsEvents;
+  // One for the whole wiring, so the readings the sensors capability sees and
+  // the falls the fall capability sees land in the same cooldowns.
+  const deviceAlerts =
+    cfg.deviceAlerts.enabled && opts.judge
+      ? new DeviceAlerts({
+          judge: opts.judge,
+          escalations,
+          now,
+          log,
+          sustainMs: cfg.deviceAlerts.sustainSeconds * 1000,
+          cooldownMs: cfg.deviceAlerts.cooldownMinutes * 60_000,
+        })
+      : null;
 
   const tools = new ToolRegistry();
   const contributions: SessionContributions = {};
@@ -146,7 +169,18 @@ export function registerCapabilities(
     try {
       const report = capability.register(
         tools,
-        { cfg, log, schedules, escalations, sessions, now, fetch, streamFetch, events },
+        {
+          cfg,
+          log,
+          schedules,
+          escalations,
+          sessions,
+          now,
+          fetch,
+          streamFetch,
+          events,
+          deviceAlerts,
+        },
         contributions,
       );
       reports.push(report);

@@ -17,6 +17,13 @@
  * your recent readings" needs a week of them, and the server keeps one day.
  * Trends need a week as well, and there are none.
  *
+ * AND, UNDER THE SERVER'S DEVICE_ALERTS_ENABLED (docs/adr/0018), what the
+ * server's anomaly bands said: each newest reading's `statuses`, on the same
+ * route, and the alerts it is still asking about, from
+ * `GET /api/cap/device_alerts/open`. That route answers 404 on a server
+ * without the feature, which is "no alerts here", not a failure. This file
+ * judges nothing itself.
+ *
  * TIMES ARE THE SERVER'S, MOVED ONTO THIS PHONE'S CLOCK. "Connected" means
  * heard from in the last ten seconds, and a phone's clock and a laptop's
  * routinely disagree by more than that. The route answers with its own `now`,
@@ -29,6 +36,7 @@
 
 import type {
   ActivityView,
+  DeviceAlert,
   FallDetectorState,
   FallReport,
   MotionReading,
@@ -42,6 +50,7 @@ import type {
   Series,
   SleepNight,
   Trend,
+  VitalStatus,
 } from "../types/sensors.ts";
 import { gapsIn, startOfDay, startOfToday, xTicksFor } from "./chart.ts";
 import { localDateKey } from "./steps.ts";
@@ -54,6 +63,12 @@ export const READINGS_PATH = "/api/cap/sensors/readings";
  * drawn.
  */
 export const FALL_PATH = "/api/cap/fall/status";
+/**
+ * Alerts the server is still asking about (ai/src/capabilities/device-alerts.ts).
+ * Exists only on a server with DEVICE_ALERTS_ENABLED; elsewhere it answers 404,
+ * and no banner is drawn.
+ */
+export const ALERTS_PATH = "/api/cap/device_alerts/open";
 
 /** How often the phone asks. The device reports every two seconds. */
 const POLL_MS = 2000;
@@ -90,6 +105,8 @@ export type DeviceReadings = {
   motion: MotionReading | null;
   /** Oldest first. */
   minutes: ({ t: number } & Values)[];
+  /** The server's band per newest reading, or null when the server judges none. */
+  statuses: Partial<Record<MetricId, VitalStatus>> | null;
 };
 
 export type DeviceSensorDeps = {
@@ -101,6 +118,11 @@ export type DeviceSensorDeps = {
    * feed has no fall card at all.
    */
   fetchFall?: () => Promise<unknown>;
+  /**
+   * One GET of the alerts route: the parsed JSON body, or `null` when the
+   * server raises no device alerts (a 404). Absent, and the feed has no banner.
+   */
+  fetchAlerts?: () => Promise<unknown>;
   now?: () => number;
   /** Every so often, run this. Returns the stop. */
   every?: (ms: number, fn: () => void) => () => void;
@@ -158,7 +180,72 @@ export function parseReadings(body: unknown, phoneNow: number): DeviceReadings |
   const motion: MotionReading | null =
     accel && gyro && motionAt !== null ? { accel, gyro, at: motionAt + shift } : null;
 
-  return { lastSeenAt: lastSeen === null ? null : lastSeen + shift, latest, motion, minutes };
+  return {
+    lastSeenAt: lastSeen === null ? null : lastSeen + shift,
+    latest,
+    motion,
+    minutes,
+    statuses: parseStatuses(body["statuses"]),
+  };
+}
+
+const STATUSES: readonly VitalStatus[] = ["in_range", "out_of_range"];
+
+/**
+ * `statuses`, keyed by the route's field names, onto this screen's metrics.
+ * Null when the server sent none: a server that judges nothing must not have
+ * its silence drawn as "Safe" on every card. A status the phone does not know
+ * is left off its card rather than guessed at.
+ */
+function parseStatuses(raw: unknown): Partial<Record<MetricId, VitalStatus>> | null {
+  if (!isObj(raw)) return null;
+  const out: Partial<Record<MetricId, VitalStatus>> = {};
+  for (const metric of METRICS) {
+    const status = raw[WIRE[metric]];
+    if (typeof status === "string" && STATUSES.includes(status as VitalStatus)) {
+      out[metric] = status as VitalStatus;
+    }
+  }
+  return out;
+}
+
+const METRIC_OF_WIRE = Object.fromEntries(METRICS.map((m) => [WIRE[m], m])) as Record<
+  string,
+  MetricId
+>;
+
+/**
+ * The alerts route's body, checked, on `phoneNow`'s clock. `null` for anything
+ * else, which draws no banner: an alert the phone cannot read is said in the
+ * console, and the device and the email still carry it.
+ */
+export function parseAlerts(body: unknown, phoneNow: number): DeviceAlert[] | null {
+  if (!isObj(body)) return null;
+  const serverNow = num(body["now"]);
+  if (serverNow === null || !Array.isArray(body["alerts"])) return null;
+  const shift = phoneNow - serverNow;
+  const alerts: DeviceAlert[] = [];
+  for (const raw of body["alerts"] as unknown[]) {
+    if (!isObj(raw)) continue;
+    const kind = raw["kind"];
+    const at = typeof raw["observed_at"] === "string" ? Date.parse(raw["observed_at"]) : NaN;
+    if ((kind !== "fall" && kind !== "anomaly") || Number.isNaN(at)) continue;
+    const metrics = Array.isArray(raw["metrics"])
+      ? (raw["metrics"] as unknown[])
+          .map((m) => (typeof m === "string" ? METRIC_OF_WIRE[m] : undefined))
+          .filter((m): m is MetricId => m !== undefined)
+      : [];
+    alerts.push({
+      id: typeof raw["id"] === "string" ? raw["id"] : `${kind}@${at}`,
+      kind,
+      observedAt: at + shift,
+      stage: typeof raw["stage"] === "string" ? raw["stage"] : "pending",
+      familyTold: raw["family_told"] === true,
+      metrics,
+    });
+  }
+  // Newest first: the banner leads with what just happened.
+  return alerts.sort((a, b) => b.observedAt - a.observedAt);
 }
 
 const FALL_STATES: readonly FallDetectorState[] = [
@@ -206,9 +293,17 @@ export class DeviceSensorService implements SensorService {
   readonly #listeners = new Set<(state: SensorState) => void>();
   readonly #warned = new Set<string>();
 
-  #readings: DeviceReadings = { lastSeenAt: null, latest: null, motion: null, minutes: [] };
+  #readings: DeviceReadings = {
+    lastSeenAt: null,
+    latest: null,
+    motion: null,
+    minutes: [],
+    statuses: null,
+  };
   /** Undefined until the fall route first answers, and for a feed with no `fetchFall`. */
   #fall: FallReport | null | undefined = undefined;
+  /** Undefined until the alerts route first answers, and for a feed with no `fetchAlerts`. */
+  #alerts: DeviceAlert[] | null | undefined = undefined;
   #state: SensorState = {
     source: "band",
     scripted: false,
@@ -340,12 +435,14 @@ export class DeviceSensorService implements SensorService {
   async #fetch(): Promise<void> {
     // Side by side, and neither waits on the other: a fall detector that is
     // slow or gone must not cost the vitals, nor the other way round.
-    const { fetchFall } = this.#deps;
-    const [readings, fall] = await Promise.allSettled([
+    const { fetchFall, fetchAlerts } = this.#deps;
+    const [readings, fall, alerts] = await Promise.allSettled([
       this.#deps.fetchReadings(),
       fetchFall ? fetchFall() : Promise.resolve(undefined),
+      fetchAlerts ? fetchAlerts() : Promise.resolve(undefined),
     ]);
     if (fetchFall) this.#takeFall(fall);
+    if (fetchAlerts) this.#takeAlerts(alerts);
     if (readings.status === "rejected") {
       const err: unknown = readings.reason;
       this.#fail(err instanceof Error ? err.message : String(err));
@@ -374,6 +471,33 @@ export class DeviceSensorService implements SensorService {
       this.#warnOnce("Health tab: the fall route answered with something else.");
   }
 
+  /**
+   * What the alerts route said. A failure keeps the last answer rather than
+   * clearing the banner: an alert that vanishes because one poll failed reads
+   * as "it is over", which nobody said.
+   */
+  #takeAlerts(result: PromiseSettledResult<unknown>): void {
+    if (result.status === "rejected") {
+      const err: unknown = result.reason;
+      this.#warnOnce(
+        `Health tab: could not read the device alerts (${err instanceof Error ? err.message : String(err)}).`,
+      );
+      this.#alerts ??= null;
+      return;
+    }
+    if (result.value === null) {
+      // 404: the server raises no device alerts. Not an error, and no banner.
+      this.#alerts = null;
+      return;
+    }
+    const parsed = parseAlerts(result.value, this.#now());
+    if (parsed === null) {
+      this.#warnOnce("Health tab: the device alerts route answered with something else.");
+      return;
+    }
+    this.#alerts = parsed;
+  }
+
   #take(body: unknown): void {
     const now = this.#now();
     const readings = parseReadings(body, now);
@@ -395,6 +519,7 @@ export class DeviceSensorService implements SensorService {
       status: "disconnected",
       loading: false,
       ...(this.#fall === undefined ? {} : { fall: this.#fall }),
+      ...(this.#alerts === undefined ? {} : { alerts: this.#alerts }),
     });
   }
 
@@ -405,7 +530,7 @@ export class DeviceSensorService implements SensorService {
   }
 
   #publish(now: number): void {
-    const { lastSeenAt, latest, minutes, motion } = this.#readings;
+    const { lastSeenAt, latest, minutes, motion, statuses } = this.#readings;
     const status: ConnectionState =
       lastSeenAt === null
         ? "no-device"
@@ -421,7 +546,12 @@ export class DeviceSensorService implements SensorService {
       snapshot: status === "no-device" || latest === null ? null : snapshotOf(latest),
       availability: { temperature, sleep: false, steps: false },
       motion: status === "no-device" ? null : motion,
+      // Always set, so a server that stops judging stops the labels too.
+      // Empty draws none; they belong to `latest`, and with no device there is
+      // no latest to label.
+      statuses: status === "no-device" || statuses === null ? {} : statuses,
       ...(this.#fall === undefined ? {} : { fall: this.#fall }),
+      ...(this.#alerts === undefined ? {} : { alerts: this.#alerts }),
     });
   }
 
@@ -464,6 +594,12 @@ export function createDeviceSensorService(httpBase: string, uid: string): Device
     },
     fetchFall: async () => {
       const res = await get(FALL_PATH);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as unknown;
+    },
+    fetchAlerts: async () => {
+      const res = await get(ALERTS_PATH);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return (await res.json()) as unknown;

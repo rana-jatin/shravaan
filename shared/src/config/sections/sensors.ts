@@ -28,6 +28,15 @@ export function sensorsSection() {
         "the device_readings tool reads the in-process device-sensor store.",
     );
   }
+  const fallUrl = fallDetectorUrl(opt("FALL_DETECTOR_URL", ""));
+  const fallLogPath = opt("FALL_LOG_PATH", "");
+  // Refused rather than ignored: set alone, it reads as "falls are being
+  // saved" in an .env that detects none.
+  if (fallLogPath !== "" && fallUrl === null) {
+    throw new Error(
+      "FALL_LOG_PATH requires FALL_DETECTOR_URL — the file keeps the falls that service finds.",
+    );
+  }
 
   return {
     /**
@@ -53,11 +62,18 @@ export function sensorsSection() {
      * `motion` stream is forwarded there (ai/src/capabilities/fall.ts).
      *
      * UNSET MEANS NO FALL DETECTION for those devices, and `motion` is dropped
-     * like any other message nobody uses. Independent of DEVICE_SENSORS_ENABLED:
-     * nothing here is kept, and the phone does not read it.
+     * like any other message nobody uses. Independent of DEVICE_SENSORS_ENABLED.
      */
     fallDetector: {
-      url: fallDetectorUrl(opt("FALL_DETECTOR_URL", "")),
+      url: fallUrl,
+      /**
+       * A JSON Lines file each fall is appended to, read back at boot
+       * (ai/src/store/fall-journal.ts). Relative to the server's working
+       * directory, which is backend/ under `npm run dev`. NULL MEANS THE
+       * PROCESS ONLY: a day of falls, which a restart forgets. Not checked
+       * here: whether the path can be written is learned by trying, at boot.
+       */
+      logPath: fallLogPath === "" ? null : fallLogPath,
     },
   };
 }

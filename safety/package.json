@@ -1,0 +1,17 @@
+{
+  "name": "@sp-i/safety",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The health record, the anomaly bands, device identity and the SOS path, ported from elderguard-backend (docs/adr/0017).",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@sp-i/shared": "*"
+  }
+}

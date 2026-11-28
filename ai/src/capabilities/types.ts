@@ -44,6 +44,7 @@ import type { EscalationStore } from "../escalation/types.ts";
 import type { EscalationHandler } from "../escalation/runner.ts";
 import type { SessionRegistry } from "../orchestrator/session-registry.ts";
 import type { OpsEventSink } from "../events/bus.ts";
+import type { DeviceAlerts } from "../vitals/device-alerts.ts";
 
 /** The logger `backend/server.ts` builds and hands down. See shared/src/domain/log.ts. */
 export type CapabilityLog = Log;
@@ -119,6 +120,15 @@ export type CapabilityContext = {
    * sweeps. Never what anybody said (protocol/src/events.ts).
    */
   events: OpsEventSink;
+  /**
+   * Where a device's readings and falls are judged and alerted on, under
+   * DEVICE_ALERTS_ENABLED (docs/adr/0018). ONE instance per wiring, shared:
+   * the sensors capability feeds it readings, the fall capability feeds it
+   * falls, and the device_alerts capability climbs the ladders it opens.
+   * Absent or null when the feature is off, and then the first two behave
+   * exactly as they did before it existed.
+   */
+  deviceAlerts?: DeviceAlerts | null;
 };
 
 /**

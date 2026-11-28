@@ -27,6 +27,7 @@ import { voiceCapability } from "./voice.ts";
 import { sensorsCapability } from "./sensors.ts";
 import { talkCapability } from "./talk.ts";
 import { fallCapability } from "./fall.ts";
+import { deviceAlertsCapability } from "./device-alerts.ts";
 
 export const CAPABILITIES: readonly Capability[] = [
   coreCapability,
@@ -62,4 +63,7 @@ export const CAPABILITIES: readonly Capability[] = [
   // And this: the ESP32's motion stream, to the fall model in its own
   // process. No tools. Off unless FALL_DETECTOR_URL.
   fallCapability,
+  // And this: what the two above report, onto the alert ladder. No tools.
+  // Off unless DEVICE_ALERTS_ENABLED (docs/adr/0018).
+  deviceAlertsCapability,
 ];

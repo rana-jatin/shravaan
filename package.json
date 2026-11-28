@@ -11,6 +11,7 @@
     "protocol",
     "clients/web",
     "shared",
+    "safety",
     "ai",
     "backend",
     "frontend",

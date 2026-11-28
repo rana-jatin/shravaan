@@ -24,24 +24,12 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { answeredSinceAsked } from "./asked-at.ts";
-import {
-  copyKeysFor,
-  pendingVitalsReview,
-  VITALS_COPY,
-  vitalsNotice,
-  type ObservedReading,
-} from "../copy/vitals.ts";
+import { pendingVitalsReview } from "../copy/vitals.ts";
 import { isHttpUrl, redactUrl } from "../domain/url.ts";
-import type { EscalationHandler } from "../escalation/runner.ts";
-import type { Escalation } from "../escalation/types.ts";
-import { t } from "../i18n/resolve.ts";
-import { Notifier } from "../notify/notifier.ts";
-import { buildTransport, transportGaps } from "../notify/transport.ts";
-import type { Recipient } from "../notify/types.ts";
+import { transportGaps } from "../notify/transport.ts";
 import { ElderguardAlertStream } from "../providers/alert-stream.ts";
 import { ElderguardClient } from "../providers/elderguard.ts";
-import { parseContacts } from "../tools/emergency.ts";
+import { vitalsAlertLadder } from "../vitals/alert-ladder.ts";
 import {
   createLogVital,
   createRecentVitals,
@@ -148,82 +136,16 @@ export const vitalsCapability: Capability = {
       contributions.fetchHealthSnapshot = (uid) => client.snapshot(uid, snapshot.maxAgeHours);
     }
 
-    const { contacts } = parseContacts(cfg.emergency.contacts);
-    const transport = buildTransport(cfg);
-    const notifier = transport ? new Notifier({ channels: transport.channels }) : null;
-    const canEscalate = notifier !== null && contacts.length > 0;
-    const recipients: Recipient[] = contacts.map((c) => ({ name: c.name, email: c.email }));
-
-    const escalation: EscalationHandler = {
-      ladder: {
-        nudgeAfterMinutes: cfg.vitals.nudgeAfterMinutes,
-        escalateAfterMinutes: cfg.vitals.escalateAfterMinutes,
-        abandonAfterMinutes: cfg.vitals.abandonAfterMinutes,
-      },
-
-      speak: async (record, stage) => {
-        const session = sessions.reach(record.uid);
-        if (!session) return { spoken: false, reason: "no_session" };
-
-        const keys = copyKeysFor(alertKind(record));
-        const result = await session.speakProactively({
-          reason: `vitals_${alertKind(record)}_${stage}`,
-          // ⚠ NO NUMBER IS EVER PASSED IN. The record holds the metric and the
-          // value; the sentence holds neither. Telling somebody on their own
-          // that their pulse was 195 is a device frightening a person about a
-          // reading it cannot interpret, from a band that may have slipped.
-          text: (language) =>
-            t(VITALS_COPY, stage === "reminded" ? keys.ask : keys.nudge, language),
-        });
-        if (!result.spoken) return { spoken: false, reason: result.reason };
-
-        return {
-          spoken: true,
-          payload: { askedAt: { sid: session.sid, turn: session.state.turn_no } },
-        };
-      },
-
-      /**
-       * The same one bit as the daily check-in: has this conversation moved on
-       * since we asked.
-       *
-       * Right for the same reason and more strongly. "Theek hoon", "kaun hai"
-       * and a complaint about the strap are all somebody answering a question
-       * about whether they are all right, and no tool call could represent
-       * that — least of all one the model has to remember while a person is
-       * possibly on the floor.
-       */
-      answered: (record) => answeredSinceAsked(sessions, record),
-
-      notify: async (record) => {
-        if (!notifier || !canEscalate) return { delivered: false, reason: "no_contacts" };
-
-        const notice = vitalsNotice({
-          kind: alertKind(record),
-          observedAt: observedAt(record),
-          timezone: cfg.defaultTimezone,
-          readings: readingsOf(record),
-          attempts: record.attempts,
-          everSpoken: record.stage !== "pending",
-        });
-
-        const outcome = await notifier.send({
-          // NOT `emergency`, even for a fall. Consumer fall detection is wrong
-          // often enough that waking a phone at three in the morning on the
-          // strength of one would teach the recipient to mute it — which is the
-          // channel being spent on the wrong night.
-          urgency: "reminder",
-          subject: notice.subject,
-          body: notice.body,
-          short: notice.short,
-          to: recipients,
-        });
-
-        return outcome.delivered
-          ? { delivered: true }
-          : { delivered: false, reason: Notifier.firstError(outcome) ?? "nobody reachable" };
-      },
-
+    // The ladder itself is shared with device alerts (docs/adr/0018): the
+    // same questions, the same timings, the same family message.
+    const {
+      handler: escalation,
+      canEscalate,
+      contactNames,
+    } = vitalsAlertLadder({
+      cfg,
+      sessions,
+      purpose: "vitals",
       /**
        * Close the alert where it was raised.
        *
@@ -242,7 +164,7 @@ export const vitalsCapability: Capability = {
           record.stage === "acknowledged" ? "acknowledged" : "resolved",
         );
       },
-    };
+    });
 
     log("info", "vitals ARMED", {
       // Host only. A base URL is configuration and generally safe to print,
@@ -268,7 +190,7 @@ export const vitalsCapability: Capability = {
           ? "off — nothing to open it with"
           : "off — VITALS_ALERT_STREAM=false",
       ladder: `ask, again after ${cfg.vitals.nudgeAfterMinutes}m, tell somebody after a further ${cfg.vitals.escalateAfterMinutes}m, stop at ${cfg.vitals.abandonAfterMinutes}m`,
-      alerts_to: canEscalate ? contacts.map((c) => c.name) : [],
+      alerts_to: canEscalate ? contactNames : [],
       unreviewed_languages: [...new Set(pendingVitalsReview().map((e) => e.language))],
       residency: "our own service, wherever this deployment put it (docs/05 Q14)",
       ...(canEscalate
@@ -290,33 +212,3 @@ export const vitalsCapability: Capability = {
     };
   },
 };
-
-/** Which pair of sentences this record uses. Anything unrecognised reads as a reading. */
-function alertKind(record: Escalation): "fall" | "anomaly" {
-  return record.payload["alert_type"] === "fall" ? "fall" : "anomaly";
-}
-
-function observedAt(record: Escalation): Date {
-  const at = record.payload["observed_at"];
-  const parsed = typeof at === "string" ? new Date(at) : new Date(record.dueAt);
-  return Number.isNaN(parsed.getTime()) ? new Date(record.dueAt) : parsed;
-}
-
-/**
- * The out-of-range values, as the safety service described them.
- *
- * Defensive because this crossed a network and a language boundary: the family
- * message is the last thing that should throw, and a malformed entry costs a
- * line of detail rather than the whole notice.
- */
-function readingsOf(record: Escalation): ObservedReading[] {
-  const raw = record.payload["readings"];
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (r): r is ObservedReading =>
-      typeof r === "object" &&
-      r !== null &&
-      typeof (r as ObservedReading).metric === "string" &&
-      typeof (r as ObservedReading).value === "number",
-  );
-}

@@ -3,6 +3,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { motion, space } from "../theme/theme";
 import { useNow, useSensorData, type SensorFeed } from "../hooks/useSensorData";
 import { ActivityCard } from "../components/ActivityCard";
+import { AlertBanner } from "../components/AlertBanner";
 import { AnomalyCard } from "../components/AnomalyCard";
 import { DeviceCard } from "../components/DeviceCard";
 import { DeviceSheet } from "../components/DeviceSheet";
@@ -24,9 +25,10 @@ import type { MetricId, SensorService } from "../types/sensors";
 import { PhoneSensorCard } from "../components/PhoneSensorCard";
 import { MotionCard } from "../components/MotionCard";
 import { FallCard } from "../components/FallCard";
+import { FallCalibrationCard } from "../components/FallCalibrationCard";
 import { FallWindowCard } from "../components/FallWindowCard";
 import { FallWindowDetailScreen } from "./FallWindowDetailScreen";
-import { FallLiveScreen } from "./FallLiveScreen";
+import { FallMomentScreen } from "./FallMomentScreen";
 
 /**
  * The health tab: the overview, and the four screens it opens.
@@ -79,7 +81,7 @@ const PERSON = "Jatin";
 const COMPACT_AFTER = 24;
 
 type Route = {
-  name: "dashboard" | "heartRate" | "spo2" | "activity" | "sleep" | "fallWindow" | "fallLive";
+  name: "dashboard" | "heartRate" | "spo2" | "activity" | "sleep" | "fallWindow" | "fallMoment";
 };
 
 export function HealthDashboardScreen({ service }: { service?: SensorService }) {
@@ -115,7 +117,9 @@ export function HealthDashboardScreen({ service }: { service?: SensorService }) 
         {route.name === "activity" && <ActivityDetailScreen feed={feed} onBack={back} />}
         {route.name === "sleep" && <SleepDetailScreen feed={feed} onBack={back} />}
         {route.name === "fallWindow" && <FallWindowDetailScreen onBack={back} />}
-        {route.name === "fallLive" && <FallLiveScreen onBack={back} />}
+        {route.name === "fallMoment" && (
+          <FallMomentScreen onBack={back} notifies={feed.alerts != null} />
+        )}
       </div>
     );
   }
@@ -264,6 +268,16 @@ function Overview({
             </>
           ) : (
             <>
+              {/* Above everything, while the server is still asking about
+                  something: the most urgent thing on the screen, by the same
+                  argument that puts the device card here when it is
+                  disconnected (docs/adr/0018). */}
+              {feed.alerts != null && feed.alerts.length > 0 && (
+                <Reveal index={0}>
+                  <AlertBanner alerts={feed.alerts} now={now} />
+                </Reveal>
+              )}
+
               {unpaired && (
                 <Reveal index={0}>
                   <DeviceCard
@@ -285,6 +299,7 @@ function Overview({
                   lastSyncedAt={feed.lastSyncedAt}
                   now={now}
                   anomaly={feed.anomaly}
+                  vitalStatus={feed.statuses?.heartRate}
                   onOpen={() => onOpen("heartRate")}
                 />
               </Reveal>
@@ -319,6 +334,7 @@ function Overview({
                   now={now}
                   hasTemperature={feed.availability.temperature}
                   anomalyMetric={feed.anomaly?.metric ?? null}
+                  statuses={feed.statuses}
                   onOpenMetric={(metric: MetricId) =>
                     onOpen(metric === "spo2" ? "spo2" : "heartRate")
                   }
@@ -343,7 +359,13 @@ function Overview({
               {feed.fall != null && (
                 <Reveal index={5} as="section" aria-label="Fall detection">
                   <SectionLabel>Fall detection</SectionLabel>
-                  <FallCard fall={feed.fall} now={now} onOpen={() => onOpen("fallLive")} />
+                  <FallCard
+                    fall={feed.fall}
+                    now={now}
+                    notifies={feed.alerts != null}
+                    onOpen={() => onOpen("fallMoment")}
+                  />
+                  <FallCalibrationCard />
                 </Reveal>
               )}
 

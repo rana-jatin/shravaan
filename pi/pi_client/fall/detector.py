@@ -36,8 +36,14 @@ with it is the first window's, and it is marked as such.
 EVERY SCORED WINDOW IS KEPT, BRIEFLY, AS A DECISION: where it was, whether it
 fired, and the total acceleration it added to the stream, never its
 probability (docs/adr/0014). `take_windows()` hands them over; the fall service
-does, for the phone's live graph. The Pi's own loop never asks, so the list is
-bounded rather than drained.
+does, so the server can keep the seconds around a fall for the phone. The Pi's
+own loop never asks, so the list is bounded rather than drained.
+
+AN EVENT CARRIES WHY ITS WINDOW FIRED, when the detector was given an
+`Explainer` (reasons.py): which parts of the window the model leaned on, as
+decisions, and the measurements beside SisFall's usual values. It is asked
+once per fall, on the window the fall is reported on, so it costs seven
+predictions per fall and nothing otherwise.
 
 THAT ACCELERATION IS THE MODEL'S OWN 50 Hz SIGNAL, cut from the window as it
 was scored, not the raw frames. Measured on SisFall's SA06/F01: the raw 200 Hz
@@ -51,14 +57,18 @@ detection works" screen.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from collections import deque
 from dataclasses import dataclass
 from types import ModuleType
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from pi_client.fall.reasons import Explainer, Explanation
 
 #: How far a scored window stays from either edge of the chunk it was cut from.
 #: The decimator's FIR is 81 taps at 200 Hz, so its reach is 0.2 s either side;
@@ -83,6 +93,12 @@ class FallEvent:
     #: That window's probability — not the run's peak, which is not known yet.
     first_proba: float
     threshold: float
+    #: The first firing window's first and last sample, on the same clock.
+    t_start_s: float = math.nan
+    t_end_s: float = math.nan
+    #: Why that window fired (reasons.py), or None: no explainer was given, or
+    #: it failed, which never costs the fall itself.
+    why: Explanation | None = None
 
 
 @dataclass(frozen=True)
@@ -109,8 +125,15 @@ class FallDetector:
     device can run it against whichever project the artifact came from.
     """
 
-    def __init__(self, preprocess: ModuleType, model: _Model, threshold: float) -> None:
+    def __init__(
+        self,
+        preprocess: ModuleType,
+        model: _Model,
+        threshold: float,
+        explainer: Explainer | None = None,
+    ) -> None:
         P = preprocess
+        self._explainer = explainer
         self._P = P
         self._model = model
         self._threshold = float(threshold)
@@ -139,6 +162,20 @@ class FallDetector:
         self._windows: deque[ScoredWindow] = deque(maxlen=KEEP_WINDOWS)
         #: End (50 Hz index) of the last window scored, for `ScoredWindow.magnitude`.
         self._scored_to: int | None = None
+
+    @property
+    def threshold(self) -> float:
+        return self._threshold
+
+    def set_threshold(self, threshold: float) -> None:
+        """
+        A recalibration (calibration.py): windows from here on are decided at
+        this. The stream, its buffer and a run already firing go on, so
+        accepting one is not a moment the detector is blind.
+        """
+        self._threshold = float(threshold)
+        if self._explainer is not None:
+            self._explainer = self._explainer.at_threshold(threshold)
 
     def take_windows(self) -> list[ScoredWindow]:
         """Every window scored since the last call, oldest first, and forget them."""
@@ -218,7 +255,25 @@ class FallDetector:
         self._run_last_t = t_center
         if continuing:
             return None
-        return FallEvent(t_center_s=t_center, first_proba=proba, threshold=self._threshold)
+        return FallEvent(
+            t_center_s=t_center,
+            first_proba=proba,
+            threshold=self._threshold,
+            t_start_s=s50 / self._fs,
+            t_end_s=e50 / self._fs,
+            why=self._why(feats),
+        )
+
+    def _why(self, feats: Any) -> Explanation | None:
+        if self._explainer is None:
+            return None
+        try:
+            return self._explainer.explain(feats)
+        except Exception:  # noqa: BLE001 - a fall without its reasons, never no fall
+            # Raised from here, the batch would fail and its window be scored
+            # again on the next one: a fall reported twice, or lost with the
+            # stream restarted. The explanation is the part that can go.
+            return None
 
 
 @dataclass(frozen=True)
@@ -233,10 +288,18 @@ class LoadedModel:
     #: at once and needs a detector for each (serve.py, for the ESP32s).
     preprocess: ModuleType
     model: _Model
+    #: Says why a fall's window fired, or None when the reference beside the
+    #: model is missing (`reference_problem` says what is wrong with it).
+    explainer: Explainer | None = None
+    reference_problem: str | None = None
+    #: What the threshold was chosen for, from the artifact (train.py
+    #: TARGET_FA_PER_HOUR): false alarms an hour of everyday movement. None from
+    #: an artifact that does not say, which calibration.py will not guess at.
+    target_fa_per_hour: float | None = None
 
     def new_detector(self) -> FallDetector:
         """Another detector on the same model and threshold, with a stream of its own."""
-        return FallDetector(self.preprocess, self.model, self.threshold)
+        return FallDetector(self.preprocess, self.model, self.threshold, self.explainer)
 
 
 def load(model_path: str) -> LoadedModel:
@@ -268,12 +331,41 @@ def load(model_path: str) -> LoadedModel:
 
     bundle = predict.load_bundle(model_path)
     threshold = float(bundle["threshold"])
-    rationale = str(bundle.get("threshold_operating_point", {}).get("rationale", "n/a"))
+    operating_point = bundle.get("threshold_operating_point", {})
+    rationale = str(operating_point.get("rationale", "n/a"))
+    target = operating_point.get("target_fa_per_hour")
+    explainer, problem = _explainer(model_path, preprocess, bundle["model"], threshold)
     return LoadedModel(
-        detector=FallDetector(preprocess, bundle["model"], threshold),
+        detector=FallDetector(preprocess, bundle["model"], threshold, explainer),
         name=os.path.splitext(os.path.basename(model_path))[0],
         threshold=threshold,
         rationale=rationale,
         preprocess=preprocess,
         model=bundle["model"],
+        explainer=explainer,
+        reference_problem=problem,
+        target_fa_per_hour=float(target) if isinstance(target, (int, float)) and target > 0 else None,
     )
+
+
+#: Beside the artifact, written by SisFall_model/src/reference.py.
+REFERENCE_FILE = "everyday_reference.json"
+
+
+def _explainer(
+    model_path: str, preprocess: ModuleType, model: _Model, threshold: float
+) -> tuple[Explainer | None, str | None]:
+    """
+    The reasons are worth having and not worth a detector: a missing or stale
+    reference file runs the detector without them, and the caller says so.
+    """
+    from pi_client.fall.reasons import Explainer, load_reference
+
+    path = os.path.join(os.path.dirname(model_path), REFERENCE_FILE)
+    if not os.path.isfile(path):
+        return None, f"no {REFERENCE_FILE} beside the model; run `python src/reference.py` in SisFall_model"
+    try:
+        reference = load_reference(path, preprocess.FEATURE_NAMES)
+        return Explainer(model, preprocess.FEATURE_NAMES, threshold, reference), None
+    except (ValueError, KeyError, OSError) as err:
+        return None, str(err)

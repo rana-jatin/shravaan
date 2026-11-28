@@ -27,10 +27,13 @@ to anything wider, anybody who can reach the port can fill it with streams;
 --host is there for a deployment that has thought about that.
 
 ONLY DECISIONS GO BACK, AND THE MOTION THEY WERE MADE ON: when each fall was,
-and, for the phone's live graph, every window scored in this batch (its span
-and whether it fired) and the total acceleration those windows added, at
-50 Hz. All times are seconds before the newest frame. The probability and the
-gravity check are logged here, for whoever is setting the device up, and go no
+the window it was reported on and why that window fired (reasons.py: which
+parts of it the model leaned on, as decisions, and its measurements beside
+SisFall's usual ones), and every window scored in this batch (its span and
+whether it fired) with the total acceleration those windows added, at 50 Hz,
+from which the server keeps the seconds around a fall for the phone. All
+times are seconds before the newest frame. The probability and the gravity
+check are logged here, for whoever is setting the device up, and go no
 further, the same rule that keeps the Pi's probability in `raw_payload`
 (docs/adr/0014).
 
@@ -39,6 +42,13 @@ half a second behind the newest frame, and a batch that completed no window
 sends none. Drawn from the raw frames instead it ran up to now, and drew an
 impact three times taller than the model was given (detector.py says how
 that was measured).
+
+WITH --calibrate DIR IT ALSO KEEPS the seconds around each moment it flags,
+and nothing else, and after fifteen minutes of watching may offer to raise the
+threshold, which changes only when somebody accepts it on
+the phone (calibration.py says when, by how much, and why only up).
+`GET /v1/calibration` is where things stand; `POST /v1/calibration` is the
+answer. The threshold every answer carries is the one in force.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -68,7 +78,9 @@ from pi_client.sensors.imu import (
 )
 
 if TYPE_CHECKING:
-    from pi_client.fall.detector import FallDetector
+    from pi_client.fall.calibration import Calibration
+    from pi_client.fall.detector import FallDetector, LoadedModel
+    from pi_client.fall.reasons import Explanation
 
 #: protocol/src/device.ts MAX_MOTION_FRAMES: two seconds at 200 Hz.
 MAX_FRAMES = 400
@@ -87,6 +99,14 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.
 DEFAULT_MODEL = os.path.join(_REPO, "SisFall_model", "models", "fall_detector_v1.joblib")
 
 Log = Callable[..., None]
+
+
+def _as_json(why: Explanation) -> dict[str, Any]:
+    # Here rather than at the top: reasons.py imports numpy, which is the
+    # `fall` extra, and main() reads its arguments before importing that.
+    from pi_client.fall.reasons import as_json
+
+    return as_json(why)
 
 
 def log(msg: str, **extra: object) -> None:
@@ -141,6 +161,7 @@ class Streams:
         log: Log = log,
         clock: Callable[[], float] = time.monotonic,
         fs_in: float = FIFO_RATE_HZ,
+        calibration: Calibration | None = None,
     ) -> None:
         self._new = new_detector
         self._axis_map = axis_map
@@ -150,12 +171,28 @@ class Streams:
         self._log = log
         self._clock = clock
         self._fs_in = fs_in
+        self._calibration = calibration
+        self._recording_failed = False
         self._streams: dict[str, _Stream] = {}
         self._lock = threading.Lock()
 
     def count(self) -> int:
         with self._lock:
             return len(self._streams)
+
+    @property
+    def threshold(self) -> float:
+        with self._lock:
+            return self._threshold
+
+    def set_threshold(self, threshold: float) -> None:
+        """An accepted recalibration, for every stream now and every one after."""
+        with self._lock:
+            was = self._threshold
+            self._threshold = float(threshold)
+            for st in self._streams.values():
+                st.detector.set_threshold(self._threshold)
+        self._log("threshold recalibrated", was=was, now=self._threshold, model=self._model_name)
 
     def score(self, body: Any) -> dict[str, Any]:
         """One `motion` batch. Raises `Refused` for one that cannot be scored."""
@@ -186,10 +223,15 @@ class Streams:
             st.expected = batch.seq + len(samples)
             st.last_at = now
             self._check_gravity(st, batch.stream, samples)
+            self._record(batch.stream, samples, restarted)
 
             events = []
-            for event in st.detector.push(samples):
-                ago_s = st.detector.seen_s - event.t_center_s
+            found = st.detector.push(samples)
+            seen = st.detector.seen_s
+            for event in found:
+                self._flag(batch.stream, event.t_start_s, event.t_end_s)
+                ago_s = seen - event.t_center_s
+                why = None if event.why is None else _as_json(event.why)
                 self._log(
                     "FALL detected",
                     stream=batch.stream[:8],
@@ -197,9 +239,20 @@ class Streams:
                     threshold=event.threshold,
                     seconds_ago=round(ago_s, 2),
                     model=self._model_name,
+                    leaned_on=None
+                    if why is None
+                    else {r["part"]: r["effect"] for r in why["reasons"] if r["effect"] != "barely"},
                 )
-                events.append({"ago_s": round(ago_s, 3)})
-            seen = st.detector.seen_s
+                events.append(
+                    {
+                        "ago_s": round(ago_s, 3),
+                        "window": {
+                            "start_ago_s": round(seen - event.t_start_s, 3),
+                            "end_ago_s": round(seen - event.t_end_s, 3),
+                        },
+                        "why": why,
+                    }
+                )
             scored = st.detector.take_windows()
             return {
                 "model": self._model_name,
@@ -248,12 +301,44 @@ class Streams:
             raise Refused(400, f"frames must be 1 to {MAX_FRAMES} whole {FIFO_FRAME_BYTES}-byte frames")
         return _Batch(stream=stream, seq=seq, raw=raw)
 
+    def _record(self, stream: str, samples: list[tuple[float, ...]], restarted: bool) -> None:
+        if self._calibration is None:
+            return
+        try:
+            self._calibration.record(stream, samples, restarted)
+        except Exception as err:  # noqa: BLE001 - a recording is never worth a fall
+            if not self._recording_failed:
+                self._log("calibration recording failed; scoring goes on", err=f"{type(err).__name__}: {err}")
+            self._recording_failed = True
+
+    def _flag(self, stream: str, t_start_s: float, t_end_s: float) -> None:
+        if self._calibration is None:
+            return
+        try:
+            self._calibration.flagged(stream, t_start_s, t_end_s)
+        except Exception as err:  # noqa: BLE001 - as above
+            if not self._recording_failed:
+                self._log("calibration recording failed; scoring goes on", err=f"{type(err).__name__}: {err}")
+            self._recording_failed = True
+
+    def _end(self, stream: str) -> None:
+        if self._calibration is None:
+            return
+        try:
+            self._calibration.end(stream)
+        except Exception:  # noqa: BLE001 - as above
+            pass
+
     def _open(self, batch: _Batch, now: float) -> _Stream:
         if len(self._streams) >= MAX_STREAMS:
             oldest = min(self._streams, key=lambda k: self._streams[k].last_at)
             del self._streams[oldest]
+            self._end(oldest)
             self._log("too many streams; forgot the quietest", stream=oldest[:8])
-        st = _Stream(detector=self._new(), expected=batch.seq, last_at=now)
+        detector = self._new()
+        if abs(detector.threshold - self._threshold) > 1e-9:
+            detector.set_threshold(self._threshold)
+        st = _Stream(detector=detector, expected=batch.seq, last_at=now)
         self._streams[batch.stream] = st
         self._log("stream started", stream=batch.stream[:8], seq=batch.seq)
         return st
@@ -261,6 +346,7 @@ class Streams:
     def _forget(self, now: float) -> None:
         for key in [k for k, s in self._streams.items() if now - s.last_at > IDLE_S]:
             del self._streams[key]
+            self._end(key)
             self._log("stream ended (quiet)", stream=key[:8])
 
     def _check_gravity(self, st: _Stream, stream: str, samples: list[tuple[float, ...]]) -> None:
@@ -288,31 +374,41 @@ class Streams:
         st.gravity_logged = True
 
 
-def make_handler(streams: Streams, info: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+#: What `_body` returns once it has answered the request itself.
+_REFUSED = object()
+
+#: Said for `/v1/calibration` on a service started without it.
+CALIBRATION_OFF = "calibration is off: start the service with --calibrate DIR (FALL_CALIBRATION_DIR)"
+
+
+def make_handler(
+    streams: Streams, info: dict[str, Any], calibration: Calibration | None = None
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "shravaan-fall/1"
 
         def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
             if self.path == "/health":
-                self._reply(200, {"ok": True, **info, "streams": streams.count()})
+                self._reply(
+                    200, {"ok": True, **info, "threshold": streams.threshold, "streams": streams.count()}
+                )
+            elif self.path == "/v1/calibration":
+                if calibration is None:
+                    self._reply(404, {"detail": CALIBRATION_OFF})
+                else:
+                    self._reply(200, calibration.report())
             else:
                 self._reply(404, {"detail": "not found"})
 
         def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
+            if self.path == "/v1/calibration":
+                self._decide()
+                return
             if self.path != "/v1/motion":
                 self._reply(404, {"detail": "not found"})
                 return
-            try:
-                length = int(self.headers.get("content-length") or "0")
-            except ValueError:
-                length = -1
-            if not 0 < length <= MAX_BODY_BYTES:
-                self._reply(413 if length > MAX_BODY_BYTES else 400, {"detail": "bad content-length"})
-                return
-            try:
-                body = json.loads(self.rfile.read(length))
-            except (ValueError, UnicodeDecodeError):
-                self._reply(400, {"detail": "the body is not JSON"})
+            body = self._body()
+            if body is _REFUSED:
                 return
             try:
                 answer = streams.score(body)
@@ -324,6 +420,41 @@ def make_handler(streams: Streams, info: dict[str, Any]) -> type[BaseHTTPRequest
                 self._reply(500, {"detail": "scoring failed"})
                 return
             self._reply(200, answer)
+
+        def _decide(self) -> None:
+            """`{"decision": "accept" | "decline", "threshold": <the one shown>}`."""
+            if calibration is None:
+                self._reply(404, {"detail": CALIBRATION_OFF})
+                return
+            body = self._body()
+            if body is _REFUSED:
+                return
+            from pi_client.fall.calibration import CalibrationConflict
+
+            decision = body.get("decision") if isinstance(body, dict) else None
+            threshold = body.get("threshold") if isinstance(body, dict) else None
+            if decision not in ("accept", "decline") or not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+                self._reply(400, {"detail": 'the body must be {"decision": "accept" | "decline", "threshold": number}'})
+                return
+            try:
+                self._reply(200, calibration.decide(decision, float(threshold)))
+            except CalibrationConflict as c:
+                self._reply(409, {"detail": str(c)})
+
+        def _body(self) -> Any:
+            """The request's JSON, or `_REFUSED` once a refusal has been sent. `null` is JSON."""
+            try:
+                length = int(self.headers.get("content-length") or "0")
+            except ValueError:
+                length = -1
+            if not 0 < length <= MAX_BODY_BYTES:
+                self._reply(413 if length > MAX_BODY_BYTES else 400, {"detail": "bad content-length"})
+                return _REFUSED
+            try:
+                return json.loads(self.rfile.read(length))
+            except (ValueError, UnicodeDecodeError):
+                self._reply(400, {"detail": "the body is not JSON"})
+                return _REFUSED
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - http.server's name
             # A line per request at four a second per device buries the lines
@@ -385,7 +516,67 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=os.environ.get("IMU_AXIS_MAP") or "x,y,z",
         help="which chip axis feeds SisFall's x,y,z, e.g. '-z,x,y' (upright reads -y); IMU_AXIS_MAP",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--calibrate",
+        metavar="DIR",
+        default=os.environ.get("FALL_CALIBRATION_DIR") or None,
+        help="keep the seconds around each flagged moment here, and offer to raise the threshold "
+        "from them (calibration.py); FALL_CALIBRATION_DIR. Only with the wearer's agreement",
+    )
+    parser.add_argument(
+        "--calibrate-after",
+        metavar="MINUTES",
+        type=float,
+        default=15.0,
+        help="minutes of watching before each check (default 15)",
+    )
+    args = parser.parse_args(argv)
+    if not args.calibrate_after > 0:
+        parser.error("--calibrate-after must be more than 0 minutes")
+    return args
+
+
+def open_calibration(args: argparse.Namespace, loaded: LoadedModel) -> Calibration | None:
+    """
+    The recorder and its checks, or None, said, when it cannot run. Never a
+    reason not to detect falls: the detector starts either way.
+    """
+    if not args.calibrate:
+        return None
+    from pi_client.fall.calibration import SWEEP_FILE, Calibration, load_sweep, scorer_for
+
+    if loaded.target_fa_per_hour is None:
+        log("calibration OFF", why="the artifact does not say what false-alarm rate its threshold was chosen for")
+        return None
+    sweep_path = os.path.join(os.path.dirname(os.path.abspath(args.model)), SWEEP_FILE)
+    try:
+        calibration = Calibration(
+            args.calibrate,
+            model_name=loaded.name,
+            trained_threshold=loaded.threshold,
+            target_fa_per_hour=loaded.target_fa_per_hour,
+            sweep=load_sweep(sweep_path),
+            score_file=scorer_for(loaded),
+            merge_events=loaded.preprocess.merge_events,
+            needed_s=args.calibrate_after * 60.0,
+            # The live detector's window grid, so a clip scored again offline
+            # is scored on the windows it was scored on live.
+            grid_frames=int(loaded.preprocess.STRIDE_EVAL) * int(loaded.preprocess.DECIM),
+            log=log,
+        )
+    except (OSError, ValueError, KeyError) as err:
+        log("calibration OFF", why=f"{type(err).__name__}: {err}", sweep=sweep_path)
+        return None
+    log(
+        "calibration recording ON",
+        dir=calibration.directory,
+        checks_every_min=args.calibrate_after,
+        threshold=calibration.threshold,
+        trained_threshold=loaded.threshold,
+        keeps="only the seconds around each moment the model flags, as CSV on this disk; between them, how long it watched",
+        changes="only up, only to a threshold the model was measured at, only when accepted on the phone",
+    )
+    return calibration
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -397,16 +588,22 @@ def main(argv: list[str] | None = None) -> None:
 
     loaded = load(args.model)
     warmed_s = warm_up(loaded.new_detector)
+    calibration = open_calibration(args, loaded)
     streams = Streams(
         loaded.new_detector,
         axis_map=axis_map,
         axis_map_spec=args.axis_map,
         model_name=loaded.name,
-        threshold=loaded.threshold,
+        # A threshold accepted before a restart comes back with it.
+        threshold=calibration.threshold if calibration is not None else loaded.threshold,
+        calibration=calibration,
     )
-    info = {"model": loaded.name, "threshold": loaded.threshold, "hz": FIFO_RATE_HZ}
+    if calibration is not None:
+        calibration.attach(streams.set_threshold)
+        calibration.resume()
+    info = {"model": loaded.name, "trained_threshold": loaded.threshold, "hz": FIFO_RATE_HZ}
     try:
-        server = ThreadingHTTPServer((args.host, args.port), make_handler(streams, info))
+        server = ThreadingHTTPServer((args.host, args.port), make_handler(streams, info, calibration))
     except OSError as err:
         # Windows says "access permissions" (WinError 10013), not "in use",
         # when another program holds the port, which reads like the wrong
@@ -424,10 +621,12 @@ def main(argv: list[str] | None = None) -> None:
         "fall detector ON",
         listening=f"http://{args.host}:{args.port}",
         model=loaded.name,
-        threshold=loaded.threshold,
+        threshold=streams.threshold,
+        trained_threshold=loaded.threshold,
         chosen_for=loaded.rationale,
         axis_map=args.axis_map,
         warmed_up_s=round(warmed_s, 2),
+        reasons="on" if loaded.explainer is not None else f"off: {loaded.reference_problem}",
         assumed_placement="waist",
         caveat="validated on SisFall recordings, not on this device",
     )
@@ -437,6 +636,8 @@ def main(argv: list[str] | None = None) -> None:
         pass
     finally:
         server.server_close()
+        if calibration is not None:
+            calibration.close()
 
 
 if __name__ == "__main__":

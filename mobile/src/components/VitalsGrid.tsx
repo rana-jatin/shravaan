@@ -2,8 +2,14 @@ import { useTheme } from "../theme/ThemeContext";
 import { space } from "../theme/theme";
 import { Card, Chip, MetaFigure, SectionLabel, StatusDot } from "./primitives";
 import { VitalCard } from "./VitalCard";
-import { livelinessCopy, relativeTime } from "../services/format";
-import type { ConnectionState, MetricId, SamplePoint, SensorSnapshot } from "../types/sensors";
+import { VITAL_STATUS_COPY, livelinessCopy, relativeTime } from "../services/format";
+import type {
+  ConnectionState,
+  MetricId,
+  SamplePoint,
+  SensorSnapshot,
+  VitalStatus,
+} from "../types/sensors";
 
 /**
  * The vitals block: the readings that corroborate the hero.
@@ -57,6 +63,7 @@ export function VitalsGrid({
   now,
   hasTemperature,
   anomalyMetric,
+  statuses = {},
   onOpenMetric,
 }: {
   /** `null` when no device is paired: every card shows a dash, never a zero. */
@@ -72,6 +79,8 @@ export function VitalsGrid({
   now: number;
   hasTemperature: boolean;
   anomalyMetric: MetricId | null;
+  /** The server's band per newest reading (docs/adr/0018). Empty: nothing labelled. */
+  statuses?: Partial<Record<MetricId, VitalStatus>> | undefined;
   onOpenMetric: (metric: MetricId) => void;
 }) {
   const { colors } = useTheme();
@@ -136,6 +145,7 @@ export function VitalsGrid({
           points={seriesToday.spo2 ?? []}
           deviating={anomalyMetric === "spo2"}
           unavailableNote={UNAVAILABLE_NOTE[status]}
+          status={statuses.spo2}
           onOpen={() => onOpenMetric("spo2")}
         />
         <VitalCard
@@ -146,6 +156,7 @@ export function VitalsGrid({
           points={seriesToday.pulseRate ?? []}
           deviating={anomalyMetric === "pulseRate"}
           unavailableNote={UNAVAILABLE_NOTE[status]}
+          status={statuses.pulseRate}
         />
       </div>
 
@@ -168,7 +179,13 @@ export function VitalsGrid({
           <>
             <Divider />
             <MetaFigure
-              label="Skin temp"
+              // A strip figure has no room for a chip, so the band's word goes
+              // in its label (docs/adr/0018), and only beside a value.
+              label={
+                temperature !== null && statuses.temperature !== undefined
+                  ? `Skin temp · ${VITAL_STATUS_COPY[statuses.temperature].label}`
+                  : "Skin temp"
+              }
               value={temperature === null ? null : temperature.toFixed(1)}
               unit={temperature === null ? undefined : "°C"}
             />

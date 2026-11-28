@@ -4,8 +4,15 @@ import { Card, PressableCard, ValueUnit, visuallyHidden } from "./primitives";
 import { AnimatedNumber } from "./motion";
 import { SPARK_MIN_SPAN, Sparkline } from "./Sparkline";
 import { DropletIcon, HeartIcon, ThermometerIcon, WaveIcon } from "./icons";
-import { METRIC_LABEL, baselineCopy, spokenBaseline, spokenMetric } from "../services/format";
-import type { MetricId, SamplePoint } from "../types/sensors";
+import {
+  METRIC_LABEL,
+  VITAL_STATUS_COPY,
+  baselineCopy,
+  spokenBaseline,
+  spokenMetric,
+} from "../services/format";
+import { VitalStatusChip } from "./VitalStatusChip";
+import type { MetricId, SamplePoint, VitalStatus } from "../types/sensors";
 
 /**
  * One supporting vital: what it is, what it reads, and how that sits against
@@ -30,6 +37,11 @@ import type { MetricId, SamplePoint } from "../types/sensors";
  * NO STATUS COLOUR ON THE NUMBER. A deviating reading gets a border and a line
  * of text; the figure itself stays in the ordinary text colour. Tinting a number
  * amber is a verdict.
+ *
+ * THE ONE VERDICT IS THE SERVER'S, AND IT IS A CHIP (docs/adr/0018). Under the
+ * server's DEVICE_ALERTS_ENABLED, `status` is its anomaly band for the newest
+ * reading, drawn as "Safe" or "Unsafe" at the end of the name row. The number
+ * still stays in the ordinary text colour; the chip is the verdict, named.
  */
 
 const ICONS: Record<MetricId, React.ComponentType<{ size?: number }>> = {
@@ -47,6 +59,7 @@ export function VitalCard({
   points = [],
   deviating = false,
   unavailableNote = "Waiting for the sensor",
+  status,
   onOpen,
 }: {
   metric: MetricId;
@@ -61,6 +74,8 @@ export function VitalCard({
   deviating?: boolean;
   /** Why there is no value. "Waiting" is wrong when nothing is paired. */
   unavailableNote?: string;
+  /** The server's band for the newest reading. Absent: not judged, and no chip. */
+  status?: VitalStatus | undefined;
   onOpen?: () => void;
 }) {
   const { colors } = useTheme();
@@ -75,8 +90,13 @@ export function VitalCard({
   const comparison =
     value === null ? unavailableNote : baselineCopy(value, baseline, unit, "short").text;
 
+  // A status is shown only beside a value: a dash labelled "Safe" would be a
+  // verdict about a reading nobody has.
+  const shownStatus = value === null ? undefined : status;
+
   const spoken = [
     spokenMetric(metric, value === null ? null : Number(value.toFixed(decimals))),
+    shownStatus === undefined ? null : VITAL_STATUS_COPY[shownStatus].spoken,
     value === null ? unavailableNote : spokenBaseline(value, baseline, unit),
   ]
     .filter(Boolean)
@@ -94,6 +114,11 @@ export function VitalCard({
       >
         <Icon size={14} />
         <span style={{ ...typography.label, color: colors.textMuted }}>{label}</span>
+        {shownStatus !== undefined && (
+          <span style={{ marginLeft: "auto" }}>
+            <VitalStatusChip status={shownStatus} />
+          </span>
+        )}
       </div>
 
       <ValueUnit

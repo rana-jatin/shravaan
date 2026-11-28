@@ -19,11 +19,16 @@
  *   reads it from there. That path needs a phone credential, which was
  *   decided against.
  *
- *   It does not tell anybody a reading looked wrong. There are no bands
- *   here, by the rule that bands live in the Python service and nowhere else.
- *   A value that no person has (the safety service's own INGEST limits,
- *   mirrored in domain/vitals.ts) is a sensor fault and is dropped. Every
- *   other value is kept as measured.
+ *   It does not judge a reading itself. A value that no person has (the
+ *   safety service's own INGEST limits, mirrored in domain/vitals.ts) is a
+ *   sensor fault and is dropped. Every other value is kept as measured.
+ *
+ *   UNDER DEVICE_ALERTS_ENABLED IT HANDS EACH FRAME ON (docs/adr/0018) to
+ *   `CapabilityContext.deviceAlerts`, which judges it against the anomaly
+ *   bands from `@sp-i/safety`. Then the readings route also carries each
+ *   newest value's status, `in_range` or `out_of_range`, for the phone to
+ *   label, and a reading that stays out opens the alert ladder. Off, there is
+ *   no `statuses` field and nothing is judged, as before.
  *
  *   The voice model does not see these unless DEVICE_SENSORS_TOOL is
  *   explicitly enabled. Then it may ASK, through `device_readings`, for the
@@ -86,8 +91,9 @@ export const sensorsCapability: Capability = {
 
   isConfigured: (cfg) => cfg.deviceSensors.enabled,
 
-  register(registry, { cfg, now }): CapabilityReport {
+  register(registry, { cfg, now, deviceAlerts }): CapabilityReport {
     const readings = new SensorReadings({ now });
+    const alerts = deviceAlerts ?? null;
     const tools: string[] = [];
     if (cfg.deviceSensors.toolEnabled) {
       // The same freshness rule the phone's "connected" uses: a frame older
@@ -113,14 +119,28 @@ export const sensorsCapability: Capability = {
       detail: {
         device_sensors: "kept in-process for 24h, not sent to the safety service",
         device_sensors_tool: cfg.deviceSensors.toolEnabled ? "on" : "off",
+        device_sensors_judged: alerts ? "against the anomaly bands (docs/adr/0018)" : "no",
       },
-      onTelemetry: (uid, reading) =>
-        readings.record(uid, plausibleValues(reading), motionOf(reading)),
+      onTelemetry: (uid, reading) => {
+        const values = plausibleValues(reading);
+        readings.record(uid, values, motionOf(reading));
+        // The same values the store kept: a reading dropped as no person's is
+        // not judged either.
+        alerts?.observeReadings(uid, values);
+      },
       routes: [
         {
           method: "GET",
           path: "readings",
-          handler: async (principal) => ({ ok: true, body: readings.read(principal.uid) }),
+          handler: async (principal) => {
+            const record = readings.read(principal.uid);
+            if (!alerts) return { ok: true, body: record };
+            // The newest frame's statuses only. A minute's average is not a
+            // reading anybody took, and judging one would label something
+            // nobody measured.
+            const statuses = record.latest ? alerts.statuses(record.latest) : {};
+            return { ok: true, body: { ...record, statuses } };
+          },
         },
         {
           method: "GET",

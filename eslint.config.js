@@ -114,7 +114,13 @@ export default tseslint.config(
 
   /**
    * Which package may import which, as a failing check rather than a
-   * paragraph: protocol ← shared ← ai ← backend.
+   * paragraph: protocol ← shared ← ai ← backend, and shared ← safety ← backend.
+   *
+   * safety and ai are siblings that never import each other (docs/adr/0017).
+   * safety holds the health record and the anomaly bands; ai holds the
+   * language model. While the safety service was a separate process, the
+   * network kept the two apart. These rules keep them apart now, and
+   * backend/composition is the one place they meet.
    *
    * CLAUDE.md stated this for months as "a discipline, not a guarantee". It
    * held, but nothing would have said so the first time it did not. A relative
@@ -176,12 +182,83 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ["@sp-i/ai/*", "@sp-i/backend/*", "@sp-i/frontend/*", "@sp-i/mobile/*"],
-              message: "shared imports only @sp-i/protocol. ai and backend depend on it.",
+              group: [
+                "@sp-i/ai/*",
+                "@sp-i/safety/*",
+                "@sp-i/backend/*",
+                "@sp-i/frontend/*",
+                "@sp-i/mobile/*",
+              ],
+              message: "shared imports only @sp-i/protocol. ai, safety and backend depend on it.",
+            },
+            {
+              regex: "^(\\.\\./)+(ai|safety|backend|frontend|mobile)/",
+              message: "This path escapes shared into another package.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["safety/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/ai/*"],
+              message:
+                "safety never imports ai. It holds the health record and the only judge of a " +
+                "reading, and ai holds the language model (docs/adr/0017). backend/composition " +
+                "is where the two meet.",
+            },
+            {
+              group: ["@sp-i/backend/*", "@sp-i/frontend/*", "@sp-i/mobile/*"],
+              message: "safety never imports backend: backend imports safety.",
             },
             {
               regex: "^(\\.\\./)+(ai|backend|frontend|mobile)/",
-              message: "This path escapes shared into another package.",
+              message: "This path escapes safety into another package.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The same purity rule ai/src/domain keeps. safety/src/domain is where a
+    // reading is judged, and a judgement that did I/O could not be tested
+    // without a database.
+    files: ["safety/src/domain/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@sp-i/ai/*"],
+              message:
+                "safety never imports ai. It holds the health record and the only judge of a " +
+                "reading, and ai holds the language model (docs/adr/0017). backend/composition " +
+                "is where the two meet.",
+            },
+            {
+              group: ["@sp-i/backend/*", "@sp-i/frontend/*", "@sp-i/mobile/*"],
+              message: "safety never imports backend: backend imports safety.",
+            },
+            {
+              regex: "^(\\.\\./)+(ai|backend|frontend|mobile)/",
+              message: "This path escapes safety into another package.",
+            },
+            {
+              regex: "^(\\.\\./)+(providers|store|services)/",
+              message: "domain/ is pure: no I/O. Move the code that needs a store out of domain/.",
+            },
+            {
+              group: ["node:*"],
+              message: "domain/ is pure: no I/O. Take what you need as an argument.",
             },
           ],
         },
@@ -200,7 +277,14 @@ export default tseslint.config(
               message: "ai never imports backend: backend imports ai, and that would be a cycle.",
             },
             {
-              regex: "^(\\.\\./)+(backend|frontend|mobile)/",
+              group: ["@sp-i/safety/*"],
+              message:
+                "ai never imports safety. The language model's package may not reach the " +
+                "health record or the anomaly bands (docs/adr/0017). Declare an interface here " +
+                "and let backend/composition hand in safety's implementation.",
+            },
+            {
+              regex: "^(\\.\\./)+(backend|safety|frontend|mobile)/",
               message: "This path escapes ai into another package.",
             },
           ],
@@ -222,7 +306,13 @@ export default tseslint.config(
               message: "ai never imports backend: backend imports ai, and that would be a cycle.",
             },
             {
-              regex: "^(\\.\\./)+(backend|frontend|mobile)/",
+              group: ["@sp-i/safety/*"],
+              message:
+                "ai never imports safety. The language model's package may not reach the " +
+                "health record or the anomaly bands (docs/adr/0017).",
+            },
+            {
+              regex: "^(\\.\\./)+(backend|safety|frontend|mobile)/",
               message: "This path escapes ai into another package.",
             },
             {
@@ -255,6 +345,7 @@ export default tseslint.config(
               group: [
                 "@sp-i/shared/*",
                 "@sp-i/ai/*",
+                "@sp-i/safety/*",
                 "@sp-i/backend/*",
                 "@sp-i/frontend/*",
                 "@sp-i/mobile/*",
@@ -264,7 +355,7 @@ export default tseslint.config(
                 "the rest is Node code that reads process.env or opens provider sockets.",
             },
             {
-              regex: "^(\\.\\./)+(shared|ai|backend|frontend|mobile|protocol|clients)/",
+              regex: "^(\\.\\./)+(shared|ai|safety|backend|frontend|mobile|protocol|clients)/",
               message: "This path escapes a browser package. Import the package by name.",
             },
           ],

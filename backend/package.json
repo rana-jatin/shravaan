@@ -14,6 +14,7 @@
   "dependencies": {
     "@sp-i/protocol": "*",
     "@sp-i/ai": "*",
+    "@sp-i/safety": "*",
     "@sp-i/shared": "*",
     "ws": "^8.18.0"
   },

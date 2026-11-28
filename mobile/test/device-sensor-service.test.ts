@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   DeviceSensorService,
+  parseAlerts,
   parseFall,
   parseReadings,
 } from "../src/services/deviceSensorService.ts";
@@ -277,5 +278,172 @@ describe("the fall detector on the Health tab", () => {
     const h = harness(() => body(NINE));
     await h.service.refresh();
     assert.ok(!("fall" in h.service.getState()));
+  });
+});
+
+describe("the server's bands and alerts on the Health tab (docs/adr/0018)", () => {
+  /** The alerts route's answer, on a server `skew` ahead of the phone. */
+  function alertsBody(
+    phoneNow: number,
+    alerts: Array<Record<string, unknown> & { ago: number }>,
+    skew = 0,
+  ) {
+    const serverNow = phoneNow + skew;
+    return {
+      now: serverNow,
+      alerts: alerts.map(({ ago, ...rest }) => ({
+        observed_at: new Date(serverNow - ago).toISOString(),
+        ...rest,
+      })),
+    };
+  }
+
+  function withAlerts(readings: () => unknown, alerts: () => unknown) {
+    let now = NINE;
+    const warnings: string[] = [];
+    const service = new DeviceSensorService({
+      fetchReadings: async () => readings(),
+      fetchAlerts: async () => {
+        const a = alerts();
+        if (a instanceof Error) throw a;
+        return a;
+      },
+      now: () => now,
+      every: () => () => {},
+      warn: (m) => warnings.push(m),
+    });
+    return { service, warnings, advance: (ms: number) => void (now += ms) };
+  }
+
+  it("reads each newest reading's band onto this screen's metrics", () => {
+    const parsed = parseReadings(
+      {
+        ...body(NINE, { latest: { heart_rate_bpm: 72, spo2_percent: 86 } }),
+        statuses: { heart_rate_bpm: "in_range", spo2_percent: "out_of_range" },
+      },
+      NINE,
+    );
+    assert.deepEqual(parsed?.statuses, { heartRate: "in_range", spo2: "out_of_range" });
+  });
+
+  it("knows a server that judges nothing, rather than calling every reading safe", () => {
+    assert.equal(parseReadings(body(NINE), NINE)?.statuses, null);
+  });
+
+  it("drops a status it does not know, rather than guessing at one", () => {
+    const parsed = parseReadings(
+      { ...body(NINE), statuses: { heart_rate_bpm: "fine", spo2_percent: "in_range" } },
+      NINE,
+    );
+    assert.deepEqual(parsed?.statuses, { spo2: "in_range" });
+  });
+
+  it("puts the statuses in the feed, and none once the server stops sending them", async () => {
+    let judged = true;
+    const h = withAlerts(
+      () =>
+        judged
+          ? {
+              ...body(NINE, { latest: { heart_rate_bpm: 195 } }),
+              statuses: { heart_rate_bpm: "out_of_range" },
+            }
+          : body(NINE, { latest: { heart_rate_bpm: 195 } }),
+      () => null,
+    );
+    await h.service.refresh();
+    assert.deepEqual(h.service.getState().statuses, { heartRate: "out_of_range" });
+    judged = false;
+    await h.service.refresh();
+    assert.deepEqual(h.service.getState().statuses, {});
+  });
+
+  it("moves alerts onto this phone's clock, newest first, names only", () => {
+    const parsed = parseAlerts(
+      alertsBody(
+        NINE,
+        [
+          {
+            id: "a",
+            kind: "anomaly",
+            stage: "reminded",
+            family_told: false,
+            metrics: ["spo2_percent"],
+            ago: 600_000,
+          },
+          { id: "f", kind: "fall", stage: "escalated", family_told: true, metrics: [], ago: 5_000 },
+        ],
+        60_000,
+      ),
+      NINE,
+    );
+    assert.deepEqual(parsed, [
+      {
+        id: "f",
+        kind: "fall",
+        observedAt: NINE - 5_000,
+        stage: "escalated",
+        familyTold: true,
+        metrics: [],
+      },
+      {
+        id: "a",
+        kind: "anomaly",
+        observedAt: NINE - 600_000,
+        stage: "reminded",
+        familyTold: false,
+        metrics: ["spo2"],
+      },
+    ]);
+  });
+
+  it("refuses an answer that is not the route's", () => {
+    assert.equal(parseAlerts({ now: NINE }, NINE), null);
+    assert.equal(parseAlerts({ alerts: [] }, NINE), null);
+    assert.deepEqual(
+      parseAlerts({ now: NINE, alerts: [{ kind: "storm", observed_at: "x" }] }, NINE),
+      [],
+    );
+  });
+
+  it("has no banner on a server without device alerts, and says nothing about it", async () => {
+    const h = withAlerts(
+      () => body(NINE),
+      () => null,
+    ); // the route answered 404
+    await h.service.refresh();
+    assert.equal(h.service.getState().alerts, null);
+    assert.deepEqual(h.warnings, []);
+  });
+
+  it("keeps the last alerts when one poll fails, rather than reading as all clear", async () => {
+    let fail = false;
+    const h = withAlerts(
+      () => body(NINE),
+      () =>
+        fail
+          ? new Error("HTTP 500")
+          : alertsBody(NINE, [
+              {
+                id: "f",
+                kind: "fall",
+                stage: "reminded",
+                family_told: false,
+                metrics: [],
+                ago: 1000,
+              },
+            ]),
+    );
+    await h.service.refresh();
+    assert.equal(h.service.getState().alerts?.length, 1);
+    fail = true;
+    await h.service.refresh();
+    assert.equal(h.service.getState().alerts?.length, 1);
+    assert.equal(h.warnings.length, 1);
+  });
+
+  it("has no alerts field at all for a feed without the route", async () => {
+    const h = harness(() => body(NINE));
+    await h.service.refresh();
+    assert.ok(!("alerts" in h.service.getState()));
   });
 });

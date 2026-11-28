@@ -32,7 +32,7 @@ already ingests telemetry from a wearable band and checks it against anomaly
 bands — the companion talks to it rather than keeping a second copy of anyone's
 health record.
 
-An npm workspaces monorepo: `protocol`, `clients/web`, `shared`, `ai`, `backend`,
+An npm workspaces monorepo: `protocol`, `clients/web`, `shared`, `safety`, `ai`, `backend`,
 `frontend`, `mobile` are npm packages (`package.json` each); `pi/` and `elderguard-backend/` are
 separate Python packages (their own `pyproject.toml`), not npm workspace
 members. See **Repo layout** below.
@@ -58,6 +58,11 @@ clients/web/
            state. Imports only @sp-i/protocol; each app keeps its own hooks
 shared/    config loading, cross-cutting types, the http fetch contract,
            retry-with-backoff (three packages reach it)
+safety/    elderguard-backend's pure domain, ported into Node (docs/adr/0017,
+           paused after stage 1 of 8). Its bands judge a device's own readings
+           under DEVICE_ALERTS_ENABLED (docs/adr/0018). A sibling of ai/:
+           neither imports the other, and eslint says so, because this holds the
+           health record and the bands and ai holds the language model
 ai/        the turn-loop pipeline — orchestrator, ASR/LLM/TTS providers,
            tools, capabilities, memory, session store, the scheduler and the
            escalation ladder. Nearly every test lives here.
@@ -115,7 +120,7 @@ itself is documented, for now.
 
 ```bash
 npm run check      # format:check + lint + typecheck + test — what CI runs
-npm test           # runs test --workspaces (ai + backend); no credentials, no network
+npm test           # runs test --workspaces (ai, safety, backend, ...); no credentials, no network
 npm run typecheck  # tsc --noEmit, per workspace package
 npm run lint       # eslint (--fix to apply) — one root config, every package
 npm run format     # prettier (format:check to verify)
@@ -126,7 +131,7 @@ npm run mobile     # the mobile app dev server, on :5174 (npm run dev -w mobile)
 ```
 
 Any script also runs directly against one package: `npm run <script> -w ai`,
-`-w backend`, `-w shared`, `-w protocol`, `-w clients/web`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
+`-w backend`, `-w shared`, `-w safety`, `-w protocol`, `-w clients/web`, `-w frontend`, `-w mobile`. `pi/` is not npm — see
 `pi/README.md`.
 
 `npm run verify:*` scripts (now `-w ai`) talk to live providers and need real
@@ -346,7 +351,11 @@ paraphrase the numbers away.
   same turn, so a field named `severity` is medical advice with extra steps.
   The same holds for the health snapshot below, at both ends. The numbers go to
   the family, who can act on them; the person is asked how they are, in
-  reviewed copy. See `ai/src/capabilities/vitals.ts`.
+  reviewed copy. See `ai/src/capabilities/vitals.ts`. THE EXCEPTION IS THE
+  PHONE, under `DEVICE_ALERTS_ENABLED` (off by default, ADR 0018): the Health
+  tab labels each of the device's newest readings "Safe" or "Unsafe" from the
+  bands. The device itself still says no number and no judgement, and the
+  voice tools are unchanged.
 - **With `VITALS_SNAPSHOT_IN_PROMPT=true`, the model sees readings it was not
   asked about.** Off by default. When on, the newest reading of each kind and
   the newest fall are rendered LAST in the system message every turn, as
@@ -362,6 +371,12 @@ paraphrase the numbers away.
   limits so a value that would bounce off the API is refused locally with a
   reason the device can say — those are "no person has this" bounds, not
   thresholds, and confusing the two would put a second opinion in the companion.
+  SINCE ADR 0018 THERE IS A SECOND COPY OF THE SAME TABLE: the Node port in
+  `safety/src/domain/bands.ts`, which judges only a device's own readings (the
+  ESP32's, which never reach the Python service). It is a copy, not a second
+  opinion: stage 1 of ADR 0017 checked it against the Python functions on 682
+  inputs. Until the Python service is gone, a band changed in one place is
+  changed in both. `ai/` may not import it; composition hands it in.
 - **`shared/src/providers/http.ts` retries GETs and never anything else.** The
   method is the gate rather than the caller's diligence: retrying the POST that
   stores somebody's blood pressure is a second row in their health record.
@@ -436,8 +451,10 @@ paraphrase the numbers away.
   `mobile/src/types/sensors.ts`: every component reads that and nothing else,
   so swapping the feed is one implementation plus one argument to
   `useSensorData`. The tab compares a reading against the same person's recent
-  readings and never against a band — the bands live in the Python service and
-  nowhere else, and that rule does not stop at the server. The third feed is
+  readings and never against a band of its own — no band lives in the phone.
+  What it does show, on the device feed under the server's
+  `DEVICE_ALERTS_ENABLED`, is the server's band for each newest reading ("Safe"
+  or "Unsafe") and a banner while an alert is open (ADR 0018). The third feed is
   `VITE_SENSORS=device` (`deviceSensorService.ts`): see the next entry. One
   section reads none of the three: "How fall detection works", at the foot of
   the tab, draws SisFall's own recordings cut into the fall model's 2 s windows
@@ -451,8 +468,11 @@ paraphrase the numbers away.
   (esp32/ sends them every two seconds) are kept per person for 24 hours IN THE
   PROCESS by the `sensors` capability, and served at
   `GET /api/cap/sensors/readings`, which the phone polls as `VITE_UID`. They
-  never reach the safety service, so they never meet its anomaly bands and
-  never alert anybody. That is a second, smaller copy of somebody's readings,
+  never reach the safety service, so they never meet its anomaly bands there.
+  With `DEVICE_ALERTS_ENABLED` they meet the Node copy of those bands instead
+  (ADR 0018): the route carries each newest value's `statuses`, and a reading
+  out of range for `DEVICE_ALERT_SUSTAIN_SECONDS` (10) opens the vitals alert
+  ladder. Without it, they alert nobody. That is a second, smaller copy of somebody's readings,
   which the Vitals block of `.env.example` warns against, and it is kept small
   on purpose: a display buffer, not a record. docs/09 8.4 is the path that
   would put them in the record. It needs a phone credential, and 5.2 decided
@@ -475,11 +495,54 @@ paraphrase the numbers away.
   there is still one preprocessing implementation. A hole in `seq` starts the
   detector again, never a window across it. A fall becomes a `FALL detected`
   log line and a row on the phone's Health tab (`GET /api/cap/fall/status`,
-  the day's falls kept in the process, a time each and no probability), and
-  NOTHING ELSE: no alert, no question to the person, no family email, because
-  the companion's routes on the safety service cannot file a fall and the board
-  has no credential there. Making it alert is a change on that service, not
-  this one. See `ai/src/capabilities/fall.ts`.
+  the day's falls kept in the process, a time each and no probability). Without
+  `DEVICE_ALERTS_ENABLED`, NOTHING ELSE: no alert, no question to the person, no
+  family email, because the companion's routes on the safety service cannot
+  file a fall and the board has no credential there. With it (ADR 0018), the
+  fall opens the vitals alert ladder in this process: the device asks, asks
+  again, and the family is emailed if nobody answers. The safety service still
+  never hears of it. See `ai/src/capabilities/fall.ts`. With a fall on it, the fall
+  card opens that fall (`GET /api/cap/fall/moments`): |a| as the model read it
+  (its own 50 Hz signal) from 4 s before to 5 s after, every window scored in
+  that span, and WHY the window fired. The fall service works that out by
+  scoring the window again with each of six parts of it (impact, free fall,
+  their order, rotation, tilt, movement overall) swapped for SisFall's
+  everyday median, and sends only decisions: needed, counted, barely or
+  against (`pi/pi_client/fall/reasons.py`). Still no probability, and no
+  size for any reason. The medians come from
+  `SisFall_model/models/everyday_reference.json`, written by
+  `python SisFall_model/src/reference.py` from the training table, which is
+  not in git; without that file the detector runs and says why it cannot
+  explain. The server holds 8 s of motion so a fall has its "before", keeps
+  the newest 10 falls with theirs, and forgets the rest. With
+  `FALL_LOG_PATH` each fall is ALSO appended to a local JSON Lines file
+  (`ai/src/store/fall-journal.ts`): once when found, once when nothing more
+  will be added to it, the later line winning; the last day is read back at
+  boot, and the file is never pruned. Still no probability, still nobody
+  told, and a file that will not write never stops detection. A live graph of the
+  last 15 s came first and was taken out: it showed the detector working and
+  nothing about a fall.
+- **The ESP32's fall threshold can be raised, and only by somebody saying yes.**
+  With `--calibrate DIR` (`FALL_CALIBRATION_DIR`), the fall service keeps ONLY
+  the seconds around each moment the live detector flags (3 s before its
+  window to 5 s after, on the live window grid, as CSV `predict.py` reads);
+  between flags it holds 10 s in memory and counts how long it watched, and
+  writes nothing. That is enough because a proposal only goes up, and a higher
+  threshold can only stop flagging what the current one flagged. Every 15
+  minutes of watching it scores the round's clips again with the model's own
+  `read_signal`/`score_signal`/`merge_events` (`pi/pi_client/fall/
+  calibration.py`). If they hold more events than the artifact's own target
+  allows for that much watching (a false alarm an hour, so none in a quarter
+  hour), and a HIGHER row of `threshold_sweep.csv` would not, the phone's
+  Health tab lists the flagged moments and asks (`/api/cap/fall/calibration`).
+  Never down: an ordinary quarter hour holds none of the hard everyday
+  activities the trained threshold was chosen against. Never past the sweep's
+  highest row, so every cost shown is SisFall's measured sensitivity. A
+  declined round is never counted again, because "keep" may mean one was a
+  fall. A round is not closed while a clip is still collecting its "after".
+  The threshold is the service's, for every stream, and comes back after a
+  restart for the same model only. Only thresholds, times and counts leave
+  that process, never a probability. The Pi's own detector is untouched.
 - **The phone can open a device's microphone, under `TAP_TO_TALK_ENABLED`.**
   Off by default. The mobile Voice tab then offers "This device" (its own call,
   as before) or "Companion device", where it closes its own call and a tap
@@ -572,4 +635,4 @@ paraphrase the numbers away.
 | `docs/07-defect-register.md` | Known defects, with the mechanism for each. |
 | `docs/08-follow-ups.md` | What was deliberately not done, and why. |
 | `CONTRIBUTING.md` | Adding a capability, and the rules that go with it. |
-| `docs/adr/` | Sixteen decisions, including the ones still Proposed. |
+| `docs/adr/` | Eighteen decisions, including the ones still Proposed. |

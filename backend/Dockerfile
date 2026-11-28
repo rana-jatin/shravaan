@@ -1,7 +1,10 @@
 # The voice server. There is no build step — Node runs the TypeScript sources
 # directly (--experimental-strip-types) — so this image is the sources plus
 # their runtime dependencies. Build context is the REPO ROOT, because the
-# server imports `protocol`, `shared` and `ai` through workspace links.
+# server imports `protocol`, `shared`, `safety` and `ai` through workspace
+# links. A package left out of the COPY lines below still installs (npm ci
+# links a workspace whose folder is missing without complaint) and then the
+# server dies at boot with ERR_MODULE_NOT_FOUND, so add both lines for a new one.
 FROM node:22-bookworm-slim
 WORKDIR /app
 
@@ -10,6 +13,7 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
 COPY protocol/package.json protocol/package.json
 COPY shared/package.json shared/package.json
+COPY safety/package.json safety/package.json
 COPY ai/package.json ai/package.json
 COPY backend/package.json backend/package.json
 COPY frontend/package.json frontend/package.json
@@ -18,6 +22,7 @@ RUN npm ci --omit=dev
 
 COPY protocol protocol
 COPY shared shared
+COPY safety safety
 COPY ai ai
 COPY backend backend
 

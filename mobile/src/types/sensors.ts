@@ -11,12 +11,13 @@
  *  - A missing reading is `null`, never `0`. A sample point carries
  *    `value: number | null` so a gap in the record renders as a gap rather than
  *    a plunge to zero, and a card can say "no data" instead of "0 bpm".
- *  - Nothing here carries a severity, a band, or a verdict. An `Anomaly` is a
- *    comparison against this person's own recent readings, phrased as one; it is
- *    not a judgement about the reading, and there is no field in which one could
- *    be smuggled to the UI. The one exception is `FallReport`, which carries the
- *    fall model's decision, labelled as the model's, with a time and nothing
- *    more.
+ *  - Nothing here carries a severity. An `Anomaly` is a comparison against this
+ *    person's own recent readings, phrased as one. Two exceptions carry a
+ *    verdict, each labelled as somebody else's: `FallReport` (the fall model's
+ *    decision, with a time and nothing more), and, under the server's
+ *    DEVICE_ALERTS_ENABLED, `statuses` and `alerts` (the safety service's anomaly
+ *    bands, applied on the server: docs/adr/0018). The phone never judges a
+ *    reading itself; it shows what the server's bands said.
  */
 
 /** A vital with a live value, its own detail view, and a place in the grid. */
@@ -102,6 +103,32 @@ export type FallReport = {
   lastScoredAt: number | null;
   /** Newest first, the last day's, on this phone's clock. */
   falls: { at: number }[];
+};
+
+/**
+ * Whether a reading is inside the anomaly band the server judged it against
+ * (docs/adr/0018). The server's words, `in_range` and `out_of_range`; how they
+ * are worded on screen is `statusCopy` in services/format.ts. The bands are
+ * wide on purpose, so `in_range` means "not outside the band", not "healthy".
+ */
+export type VitalStatus = "in_range" | "out_of_range";
+
+/**
+ * An alert the server opened from the device's readings or a fall, while it is
+ * still being asked about (`GET /api/cap/device_alerts/open`). Names and times,
+ * never a value: the cards already show the numbers.
+ */
+export type DeviceAlert = {
+  id: string;
+  kind: "fall" | "anomaly";
+  /** When it happened, on this phone's clock. */
+  observedAt: number;
+  /** pending, reminded, nudged or escalated, as the ladder calls them. */
+  stage: string;
+  /** The family message was delivered. */
+  familyTold: boolean;
+  /** Which readings were out. Empty for a fall. */
+  metrics: MetricId[];
 };
 
 /** One point on a chart. `value: null` means "no reading", which is not zero. */
@@ -220,6 +247,17 @@ export type SensorState = {
    * not detect falls (no FALL_DETECTOR_URL), so the card is not drawn at all.
    */
   fall?: FallReport | null;
+  /**
+   * Each newest reading inside or outside its band, as the server judged it.
+   * Absent where nothing judges readings (the mock, the phone, a server
+   * without DEVICE_ALERTS_ENABLED), and then no card is labelled.
+   */
+  statuses?: Partial<Record<MetricId, VitalStatus>>;
+  /**
+   * Alerts the server is still asking about. Null where the server raises
+   * none (no DEVICE_ALERTS_ENABLED); absent for a feed with no server.
+   */
+  alerts?: DeviceAlert[] | null;
 };
 
 /** What the ⋮ menu can force, so every state in the brief is reachable by hand. */

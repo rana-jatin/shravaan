@@ -1,7 +1,7 @@
 import { useTheme } from "../theme/ThemeContext";
 import { numeric, radius, space, typography } from "../theme/theme";
 import { formatClock, relativeTime, type StatusTone } from "../services/format";
-import { KeyValueRow, PressableCard, StatusDot, ValueUnit } from "./primitives";
+import { Card, KeyValueRow, PressableCard, StatusDot, ValueUnit } from "./primitives";
 import { ChevronRightIcon } from "./icons";
 import type { FallDetectorState, FallReport } from "../types/sensors";
 
@@ -15,19 +15,24 @@ import type { FallDetectorState, FallReport } from "../types/sensors";
  * Its probability is not shown. A fall is a fall at the model's threshold, and
  * "97%" next to it would read as a confidence nobody has measured here.
  *
- * NOBODY IS NOTIFIED, and the card says so in words, under every state. A row
- * here is something to look at. It does not page anyone, the device does not
- * ask the person whether they are all right, and somebody reading this card
- * should not assume either has happened (ai/src/capabilities/fall.ts).
+ * WHETHER ANYBODY IS NOTIFIED IS SAID IN WORDS, under every state. Without the
+ * server's DEVICE_ALERTS_ENABLED, nobody is: a row here is something to look
+ * at, the device does not ask the person whether they are all right, and
+ * somebody reading this card should not assume either has happened
+ * (ai/src/capabilities/fall.ts). With it (`notifies`), a fall opens the alert
+ * ladder: the device asks, and the family is emailed if nobody answers
+ * (docs/adr/0018). The card says which of the two this server does.
  *
  * QUIET, LIKE THE ANOMALY CARD. A fall in the last hour gets the warm rule down
  * the leading edge and the warm label; older ones are plain rows. No red, no
  * banner, no haptic: a detector this unproven raising its voice on a phone
  * screen would teach whoever holds the phone to ignore it.
  *
- * TAPPING IT OPENS THE LIVE GRAPH (FallLiveScreen): the motion the detector is
- * reading and its decision on each window, which is the question a list of
- * times cannot answer, "is it actually hearing the device?".
+ * WITH A FALL ON IT, TAPPING IT OPENS THAT FALL (FallMomentScreen): the
+ * seconds around it and why the detector called it one, which is the question
+ * a time alone leaves open. With none, there is nothing to open and it is not
+ * a button. It used to open a live graph of the last fifteen seconds, which
+ * showed the detector working and nothing about a fall.
  */
 
 const RECENT_MS = 60 * 60_000;
@@ -45,10 +50,14 @@ export const FALL_STATE_COPY: Record<FallDetectorState, { label: string; tone: S
 export function FallCard({
   fall,
   now,
+  notifies = false,
   onOpen,
 }: {
   fall: FallReport;
   now: number;
+  /** The server alerts on a fall (DEVICE_ALERTS_ENABLED). False: nobody is told. */
+  notifies?: boolean;
+  /** Opens the newest fall; only offered when there is one. */
   onOpen: () => void;
 }) {
   const { colors } = useTheme();
@@ -67,21 +76,16 @@ export function FallCard({
       ? `Fall detector, ${status.label}, no falls detected in the last 24 hours`
       : `Fall detector, ${status.label}, fall detected at ${formatClock(newest.at)}, ${relativeTime(newest.at, now)}`;
 
-  return (
-    <PressableCard
-      onPress={onOpen}
-      label={spoken}
-      hint="Opens the live graph of the motion the detector is reading"
-      style={
-        recent
-          ? {
-              borderLeft: `3px solid ${colors.notice}`,
-              borderTopLeftRadius: radius.lg,
-              borderBottomLeftRadius: radius.lg,
-            }
-          : undefined
+  const edge = recent
+    ? {
+        borderLeft: `3px solid ${colors.notice}`,
+        borderTopLeftRadius: radius.lg,
+        borderBottomLeftRadius: radius.lg,
       }
-    >
+    : undefined;
+
+  const body = (
+    <>
       <div
         style={{
           display: "flex",
@@ -137,9 +141,22 @@ export function FallCard({
       )}
 
       <div style={{ ...typography.caption, color: colors.textMuted, marginTop: space.x1_5 }}>
-        {fall.model ?? "SisFall model"} · validated on SisFall recordings, not on this device ·
-        nobody is notified of a fall
+        {fall.model ?? "SisFall model"} · validated on SisFall recordings, not on this device ·{" "}
+        {fallNoticeCopy(notifies)}
       </div>
+    </>
+  );
+
+  if (newest === undefined) return <Card style={edge}>{body}</Card>;
+
+  return (
+    <PressableCard
+      onPress={onOpen}
+      label={spoken}
+      hint="Opens the newest fall: the motion around it, and why the detector flagged it"
+      style={edge}
+    >
+      {body}
       <div
         style={{
           ...typography.label,
@@ -150,9 +167,19 @@ export function FallCard({
           marginTop: space.x1,
         }}
       >
-        Live graph
+        Why it was flagged
         <ChevronRightIcon size={12} />
       </div>
     </PressableCard>
   );
+}
+
+/**
+ * What happens after a fall, in the words both fall screens use. Said under
+ * every state, so nobody reading the card has to guess (docs/adr/0018).
+ */
+export function fallNoticeCopy(notifies: boolean): string {
+  return notifies
+    ? "after a fall the device asks if everything is all right, and the family is emailed if nobody answers"
+    : "nobody is notified of a fall";
 }

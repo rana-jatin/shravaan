@@ -121,12 +121,17 @@ def test_one_impact_on_the_wire_is_one_fall_at_the_time_it_happened(P) -> None: 
         "trace_hz",
         "trace_end_ago_s",
     }
-    assert set(event) == {"ago_s"}, "the probability stays in this process's log"
+    assert set(event) == {"ago_s", "window", "why"}, "the probability stays in this process's log"
+    # The window the fall was reported on, around the time it is reported at.
+    span = event["window"]
+    assert span["start_ago_s"] - span["end_ago_s"] == pytest.approx(2.0)
+    assert span["start_ago_s"] > event["ago_s"] > span["end_ago_s"]
+    assert event["why"] is None, "this stand-in detector was given no explainer"
     assert all(set(w) == {"start_ago_s", "end_ago_s", "fire"} for a in answers for w in a["windows"])
     assert service.said("FALL detected")[0]["first_proba"] == 1.0
 
 
-def test_the_live_graph_gets_every_window_and_the_motion_at_the_time_it_happened(P) -> None:  # noqa: N803
+def test_the_server_gets_every_window_and_the_motion_at_the_time_it_happened(P) -> None:  # noqa: N803
     # Each answer carries the windows scored in its batch, as seconds before
     # its newest frame. Counted back from each batch, they land on the 0.48 s
     # grid, and the ones that fired straddle the jolt.
@@ -303,7 +308,18 @@ def test_over_http(P) -> None:  # noqa: N803
         assert status == 422 and "200" in answer["detail"]
 
         with urllib.request.urlopen(f"{base}/health", timeout=5) as res:
-            assert json.loads(res.read()) == {"ok": True, "model": "stand_in", "streams": 1}
+            # The threshold in force, which a recalibration can change.
+            assert json.loads(res.read()) == {"ok": True, "model": "stand_in", "threshold": 0.5, "streams": 1}
+
+        # `null` is JSON, and is answered, not left hanging.
+        req = urllib.request.Request(f"{base}/v1/motion", data=b"null", headers={"content-type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(req, timeout=5)
+        assert refused.value.code == 400
+
+        with pytest.raises(urllib.error.HTTPError) as off:
+            urllib.request.urlopen(f"{base}/v1/calibration", timeout=5)
+        assert off.value.code == 404 and "--calibrate" in json.loads(off.value.read())["detail"]
     finally:
         server.shutdown()
         server.server_close()

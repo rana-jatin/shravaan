@@ -34,5 +34,13 @@ pi/models/
 # (backend/scripts/vision-fixtures/make.py). The report holds model replies.
 backend/scripts/vision-fixtures/out/
 
+# The ESP32's falls, where .env.example suggests FALL_LOG_PATH puts them: a
+# record of somebody's falls, which is theirs and not the repo's.
+backend/data/
+
+# The seconds around each moment the fall service flagged, kept to recalibrate
+# its threshold (pi_client/fall/calibration.py): somebody's movement, never the repo's.
+pi/calibration/
+
 # Python bytecode, wherever an interpreter ran.
 __pycache__/

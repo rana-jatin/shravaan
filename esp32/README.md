@@ -71,7 +71,11 @@ Pi's own streaming detector on the frames, with the same preprocessing.
 service logs `FALL detected` with the model's probability, and the server logs
 `FALL detected` with the person and the time. The phone's Health tab
 (`VITE_SENSORS=device`) has a "Fall detector" card: whether the detector is
-watching this board, and each fall in the last day with its time. Nobody is
+watching this board, and each fall in the last day with its time. Without
+`FALL_LOG_PATH` those falls live in the server's memory and a restart forgets
+them. With it (e.g. `FALL_LOG_PATH=data/falls.jsonl`, which is
+`backend/data/falls.jsonl` under `npm run dev`), each fall is also appended to
+that file as a line of JSON, and the last day is read back at boot. Nobody is
 told, and the board does not ask anybody whether they are all right. The model was measured on SisFall
 recordings, not on this board. Wear it for an ordinary hour and count the
 events before anything is built on them.
@@ -79,6 +83,36 @@ events before anything is built on them.
 If the service is not running, the server logs `fall detector not answering`
 once, and `fall detector answering again` when it is back. Voice and telemetry
 are not affected either way.
+
+### Recalibrating the threshold on this board
+
+Only with the wearer's agreement. Start the service with somewhere to keep
+the clips:
+
+```
+python -m pi_client.fall.serve --calibrate calibration     # pi/calibration, ignored by git
+```
+
+It keeps **only the seconds around each moment the model flags as a fall**:
+from 3 s before the flagged window to 5 s after, as
+`calibration/round-NNNN/*.csv`, which
+`python SisFall_model/src/predict.py --input FILE --fs 200` reads as it is.
+Between flags nothing is written; it only counts how long it has watched.
+After every 15 minutes of watching (`--calibrate-after`) it scores that
+round's clips again with the model's own code. If a higher threshold from
+`SisFall_model/models/threshold_sweep.csv` would stop flagging them, the
+phone's Health tab gets a "Recalibrate the fall detector?" card. It lists the
+flagged moments and the cost, which is the share of SisFall's falls still
+found. Nothing changes until someone taps "None was a fall: recalibrate".
+"Keep" leaves the threshold alone, and that round is never used to raise it.
+
+The threshold only ever goes up, and never past the sweep's highest row
+(0.999). An accepted one comes back after a restart, for the same model. A
+round in which the threshold flagged nothing changes nothing and asks nobody
+(over hours of watching it allows one flagged moment an hour, the rate the
+threshold was trained for). So does a round the model flags even at 0.999,
+which is set aside, because no threshold can fix that; retraining can, and
+those clips are what it would use.
 
 ## Arduino setup
 
