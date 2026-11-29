@@ -11,7 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SERVER_TO_DEVICE_TYPES } from "@sp-i/protocol/device.ts";
 import { DeviceSocket, SERVER_MESSAGES } from "../src/device-socket.ts";
-import { FakeMic, FakePlayer, settle, sockets } from "./fakes.ts";
+import { FakeMedia, FakeMic, FakePlayer, settle, sockets } from "./fakes.ts";
 
 const FIXTURES = join(import.meta.dirname, "..", "..", "..", "protocol", "fixtures", "device");
 
@@ -29,6 +29,7 @@ function harness(opts: { mic?: FakeMic } = {}) {
   const net = sockets();
   const players: FakePlayer[] = [];
   const mics: FakeMic[] = [];
+  const medias: FakeMedia[] = [];
   const device = new DeviceSocket({
     uid: () => "u-test",
     openSocket: net.open,
@@ -37,13 +38,26 @@ function harness(opts: { mic?: FakeMic } = {}) {
       players.push(p);
       return p;
     },
+    makeMedia: () => {
+      const m = new FakeMedia();
+      medias.push(m);
+      return m;
+    },
     makeMic: () => {
       const m = opts.mic ?? new FakeMic();
       mics.push(m);
       return m;
     },
   });
-  return { device, net, players, mics, player: () => players.at(-1)! };
+  return {
+    device,
+    net,
+    players,
+    mics,
+    medias,
+    media: () => medias.at(-1)!,
+    player: () => players.at(-1)!,
+  };
 }
 
 describe("the device socket", () => {
@@ -232,8 +246,70 @@ describe("what this client does with each server message (docs/09 step 7.3)", ()
         after.status !== before.status ||
         after.sid !== before.sid ||
         h.player().flushes > 0 ||
+        h.media().played.length + h.media().stops + h.media().volumes.length > 0 ||
         h.net.last().sent.length > sentBefore;
       assert.equal(acted, declared === "handled", `${name}: declared ${declared}`);
     });
   }
+});
+
+describe("media", () => {
+  function ready() {
+    const h = harness();
+    h.device.connect("ws://server");
+    h.net.last().open();
+    return h;
+  }
+
+  it("plays a station's urls at the volume it was sent", () => {
+    const h = ready();
+    h.net.last().receiveJson({
+      type: "play_media",
+      volume: 55,
+      source: "radio",
+      title: "AIR",
+      language: "hi-IN",
+      urls: ["https://a/1", "https://a/2"],
+    });
+    assert.deepEqual(h.media().played, [{ urls: ["https://a/1", "https://a/2"], volume: 55 }]);
+  });
+
+  it("tells the server when the station ends, so it leaves media mode", () => {
+    const h = ready();
+    const before = h.net.last().sent.length;
+    h.net.last().receiveJson({
+      type: "play_media",
+      volume: 55,
+      source: "radio",
+      title: "AIR",
+      language: "hi-IN",
+      urls: ["https://a/1"],
+    });
+    h.media().end();
+    assert.deepEqual(h.net.last().json().slice(before), [{ type: "media_ended" }]);
+  });
+
+  it("says media_ended at once for a track it cannot play", () => {
+    const h = ready();
+    h.net.last().receiveJson({
+      type: "play_media",
+      volume: 55,
+      source: "youtube",
+      title: "Song",
+      artist: null,
+      video_id: "abc",
+    });
+    assert.equal(h.media().played.length, 0);
+    assert.deepEqual(h.net.last().json().at(-1), { type: "media_ended" });
+  });
+
+  it("stops, changes volume, and stops for good on disconnect", () => {
+    const h = ready();
+    h.net.last().receiveJson({ type: "set_media_volume", volume: 35 });
+    h.net.last().receiveJson({ type: "stop_media" });
+    assert.deepEqual(h.media().volumes, [35]);
+    assert.equal(h.media().stops, 1);
+    h.device.disconnect();
+    assert.equal(h.media().closed, true);
+  });
 });

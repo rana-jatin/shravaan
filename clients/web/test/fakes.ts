@@ -3,6 +3,7 @@
  */
 
 import type { AudioIn, AudioOut } from "../src/audio.ts";
+import type { MediaOut } from "../src/media.ts";
 import type { SocketLike } from "../src/socket.ts";
 
 /** A WebSocket the test drives: `open`, `receive`, `drop`. */
@@ -133,4 +134,32 @@ export class FakeMic implements AudioIn {
 /** Lets pending promise callbacks run. */
 export async function settle(): Promise<void> {
   for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+}
+
+export class FakeMedia implements MediaOut {
+  played: { urls: string[]; volume: number }[] = [];
+  stops = 0;
+  volumes: number[] = [];
+  closed = false;
+  #onEnded: (() => void) | null = null;
+  play(urls: string[], volume: number, onEnded: () => void): boolean {
+    if (urls.length === 0) return false;
+    this.played.push({ urls, volume });
+    this.#onEnded = onEnded;
+    return true;
+  }
+  /** The station ran out, or every one failed. */
+  end(): void {
+    this.#onEnded?.();
+  }
+  stop(): void {
+    this.stops++;
+  }
+  setVolume(volume: number): void {
+    this.volumes.push(volume);
+  }
+  unlock(): void {}
+  close(): void {
+    this.closed = true;
+  }
 }

@@ -22,6 +22,7 @@
 
 import { parseServerMessage, type Hello, type ServerToDevice } from "@sp-i/protocol/device.ts";
 import { MicStreamer, PcmPlayer, type AudioIn, type AudioOut } from "./audio.ts";
+import { HtmlMediaPlayer, type MediaOut } from "./media.ts";
 import { browserSocket, SOCKET_OPEN, type OpenSocket, type SocketLike } from "./socket.ts";
 
 /**
@@ -36,11 +37,12 @@ export const SERVER_MESSAGES: Record<ServerToDevice["type"], "handled" | "ignore
   session_closed: "handled",
   // Shown, not acted on: the spoken notice is already in the audio.
   notice: "ignored",
-  // Not a media player. ai/scripts/device-client.ts's MediaPlayer is what one
-  // needs (ducking, a resolver), and the Pi does not have one either.
-  play_media: "ignored",
-  stop_media: "ignored",
-  set_media_volume: "ignored",
+  // A radio station plays through an <audio> element (./media.ts). A YouTube
+  // track cannot, so it is answered with `media_ended` at once. No ducking:
+  // ai/scripts/device-client.ts's MediaPlayer has it, and this does not.
+  play_media: "handled",
+  stop_media: "handled",
+  set_media_volume: "handled",
   // Sent only to a device that said `listen: "on_wake"`, which this never does.
   listen: "ignored",
   sleep: "ignored",
@@ -73,6 +75,7 @@ export type DeviceSocketDeps = {
   openSocket?: OpenSocket;
   makePlayer?: () => AudioOut;
   makeMic?: () => AudioIn;
+  makeMedia?: () => MediaOut;
 };
 
 const INITIAL: DeviceSocketState = {
@@ -92,6 +95,7 @@ export class DeviceSocket {
   #ws: SocketLike | null = null;
   #player: AudioOut | null = null;
   #mic: AudioIn | null = null;
+  #media: MediaOut | null = null;
   #muted = false;
 
   constructor(deps: DeviceSocketDeps) {
@@ -116,6 +120,11 @@ export class DeviceSocket {
     this.#ws = ws;
     const player = (this.#deps.makePlayer ?? (() => new PcmPlayer()))();
     this.#player = player;
+    // Created here, inside the tap that connects, so the browser lets it play
+    // later when the server sends a station without anybody touching anything.
+    this.#media?.close();
+    this.#media = (this.#deps.makeMedia ?? (() => new HtmlMediaPlayer()))();
+    this.#media.unlock();
 
     // Every handler checks it is still the current socket: a socket replaced
     // by a reconnect closes later, and must not mark the new one closed.
@@ -169,6 +178,8 @@ export class DeviceSocket {
     this.#stopMic();
     this.#player?.close();
     this.#player = null;
+    this.#media?.close();
+    this.#media = null;
     const ws = this.#ws;
     this.#ws = null;
     ws?.close();
@@ -232,11 +243,33 @@ export class DeviceSocket {
       case "session_closed":
         patch.status = "closed";
         break;
+      case "play_media":
+        this.#playMedia(msg);
+        break;
+      case "stop_media":
+        this.#media?.stop();
+        break;
+      case "set_media_volume":
+        this.#media?.setVolume(msg.volume);
+        break;
       default:
         // Everything SERVER_MESSAGES marks "ignored".
         break;
     }
     this.#set(patch);
+  }
+
+  #playMedia(msg: Extract<ServerToDevice, { type: "play_media" }>): void {
+    const ws = this.#ws;
+    // The server holds a media flag until it hears this, so every way of not
+    // playing — a source this cannot play, every station dead — must say so.
+    const ended = (): void => {
+      if (ws && this.#ws === ws && ws.readyState === SOCKET_OPEN) {
+        ws.send(JSON.stringify({ type: "media_ended" }));
+      }
+    };
+    const urls = msg.source === "radio" ? msg.urls : [];
+    if (!this.#media || !this.#media.play(urls, msg.volume, ended)) ended();
   }
 
   #stopMic(): void {
