@@ -229,6 +229,16 @@ def test_gravity_is_checked_after_the_axis_map(P) -> None:  # noqa: N803
     assert line["axis"] == "-z" and line["ok"] is False and "--axis-map" in line["hint"]
 
 
+def test_gravity_far_from_one_g_says_the_frames_are_wrong(P) -> None:  # noqa: N803
+    # A stream one byte out of alignment: right axis by chance, twelve times
+    # the size. No axis map fixes that, and the line must not suggest one.
+    service = _Service(P)
+    service.send("c", _resting(1.25, g=-12.0))
+    [line] = service.said("resting gravity")
+    assert line["ok"] is False and line["g"] == 12.0
+    assert "misaligned" in line["hint"] and "--axis-map" not in line["hint"]
+
+
 @pytest.mark.parametrize(
     ("body", "status"),
     [

@@ -94,6 +94,10 @@ MAX_STREAMS = 32
 MAX_BODY_BYTES = 16 * 1024
 #: The model's rate, which the trace is at (SisFall_model/src/preprocess.py FS_OUT).
 TRACE_HZ = 50.0
+#: What a stream's first second averages to, in g, if its frames decode. Wide:
+#: SisFall's own resting |a| spans 0.91 to 1.09, and a second of walking or
+#: sitting down averages close to 1. A misaligned stream sat near 12.
+RESTING_G = (0.7, 1.4)
 
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DEFAULT_MODEL = os.path.join(_REPO, "SisFall_model", "models", "fall_detector_v1.joblib")
@@ -361,14 +365,32 @@ class Streams:
             return
         mean = tuple(sum(s[i] for s in st.resting) / len(st.resting) for i in range(3))
         axis = gravity_axis(mean)  # type: ignore[arg-type]
+        # The mean magnitude says whether the frames are frames at all. A
+        # stream one byte out of alignment decodes every word from a low byte
+        # and the next high byte: on 2026-11-28 a still ESP32 board read
+        # |a| 11.9 g median that way, and this line said only "-z", which
+        # read as a wrong axis map. Moving at the start cannot explain a mean
+        # that far off: a second of anything a person does averages near 1 g.
+        magnitude = sum((s[0] ** 2 + s[1] ** 2 + s[2] ** 2) ** 0.5 for s in st.resting) / len(st.resting)
+        plausible = RESTING_G[0] <= magnitude <= RESTING_G[1]
+        if not plausible:
+            hint: str | None = (
+                "not about 1 g: the frames are misaligned or the scale is wrong, "
+                "so no axis map will fix it; restart the board"
+            )
+        elif axis != "-y":
+            hint = "set --axis-map, or ignore if not standing at the start"
+        else:
+            hint = None
         self._log(
             "resting gravity",
             stream=stream[:8],
             axis=axis,
             expected="-y",
-            ok=axis == "-y",
+            ok=plausible and axis == "-y",
+            g=round(magnitude, 2),
             axis_map=self._axis_map_spec,
-            hint=None if axis == "-y" else "set --axis-map, or ignore if not standing at the start",
+            hint=hint,
         )
         st.resting.clear()
         st.gravity_logged = True
