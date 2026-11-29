@@ -84,6 +84,17 @@ If the service is not running, the server logs `fall detector not answering`
 once, and `fall detector answering again` when it is back. Voice and telemetry
 are not affected either way.
 
+### Running the fall service on a public address (Render web service)
+
+It has no login of its own, and `POST /v1/calibration` on it accepts a higher
+threshold, so on an address strangers can reach it needs a secret. Make one
+(`openssl rand -hex 24`) and set it as `FALL_DETECTOR_TOKEN` on BOTH the fall
+service and the backend. The service then answers `401` to everything but a bare
+`/health` (point Render's health check there: it returns `{"ok": true}` and
+nothing else), and **refuses to start** on a non-loopback `--host` without it.
+Start command: `python -m pi_client.fall.serve --host 0.0.0.0 --port $PORT`.
+Set the backend's `FALL_DETECTOR_URL` to the service's `https://` address.
+
 ### Recalibrating the threshold on this board
 
 Only with the wearer's agreement. Start the service with somewhere to keep

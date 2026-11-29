@@ -701,10 +701,11 @@ export const fallCapability: Capability = {
 
   register(_registry, { cfg, log, fetch, now, deviceAlerts }) {
     const url = cfg.fallDetector.url ?? "";
+    const token = cfg.fallDetector.token;
     const journal = openJournal(cfg.fallDetector.logPath, log);
     const alerts = deviceAlerts ?? null;
     const forwarder = createFallForwarder({
-      scorer: new HttpFallScorer({ url, fetch }),
+      scorer: new HttpFallScorer({ url, fetch, token }),
       log,
       now,
       journal,
@@ -713,6 +714,8 @@ export const fallCapability: Capability = {
 
     log("info", "fall detection ARMED", {
       service: redactUrl(url),
+      // Whether, never what: the secret is in no log line.
+      authenticated: token !== null,
       reads: "`motion` from devices that send it (the ESP32), not the Pi, which runs its own",
       // Said at boot because it is the gap an operator would assume was not
       // there: a detector exists, so surely somebody hears about a fall.
@@ -749,7 +752,7 @@ export const fallCapability: Capability = {
           path: "moments",
           handler: async (principal) => ({ ok: true, body: forwarder.moments(principal.uid) }),
         },
-        ...calibrationRoutes(new HttpFallCalibrator({ url, fetch }), log, now),
+        ...calibrationRoutes(new HttpFallCalibrator({ url, fetch, token }), log, now),
       ],
       dispose: () => forwarder.stop(),
     };

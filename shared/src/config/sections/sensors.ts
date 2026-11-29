@@ -29,6 +29,7 @@ export function sensorsSection() {
     );
   }
   const fallUrl = fallDetectorUrl(opt("FALL_DETECTOR_URL", ""));
+  const fallToken = fallDetectorToken(opt("FALL_DETECTOR_TOKEN", ""), fallUrl);
   const fallLogPath = opt("FALL_LOG_PATH", "");
   // Refused rather than ignored: set alone, it reads as "falls are being
   // saved" in an .env that detects none.
@@ -67,6 +68,14 @@ export function sensorsSection() {
     fallDetector: {
       url: fallUrl,
       /**
+       * The secret the fall service checks, sent as `Authorization: Bearer`.
+       * Needed when that service is on an address strangers can reach (a public
+       * Render web service): it has no login of its own, and it can be told to
+       * raise its threshold. The SAME value is set there, under the same name.
+       * NULL: the service is on this machine or a private network, as before.
+       */
+      token: fallToken,
+      /**
        * A JSON Lines file each fall is appended to, read back at boot
        * (ai/src/store/fall-journal.ts). Relative to the server's working
        * directory, which is backend/ under `npm run dev`. NULL MEANS THE
@@ -76,6 +85,30 @@ export function sensorsSection() {
       logPath: fallLogPath === "" ? null : fallLogPath,
     },
   };
+}
+
+/** The same floor as pi/pi_client/fall/serve.py's MIN_TOKEN_CHARS: `openssl rand -hex 24`. */
+const MIN_FALL_TOKEN_CHARS = 24;
+
+function fallDetectorToken(raw: string, url: string | null): string | null {
+  if (raw === "") return null;
+  // Refused rather than ignored: set alone it reads as "the detector is
+  // protected" in an .env that has no detector.
+  if (url === null) throw new Error("FALL_DETECTOR_TOKEN requires FALL_DETECTOR_URL.");
+  if (raw.length < MIN_FALL_TOKEN_CHARS) {
+    throw new Error(
+      `FALL_DETECTOR_TOKEN must be at least ${MIN_FALL_TOKEN_CHARS} characters (openssl rand -hex 24).`,
+    );
+  }
+  const { protocol, hostname } = new URL(url);
+  const local = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+  if (protocol === "http:" && !local) {
+    // A secret sent in the clear across a network is a secret sent to anybody on it.
+    throw new Error(
+      "FALL_DETECTOR_TOKEN would be sent over plain http:// to another machine: use an https:// FALL_DETECTOR_URL.",
+    );
+  }
+  return raw;
 }
 
 /** Checked at boot, so a typo fails here and not as a log line every quarter second. */

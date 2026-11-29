@@ -49,6 +49,15 @@ threshold, which changes only when somebody accepts it on
 the phone (calibration.py says when, by how much, and why only up).
 `GET /v1/calibration` is where things stand; `POST /v1/calibration` is the
 answer. The threshold every answer carries is the one in force.
+
+ON A PUBLIC ADDRESS IT NEEDS A SECRET. This service has no login of its own, and
+beside the scoring it exposes `POST /v1/calibration`, which accepts a higher
+threshold: reachable by strangers, that is a way to make the detector quietly
+less sensitive, and `/v1/motion` is a way to make it raise falls nobody had.
+So with FALL_DETECTOR_TOKEN set, every request but a bare `/health` must carry
+`Authorization: Bearer <token>` (the server sends it, from the same variable),
+and a service told to listen on anything but loopback REFUSES TO START without
+one. Localhost with no token is how it has always run, and is unchanged.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -57,6 +66,8 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import hmac
+import ipaddress
 import json
 import os
 import sys
@@ -403,17 +414,89 @@ _REFUSED = object()
 CALIBRATION_OFF = "calibration is off: start the service with --calibrate DIR (FALL_CALIBRATION_DIR)"
 
 
+#: The shared secret, in the environment and never on the command line, where
+#: any process on the machine could read it. The server reads the same name.
+TOKEN_ENV = "FALL_DETECTOR_TOKEN"
+#: 24 characters: `openssl rand -hex 24` is 48. Shorter is a password somebody chose.
+MIN_TOKEN_CHARS = 24
+#: A refused request is logged at most this often, with how many there were.
+DENIED_LOG_EVERY_S = 60.0
+
+
+def token_from_env() -> str | None:
+    return os.environ.get(TOKEN_ENV, "").strip() or None
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False  # a name other than localhost, or "": somebody else can reach it
+
+
+def exposure_problem(host: str, token: str | None) -> str | None:
+    """Why this service must not start as configured, or None. Said at boot, not on the first stranger."""
+    if token is not None and len(token) < MIN_TOKEN_CHARS:
+        return f"{TOKEN_ENV} must be at least {MIN_TOKEN_CHARS} characters (openssl rand -hex 24)"
+    if token is None and not _is_loopback(host):
+        return (
+            f"listening on {host!r} without {TOKEN_ENV}: anybody who can reach it could feed it "
+            "motion and raise its threshold. Set the same secret here and on the server"
+        )
+    return None
+
+
 def make_handler(
-    streams: Streams, info: dict[str, Any], calibration: Calibration | None = None
+    streams: Streams,
+    info: dict[str, Any],
+    calibration: Calibration | None = None,
+    token: str | None = None,
 ) -> type[BaseHTTPRequestHandler]:
+    wanted = None if token is None else token.encode()
+    denied = {"since": 0.0, "count": 0}
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "shravaan-fall/1"
 
+        def _authorized(self) -> bool:
+            if wanted is None:
+                return True
+            scheme, _, given = (self.headers.get("authorization") or "").partition(" ")
+            # compare_digest: the time taken must not say how much of a guess was right.
+            return scheme.lower() == "bearer" and hmac.compare_digest(given.strip().encode(), wanted)
+
+        def _deny(self) -> None:
+            now = time.monotonic()
+            denied["count"] += 1
+            if now - denied["since"] >= DENIED_LOG_EVERY_S:
+                # What was asked for, never what was sent as the token.
+                log("request refused: no valid token", path=self.path, refused_since_last_line=denied["count"])
+                denied["since"], denied["count"] = now, 0
+            # Read, never parsed: a reply sent over a body still on its way
+            # resets the connection, and a wrong secret on the server would
+            # then show up there as a network error and not as a 401.
+            try:
+                length = int(self.headers.get("content-length") or "0")
+            except ValueError:
+                length = 0
+            if 0 < length <= MAX_BODY_BYTES:
+                self.rfile.read(length)
+            self._reply(401, {"detail": "unauthorized"})
+
         def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
             if self.path == "/health":
+                # Render's health check cannot send a token, so it gets "up" and
+                # nothing else: not the model, the threshold or how many streams.
+                if not self._authorized():
+                    self._reply(200, {"ok": True})
+                    return
                 self._reply(
                     200, {"ok": True, **info, "threshold": streams.threshold, "streams": streams.count()}
                 )
+            elif not self._authorized():
+                self._deny()
             elif self.path == "/v1/calibration":
                 if calibration is None:
                     self._reply(404, {"detail": CALIBRATION_OFF})
@@ -423,6 +506,11 @@ def make_handler(
                 self._reply(404, {"detail": "not found"})
 
         def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
+            # Before the body is parsed: a stranger does not get to make this
+            # process decode and score sixteen kilobytes of JSON.
+            if not self._authorized():
+                self._deny()
+                return
             if self.path == "/v1/calibration":
                 self._decide()
                 return
@@ -604,6 +692,13 @@ def open_calibration(args: argparse.Namespace, loaded: LoadedModel) -> Calibrati
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     axis_map = parse_axis_map(args.axis_map)
+    token = token_from_env()
+    problem = exposure_problem(args.host, token)
+    if problem is not None:
+        # Before the model loads: a refusal that takes ten seconds to arrive
+        # gets read as the model being slow.
+        log("fall detector OFF: not safe to start", why=problem)
+        sys.exit(1)
     # Imported here: numpy, scipy and scikit-learn are the `fall` extra, and an
     # error about a missing one should come after the arguments were read.
     from pi_client.fall.detector import load
@@ -625,7 +720,9 @@ def main(argv: list[str] | None = None) -> None:
         calibration.resume()
     info = {"model": loaded.name, "trained_threshold": loaded.threshold, "hz": FIFO_RATE_HZ}
     try:
-        server = ThreadingHTTPServer((args.host, args.port), make_handler(streams, info, calibration))
+        server = ThreadingHTTPServer(
+            (args.host, args.port), make_handler(streams, info, calibration, token)
+        )
     except OSError as err:
         # Windows says "access permissions" (WinError 10013), not "in use",
         # when another program holds the port, which reads like the wrong
@@ -650,6 +747,7 @@ def main(argv: list[str] | None = None) -> None:
         warmed_up_s=round(warmed_s, 2),
         reasons="on" if loaded.explainer is not None else f"off: {loaded.reference_problem}",
         assumed_placement="waist",
+        requires_token=token is not None,
         caveat="validated on SisFall recordings, not on this device",
     )
     try:

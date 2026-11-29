@@ -543,6 +543,17 @@ paraphrase the numbers away.
   The threshold is the service's, for every stream, and comes back after a
   restart for the same model only. Only thresholds, times and counts leave
   that process, never a probability. The Pi's own detector is untouched.
+- **The fall service has no login, so on a public address it takes a secret.**
+  `FALL_DETECTOR_TOKEN` (the same name and value on the service and the server)
+  is sent as `Authorization: Bearer`; with it set the service answers 401 to
+  everything but a bare `/health` (`{"ok": true}`, for a platform health check),
+  and a service told to listen on anything but loopback REFUSES TO START without
+  one. Without that, anybody who found the URL could `POST /v1/calibration` and
+  raise the threshold, or feed it motion and raise falls. The server refuses to
+  boot with a short token, a token with no `FALL_DETECTOR_URL`, or one that
+  would go over plain `http://` to another machine. A 401 is reported as the
+  secret being wrong, not as the service being down. See
+  `pi/pi_client/fall/serve.py`.
 - **The phone can open a device's microphone, under `TAP_TO_TALK_ENABLED`.**
   Off by default. The mobile Voice tab then offers "This device" (its own call,
   as before) or "Companion device", where it closes its own call and a tap

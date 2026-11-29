@@ -968,9 +968,10 @@ describe("FALL_DETECTOR_URL", () => {
   });
 
   it("is unset by default, and checked at boot when it is set", () => {
-    assert.deepEqual(load({}).fallDetector, { url: null, logPath: null });
+    assert.deepEqual(load({}).fallDetector, { url: null, token: null, logPath: null });
     assert.deepEqual(load({ FALL_DETECTOR_URL: "http://127.0.0.1:8790/" }).fallDetector, {
       url: "http://127.0.0.1:8790",
+      token: null,
       logPath: null,
     });
     assert.throws(
@@ -1144,5 +1145,110 @@ describe("recalibrating the threshold", () => {
     assert.equal(reply.body["decided"], false);
     assert.match(String(reply.body["detail"]), /no recalibration/);
     assert.equal(reply.body["state"], "ready");
+  });
+});
+
+describe("the fall service's secret", () => {
+  const TOKEN = "k".repeat(24) + "0123456789abcdef";
+  const URL = "https://fall-service.example.com";
+
+  function recording(
+    status = 200,
+    body: unknown = { model: "m", threshold: 0.9, reset: true, events: [] },
+  ) {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fetch: HttpFetch = async (url, init) => {
+      seen.push({ url, headers: { ...(init?.headers as Record<string, string>) } });
+      return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) };
+    };
+    return { fetch, seen };
+  }
+  const batchBody: MotionBatch = { stream: "conn-a", seq: 0, hz: 200, frames: FRAME };
+
+  it("sends it as a bearer token on a batch and on both calibration calls, and only when set", async () => {
+    const withToken = recording();
+    await new HttpFallScorer({ url: URL, fetch: withToken.fetch, token: TOKEN }).score(batchBody);
+    assert.equal(withToken.seen[0]?.headers["authorization"], `Bearer ${TOKEN}`);
+
+    const without = recording();
+    await new HttpFallScorer({ url: URL, fetch: without.fetch }).score(batchBody);
+    assert.ok(
+      !("authorization" in (without.seen[0]?.headers ?? {})),
+      "none for a service that has none",
+    );
+
+    const cal = recording(200, { now_ms: 1, state: "off" });
+    const calibrator = new HttpFallCalibrator({ url: URL, fetch: cal.fetch, token: TOKEN });
+    await calibrator.status().catch(() => undefined);
+    await calibrator.decide("accept", 0.98).catch(() => undefined);
+    assert.deepEqual(
+      cal.seen.map((c) => c.headers["authorization"]),
+      [`Bearer ${TOKEN}`, `Bearer ${TOKEN}`],
+    );
+  });
+
+  it("says a refused secret is a refused secret, and not a service that is down", async () => {
+    const refused = recording(401, { detail: "unauthorized" });
+    const scorer = new HttpFallScorer({ url: URL, fetch: refused.fetch, token: TOKEN });
+    await assert.rejects(
+      () => scorer.score(batchBody),
+      (err: unknown) =>
+        !(err instanceof FallStreamRefused) &&
+        /refused FALL_DETECTOR_TOKEN/.test(String(err)) &&
+        !String(err).includes(TOKEN),
+    );
+    const calibrator = new HttpFallCalibrator({ url: URL, fetch: refused.fetch, token: TOKEN });
+    await assert.rejects(() => calibrator.status(), /refused FALL_DETECTOR_TOKEN/);
+    await assert.rejects(() => calibrator.decide("accept", 0.98), /refused FALL_DETECTOR_TOKEN/);
+  });
+
+  it("is in the boot line as a yes or no, and in no log line as a value", () => {
+    const r = recorder();
+    const wiring = registerCapabilities(
+      testConfig({ fallDetector: { url: URL, token: TOKEN } }),
+      r.log,
+      { capabilities: [fallCapability], fetch: recording().fetch },
+    );
+    assert.equal(r.said("fall detection ARMED")[0]?.extra["authenticated"], true);
+    assert.ok(!JSON.stringify(r.lines).includes(TOKEN));
+    wiring.dispose();
+  });
+
+  describe("FALL_DETECTOR_TOKEN", () => {
+    function load(env: Record<string, string>) {
+      const saved = process.env;
+      try {
+        process.env = { SARVAM_API_KEY: "test-key", ...env };
+        return loadConfig();
+      } finally {
+        process.env = saved;
+      }
+    }
+
+    it("is read when it is long enough and the address is one it can safely go to", () => {
+      assert.equal(
+        load({ FALL_DETECTOR_URL: URL, FALL_DETECTOR_TOKEN: TOKEN }).fallDetector.token,
+        TOKEN,
+      );
+      assert.equal(load({ FALL_DETECTOR_URL: URL }).fallDetector.token, null);
+      // On this machine, in the clear, is fine: it never leaves it.
+      assert.equal(
+        load({ FALL_DETECTOR_URL: "http://127.0.0.1:8790", FALL_DETECTOR_TOKEN: TOKEN })
+          .fallDetector.token,
+        TOKEN,
+      );
+    });
+
+    it("refuses to boot with a bad one, rather than run unprotected or leak it", () => {
+      assert.throws(() => load({ FALL_DETECTOR_TOKEN: TOKEN }), /requires FALL_DETECTOR_URL/);
+      assert.throws(
+        () => load({ FALL_DETECTOR_URL: URL, FALL_DETECTOR_TOKEN: "short" }),
+        /at least 24 characters/,
+      );
+      assert.throws(
+        () => load({ FALL_DETECTOR_URL: "http://fall.internal:8790", FALL_DETECTOR_TOKEN: TOKEN }),
+        /plain http:\/\/ to another machine/,
+      );
+    });
   });
 });

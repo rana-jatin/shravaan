@@ -117,10 +117,25 @@ export class FallStreamRefused extends Error {
  */
 const REFUSALS = new Set([400, 413, 422]);
 
+/**
+ * The shared secret, as the header the fall service checks (FALL_DETECTOR_TOKEN
+ * on both sides, pi/pi_client/fall/serve.py). None for a service on this
+ * machine that has none.
+ */
+function bearer(token: string | null | undefined): Record<string, string> {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
+/** Said for a 401, because "HTTP 401" reads as the service being down. */
+const WRONG_TOKEN =
+  "the fall service refused FALL_DETECTOR_TOKEN: it is missing, or differs from the one set on that service";
+
 export type HttpFallScorerOptions = {
   /** `http://127.0.0.1:8790`, without a trailing slash. */
   url: string;
   fetch: HttpFetch;
+  /** Sent as `Authorization: Bearer`. Never logged, and never part of an error. */
+  token?: string | null;
   /**
    * A batch is a quarter second of frames, and a batch on its way holds the
    * next one back. Longer than this and the service is not keeping up anyway.
@@ -132,11 +147,13 @@ export class HttpFallScorer implements FallScorer {
   readonly #url: string;
   readonly #fetch: HttpFetch;
   readonly #timeoutMs: number;
+  readonly #auth: Record<string, string>;
 
   constructor(opts: HttpFallScorerOptions) {
     this.#url = `${opts.url.replace(/\/+$/, "")}/v1/motion`;
     this.#fetch = opts.fetch;
     this.#timeoutMs = opts.timeoutMs ?? 2000;
+    this.#auth = bearer(opts.token);
   }
 
   async score(batch: MotionBatch): Promise<ScoreResult> {
@@ -147,12 +164,14 @@ export class HttpFallScorer implements FallScorer {
       method: "POST",
       body: JSON.stringify(batch),
       signal: AbortSignal.timeout(this.#timeoutMs),
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: { "content-type": "application/json", accept: "application/json", ...this.#auth },
     });
     const text = await res.text();
     if (REFUSALS.has(res.status)) {
       throw new FallStreamRefused(res.status, detailOf(text) ?? `HTTP ${res.status}`);
     }
+    // Not a refusal of the device: every batch from every device would get it.
+    if (res.status === 401) throw new Error(WRONG_TOKEN);
     // Anything else is the service not being there, including a 404 from
     // some other program on that port. That happened: 8765, this service's
     // first default, was taken on the machine it was built on, and a 404 read
@@ -250,10 +269,12 @@ export class CalibrationConflict extends Error {
 export class HttpFallCalibrator implements FallCalibrator {
   readonly #url: string;
   readonly #fetch: HttpFetch;
+  readonly #auth: Record<string, string>;
 
-  constructor(opts: { url: string; fetch: HttpFetch }) {
+  constructor(opts: { url: string; fetch: HttpFetch; token?: string | null }) {
     this.#url = `${opts.url.replace(/\/+$/, "")}/v1/calibration`;
     this.#fetch = opts.fetch;
+    this.#auth = bearer(opts.token);
   }
 
   async status(): Promise<CalibrationReport | null> {
@@ -261,9 +282,10 @@ export class HttpFallCalibrator implements FallCalibrator {
     const res = await this.#fetch(this.#url, {
       method: "GET",
       signal: AbortSignal.timeout(5000),
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...this.#auth },
     });
     const text = await res.text();
+    if (res.status === 401) throw new Error(WRONG_TOKEN);
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`fall calibration returned HTTP ${res.status}`);
     return reportOrThrow(text);
@@ -277,9 +299,10 @@ export class HttpFallCalibrator implements FallCalibrator {
       method: "POST",
       body: JSON.stringify({ decision, threshold }),
       signal: AbortSignal.timeout(5000),
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: { "content-type": "application/json", accept: "application/json", ...this.#auth },
     });
     const text = await res.text();
+    if (res.status === 401) throw new Error(WRONG_TOKEN);
     if (res.status === 409)
       throw new CalibrationConflict(detailOf(text) ?? "not the question on offer");
     if (!res.ok) throw new Error(`fall calibration returned HTTP ${res.status}`);
