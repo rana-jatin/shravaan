@@ -148,6 +148,12 @@ export class FakeMedia implements MediaOut {
     this.#onEnded = onEnded;
     return true;
   }
+  youtube: { id: string; volume: number }[] = [];
+  playYoutube(id: string, volume: number, onEnded: () => void): boolean {
+    this.youtube.push({ id, volume });
+    this.#onEnded = onEnded;
+    return true;
+  }
   /** The station ran out, or every one failed. */
   end(): void {
     this.#onEnded?.();

@@ -37,8 +37,8 @@ export const SERVER_MESSAGES: Record<ServerToDevice["type"], "handled" | "ignore
   session_closed: "handled",
   // Shown, not acted on: the spoken notice is already in the audio.
   notice: "ignored",
-  // A radio station plays through an <audio> element (./media.ts). A YouTube
-  // track cannot, so it is answered with `media_ended` at once. No ducking:
+  // A radio station plays through an <audio> element, a YouTube track through
+  // YouTube's embedded player (./media.ts). No ducking:
   // ai/scripts/device-client.ts's MediaPlayer has it, and this does not.
   play_media: "handled",
   stop_media: "handled",
@@ -262,14 +262,19 @@ export class DeviceSocket {
   #playMedia(msg: Extract<ServerToDevice, { type: "play_media" }>): void {
     const ws = this.#ws;
     // The server holds a media flag until it hears this, so every way of not
-    // playing — a source this cannot play, every station dead — must say so.
+    // playing — an embed refused, every station dead — must say so.
     const ended = (): void => {
       if (ws && this.#ws === ws && ws.readyState === SOCKET_OPEN) {
         ws.send(JSON.stringify({ type: "media_ended" }));
       }
     };
-    const urls = msg.source === "radio" ? msg.urls : [];
-    if (!this.#media || !this.#media.play(urls, msg.volume, ended)) ended();
+    const media = this.#media;
+    const started =
+      media !== null &&
+      (msg.source === "radio"
+        ? media.play(msg.urls, msg.volume, ended)
+        : media.playYoutube(msg.video_id, msg.volume, ended));
+    if (!started) ended();
   }
 
   #stopMic(): void {

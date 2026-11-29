@@ -246,7 +246,11 @@ describe("what this client does with each server message (docs/09 step 7.3)", ()
         after.status !== before.status ||
         after.sid !== before.sid ||
         h.player().flushes > 0 ||
-        h.media().played.length + h.media().stops + h.media().volumes.length > 0 ||
+        h.media().played.length +
+          h.media().youtube.length +
+          h.media().stops +
+          h.media().volumes.length >
+          0 ||
         h.net.last().sent.length > sentBefore;
       assert.equal(acted, declared === "handled", `${name}: declared ${declared}`);
     });
@@ -289,7 +293,7 @@ describe("media", () => {
     assert.deepEqual(h.net.last().json().slice(before), [{ type: "media_ended" }]);
   });
 
-  it("says media_ended at once for a track it cannot play", () => {
+  it("plays a track by its video id, and says when it ends", () => {
     const h = ready();
     h.net.last().receiveJson({
       type: "play_media",
@@ -299,7 +303,9 @@ describe("media", () => {
       artist: null,
       video_id: "abc",
     });
+    assert.deepEqual(h.media().youtube, [{ id: "abc", volume: 55 }]);
     assert.equal(h.media().played.length, 0);
+    h.media().end();
     assert.deepEqual(h.net.last().json().at(-1), { type: "media_ended" });
   });
 
