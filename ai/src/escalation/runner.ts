@@ -292,7 +292,19 @@ export class EscalationRunner {
         handler.ladder,
       );
       if (outcome.ok && outcome.value.delivered) summary.notified++;
-      else summary.withheld++;
+      else {
+        summary.withheld++;
+        // Logged every time, unlike a withheld prompt. A failed `notify` is
+        // retried once per escalation window (not_notified restarts the rung
+        // clock), so this is a line every few minutes, not every sweep — and
+        // it was silent before, which hid a mail account out of credits for
+        // a whole ladder while the boot log still said "alerting ARMED".
+        this.#log("error", "could not tell anybody", {
+          id: escalation.id,
+          capability: escalation.capability,
+          reason: refusalOf(outcome, (v) => v.reason),
+        });
+      }
     }
 
     if (step.action.kind === "settle") {

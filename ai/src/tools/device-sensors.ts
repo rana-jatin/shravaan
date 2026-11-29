@@ -75,12 +75,12 @@ export function createDeviceReadings(deps: DeviceReadingsDeps): ToolSpec {
   return {
     name: DEVICE_READINGS_TOOL,
     description:
-      "What the companion device's own sensors are measuring right now, from the last few " +
-      "seconds: heart rate, blood oxygen, pulse and skin temperature. Use it only when the " +
-      "user asks what their reading is now, or what the device is showing. Not for readings " +
-      "they told you or recorded earlier. Say only the number, the unit and that it is the " +
-      "device's estimate. Never say whether a reading is high, low, normal or worrying, and " +
-      "never advise anything because of one.",
+      "The USER'S OWN heart rate, blood oxygen, pulse and skin temperature right now, " +
+      "measured by a sensor on their body (not the device's own state). Use it only when " +
+      "the user asks about their current reading or how their heart/oxygen is. Not for " +
+      'readings they told you or recorded earlier. Speak as "your heart rate is …": the ' +
+      "number and unit, and that it is an estimate. Never say whether a reading is high, " +
+      "low, normal or worrying, and never advise anything because of one.",
     // No arguments, on purpose: four numbers are cheaper to return than a `kind`
     // is to get right, and validateArgs tolerates the junk object the model
     // invents for a no-argument tool (see tools/registry.ts).

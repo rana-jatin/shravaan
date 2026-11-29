@@ -53,11 +53,36 @@ const char WIFI_SSID[] = "hotspot";
 const char WIFI_PASSWORD[] = "12345678";
 // The laptop running `npm run dev`: `ipconfig` on the laptop, "Wireless LAN
 // adapter Wi-Fi", IPv4 Address. Never "localhost": on the ESP32 that is itself.
-const char BACKEND_HOST[] = "10.50.220.82";
-const uint16_t BACKEND_PORT = 8080;
+const char BACKEND_HOST[] = "shravaan.onrender.com";
+const uint16_t BACKEND_PORT = 443;
 const char BACKEND_PATH[] = "/";  // every path that is not /chat or /events is the device socket
-const bool BACKEND_USE_TLS = false;  // true for wss://; supply a trusted CA below.
-const char BACKEND_CA_CERT[] = "";   // PEM root CA for wss://. Never use setInsecure().
+const bool BACKEND_USE_TLS = true;  // true for wss://; supply a trusted CA below.
+// PEM root CA for wss://. Never use setInsecure(). This is GlobalSign Root CA,
+// the root of Render's chain (leaf -> GTS WE1 -> GTS Root R4 -> this), checked
+// with `openssl s_client -CAfile` on 2026-11-29. It EXPIRES 2028-01-28.
+const char BACKEND_CA_CERT[] = R"EOF(
+-----BEGIN CERTIFICATE-----
+MIIDdTCCAl2gAwIBAgILBAAAAAABFUtaw5QwDQYJKoZIhvcNAQEFBQAwVzELMAkG
+A1UEBhMCQkUxGTAXBgNVBAoTEEdsb2JhbFNpZ24gbnYtc2ExEDAOBgNVBAsTB1Jv
+b3QgQ0ExGzAZBgNVBAMTEkdsb2JhbFNpZ24gUm9vdCBDQTAeFw05ODA5MDExMjAw
+MDBaFw0yODAxMjgxMjAwMDBaMFcxCzAJBgNVBAYTAkJFMRkwFwYDVQQKExBHbG9i
+YWxTaWduIG52LXNhMRAwDgYDVQQLEwdSb290IENBMRswGQYDVQQDExJHbG9iYWxT
+aWduIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDaDuaZ
+jc6j40+Kfvvxi4Mla+pIH/EqsLmVEQS98GPR4mdmzxzdzxtIK+6NiY6arymAZavp
+xy0Sy6scTHAHoT0KMM0VjU/43dSMUBUc71DuxC73/OlS8pF94G3VNTCOXkNz8kHp
+1Wrjsok6Vjk4bwY8iGlbKk3Fp1S4bInMm/k8yuX9ifUSPJJ4ltbcdG6TRGHRjcdG
+snUOhugZitVtbNV4FpWi6cgKOOvyJBNPc1STE4U6G7weNLWLBYy5d4ux2x8gkasJ
+U26Qzns3dLlwR5EiUWMWea6xrkEmCMgZK9FGqkjWZCrXgzT/LCrBbBlDSgeF59N8
+9iFo7+ryUp9/k5DPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8E
+BTADAQH/MB0GA1UdDgQWBBRge2YaRQ2XyolQL30EzTSo//z9SzANBgkqhkiG9w0B
+AQUFAAOCAQEA1nPnfE920I2/7LqivjTFKDK1fPxsnCwrvQmeU79rXqoRSLblCKOz
+yj1hTdNGCbM+w6DjY1Ub8rrvrTnhQ7k4o+YviiY776BQVvnGCv04zcQLcFGUl5gE
+38NflNUVyRRBnMRddWQVDf9VMOyGj/8N7yy5Y0b2qvzfvGn9LhJIZJrglfCm7ymP
+AbEVtQwdpf5pLGkkeB6zpxxxYu7KyJesF12KwvhHhm4qxFYxldBniYUr+WymXUad
+DKqC5JlR3XC321Y9YeRq4VzW9v493kHMB65jUr9TU/Qr6cf9tveCX4XSQRjbgbME
+HMUfpIBvFSDJ3gyICh3WZlXi/EjJKSZp4A==
+-----END CERTIFICATE-----
+)EOF";
 // WHO THIS DEVICE BELONGS TO. The server believes it only under
 // DEV_TRUSTED_UID=true, and the phone sees these readings only when its
 // VITE_UID is this same string.
@@ -528,6 +553,31 @@ bool readMotion(Readings &r) {
   return true;
 }
 
+// Empty the FIFO and begin a new stream, counted as a chip gap: the frames
+// after this do not follow the ones before.
+void resyncMotion(const char *why) {
+  startMotionFifo();
+  restartMotionStream();
+  chipGaps = chipGaps + 1;  // not ++: C++20 deprecates it on a volatile
+  if (MOTION_CSV_TO_SERIAL) Serial.println("M,GAP");
+  if (why) Serial.printf("Motion: FIFO restarted (%s)\n", why);
+}
+
+// FIFO frames carry no marker, so a stream that loses one byte stays one byte
+// off for good: every frame after it starts on a low byte, which reads as
+// 5 to 16 g and +-2000 deg/s on a board lying still. That happened (2026-11-28):
+// a still board decoded to |a| 11.9 g median and the fall service flagged a
+// "fall" every 2 to 4 s for an hour, until the FIFO next overflowed. Two ways
+// in, two checks. A short read of 0x74 has already taken bytes out of the
+// FIFO, so it restarts it rather than carrying on mid-frame. And whatever the
+// cause, the newest frame is compared with the data registers, which hold the
+// same sample or one 5 ms newer: an aligned stream agrees to well under a g,
+// a misaligned one is off by several. MISALIGNED_PASSES in a row (about
+// 100 ms) is needed, so one sharp impact between two samples is never it.
+constexpr float MISALIGNED_G = 1.5f;
+constexpr int MISALIGNED_PASSES = 5;
+int misalignedPasses = 0;
+
 // Take every whole frame waiting in the FIFO and leave the newest in `r`, which
 // is all the 2-second telemetry shows. Returns how many frames came out. On an
 // overflow the stream restarts and the count is 0.
@@ -542,19 +592,22 @@ int drainMotion(Readings &r) {
   // map describes it for an enabled interrupt and none is enabled here, so a
   // full FIFO is checked too: it has already overwritten its oldest bytes.
   if ((status & 0x10) || count >= MPU_FIFO_BYTES) {
-    startMotionFifo();
-    restartMotionStream();  // the frames after this do not follow the ones before
-    chipGaps = chipGaps + 1;  // not ++: C++20 deprecates it on a volatile
-    if (MOTION_CSV_TO_SERIAL) Serial.println("M,GAP");
+    resyncMotion(nullptr);
     return 0;
   }
   // Whole frames only. A frame still being written stays in the FIFO, and the
   // next pass starts on its first byte.
   size_t waiting = count / MPU_FRAME_BYTES;
   int taken = 0;
+  uint8_t newest[6];  // the last frame's accel bytes, for the alignment check
   while (waiting > 0) {
     size_t n = waiting < MPU_READ_FRAMES ? waiting : MPU_READ_FRAMES;
-    if (!readRegister(sensorBus, mpuAddr, 0x74, b, n * MPU_FRAME_BYTES)) break;
+    if (!readRegister(sensorBus, mpuAddr, 0x74, b, n * MPU_FRAME_BYTES)) {
+      resyncMotion("short FIFO read");
+      misalignedPasses = 0;
+      return taken;
+    }
+    memcpy(newest, b + (n - 1) * MPU_FRAME_BYTES, 6);
     queueMotion(b, n);  // as read: the fall model's side decodes them
     for (size_t f = 0; f < n; ++f) {
       const uint8_t *p = b + f * MPU_FRAME_BYTES;
@@ -568,6 +621,17 @@ int drainMotion(Readings &r) {
                       r.ay, r.az, r.gx, r.gy, r.gz);
     }
     waiting -= n;
+  }
+  uint8_t live[6];
+  if (taken > 0 && readRegister(sensorBus, mpuAddr, 0x3b, live, 6)) {
+    bool off = false;
+    for (int i = 0; i < 6; i += 2)
+      if (fabsf((be16(newest + i) - be16(live + i)) / MPU_ACCEL_LSB_PER_G) > MISALIGNED_G) off = true;
+    misalignedPasses = off ? misalignedPasses + 1 : 0;
+    if (misalignedPasses >= MISALIGNED_PASSES) {
+      misalignedPasses = 0;
+      resyncMotion("frames misaligned: FIFO and registers disagree");
+    }
   }
   return taken;
 }
