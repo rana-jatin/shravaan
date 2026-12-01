@@ -24,15 +24,22 @@ import type {
   MemWriteEvent,
   Profile,
 } from "@sp-i/shared/domain/types.ts";
-import type { GroqMessage, GroqStreamOptions } from "@sp-i/ai/providers/groq-llm.ts";
+import {
+  GroqRequestError,
+  type GroqMessage,
+  type GroqStreamOptions,
+} from "@sp-i/ai/providers/groq-llm.ts";
 import type { StreamChunk } from "@sp-i/ai/providers/llm-client.ts";
 import type { DeviceDirectory } from "@sp-i/ai/providers/elderguard.ts";
 import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
 import { InMemoryRecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
 import { createRouter } from "../src/transport/http.ts";
-import { buildChatHandler, type ChatLlm } from "../src/composition/chat.ts";
-import { IMAGE_ONLY_PROMPT } from "../src/composition/chat-photo.ts";
+import { buildChatHandler, EXTRACT_MAX_TOKENS, type ChatLlm } from "../src/composition/chat.ts";
+import {
+  IMAGE_ONLY_PROMPT,
+  VISION_EXTRACTOR_SYSTEM_PROMPT,
+} from "../src/composition/chat-photo.ts";
 import {
   trustedDeviceAuth,
   verifiedDeviceAuth,
@@ -66,10 +73,34 @@ function mint(claims: Record<string, unknown>): string {
   return `${signed}.${createHmac("sha256", SECRET).update(signed).digest("base64url")}`;
 }
 
-/** A model that answers with one fixed reply and keeps what it was sent. */
+/** What the vision model reads off a medicine carton, as the record it is asked for. */
+const CARTON = {
+  category: "medicine_or_health",
+  visual_notes: "A white carton of tablets.",
+  printed_text: "GLUCONORM-500\nB.No. DL8812\nEXP. 08/2027",
+  safety_flags: ["expiry_or_batch"],
+  needs_closer_photo: false,
+};
+
+/**
+ * A model that answers with fixed replies and keeps what it was sent. A photo
+ * is TWO calls — the vision model reads it into a record, the text model
+ * answers from the record — so this tells them apart by the system prompt and
+ * has a fixed answer for each.
+ */
 class FakeChatLlm implements ChatLlm {
+  /** Every call, the reading of a photo included. */
   readonly calls: GroqMessage[][] = [];
+  readonly options: GroqStreamOptions[] = [];
   reply = "Hello!";
+  /** What the vision model says when asked to read a photo. */
+  extraction = JSON.stringify(CARTON);
+  /** The next reads answer these instead, one each, before `extraction` is used. */
+  readonly readings: string[] = [];
+  /** A model that refuses `response_format` this many times, as one that cannot do it would. */
+  rejectFormat = 0;
+  /** Replaces the whole model: for the one test that needs a read to fail some other way. */
+  override: ChatLlm["stream"] | null = null;
   /** Never answers: waits for the handler's deadline, as a stalled Groq would. */
   hang = false;
   async *stream(
@@ -77,6 +108,11 @@ class FakeChatLlm implements ChatLlm {
     opts: GroqStreamOptions = {},
   ): AsyncGenerator<StreamChunk> {
     this.calls.push(messages);
+    this.options.push(opts);
+    if (this.override) {
+      yield* this.override(messages, opts);
+      return;
+    }
     if (this.hang) {
       const signal = opts.signal;
       await new Promise<void>((_, reject) => {
@@ -89,19 +125,41 @@ class FakeChatLlm implements ChatLlm {
         signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
       });
     }
+    if (messages[0]?.content === VISION_EXTRACTOR_SYSTEM_PROMPT) {
+      if (this.rejectFormat > 0 && opts.responseFormat !== undefined) {
+        this.rejectFormat--;
+        throw new GroqRequestError(400, "response_format is not supported by this model");
+      }
+      yield { type: "text", text: this.readings.shift() ?? this.extraction };
+      return;
+    }
     yield { type: "text", text: this.reply };
   }
-  /** The system message of the most recent call. */
+  /** Calls that read a photo. */
+  reads(): GroqMessage[][] {
+    return this.calls.filter((c) => c[0]?.content === VISION_EXTRACTOR_SYSTEM_PROMPT);
+  }
+  /** Calls that wrote a reply — every call but the readings. */
+  replies(): GroqMessage[][] {
+    return this.calls.filter((c) => c[0]?.content !== VISION_EXTRACTOR_SYSTEM_PROMPT);
+  }
+  /** The response_format each reading asked for, in order. */
+  readFormats(): string[] {
+    return this.calls.flatMap((c, i) =>
+      c[0]?.content === VISION_EXTRACTOR_SYSTEM_PROMPT
+        ? [(this.options[i]?.responseFormat as { type: string } | undefined)?.type ?? "none"]
+        : [],
+    );
+  }
+  /** The system message of the most recent REPLY. */
   system(): string {
-    const first = this.calls.at(-1)?.[0];
+    const first = this.replies().at(-1)?.[0];
     return typeof first?.content === "string" ? first.content : "";
   }
-  /** The text that rode with the photo on the most recent call. */
-  photoText(): string {
-    const last = this.calls.at(-1)?.at(-1)?.content;
-    if (!Array.isArray(last)) return "";
-    const part = last.find((p) => p.type === "text");
-    return part?.type === "text" ? part.text : "";
+  /** The user turn of the most recent reply: the question, and what the photo showed. */
+  userTurn(): string {
+    const last = this.replies().at(-1)?.at(-1)?.content;
+    return typeof last === "string" ? last : "";
   }
 }
 
@@ -470,20 +528,55 @@ describe("a chat conversation's end", () => {
   });
 });
 
-describe("a photo, as the model is asked to see it", () => {
-  it("is told it is one photo, however it arrives in pieces", async () => {
+describe("a photo, as the models are asked to see it", () => {
+  it("is read with the fixed prompt, and the caption never goes with it", async () => {
+    const h = await harness();
+    await h.post({ message: "is this plant ok?", image: PHOTO });
+
+    assert.equal(h.llm.reads().length, 1);
+    const [read] = h.llm.reads();
+    assert.equal(read![0]!.content, VISION_EXTRACTOR_SYSTEM_PROMPT);
+    const user = read![1]!.content;
+    assert.ok(Array.isArray(user));
+    assert.deepEqual(
+      user.map((p) => p.type),
+      ["text", "image_url"],
+    );
+    assert.ok(
+      !JSON.stringify(read).includes("is this plant ok"),
+      "a caption can only steer the reading",
+    );
+  });
+
+  it("asks the vision model for a record in few tokens, and the text model for the reply", async () => {
     const h = await harness();
     await h.post({ message: "", image: PHOTO });
 
-    assert.match(h.llm.system(), /They have sent you ONE photo/);
-    assert.match(h.llm.system(), /never mention crops, views/);
+    const [readOpts, replyOpts] = h.llm.options;
+    assert.ok(readOpts!.model !== undefined, "the vision model is named");
+    assert.equal(readOpts!.maxTokens, EXTRACT_MAX_TOKENS);
+    assert.equal(readOpts!.temperature, 0);
+    assert.equal((readOpts!.responseFormat as { type: string }).type, "json_schema");
+    assert.equal(replyOpts!.model, undefined, "the text model is the default one");
+    assert.ok(replyOpts!.responseFormat === undefined);
+  });
+
+  it("answers from the record: no picture reaches the model that writes the reply", async () => {
+    const h = await harness();
+    await h.post({ message: "", image: PHOTO });
+
+    assert.equal(h.llm.replies().length, 1);
+    assert.ok(!JSON.stringify(h.llm.replies()[0]).includes("image_url"));
+    assert.match(h.llm.userTurn(), /GLUCONORM-500\nB\.No\. DL8812/);
+    assert.match(h.llm.system(), /Never say what a medicine is for/);
   });
 
   it("spends none of those words on a typed message", async () => {
     const h = await harness();
     await h.post({ message: "hello" });
 
-    assert.ok(!h.llm.system().includes("ONE photo"));
+    assert.equal(h.llm.reads().length, 0);
+    assert.ok(!h.llm.system().includes("They have sent you a photo"));
   });
 
   it("asks for plain text on every turn", async () => {
@@ -491,6 +584,91 @@ describe("a photo, as the model is asked to see it", () => {
     await h.post({ message: "hello" });
 
     assert.match(h.llm.system(), /Write plain text only: no markdown/);
+  });
+});
+
+describe("a photo whose reading does not come back as asked", () => {
+  it("steps down to json_object when the schema is refused, and stays there", async () => {
+    const h = await harness();
+    h.llm.rejectFormat = 1;
+    const first = await h.post({ message: "", image: PHOTO });
+    assert.equal(first.status, 200);
+    await h.post({ message: "", image: PHOTO });
+
+    assert.deepEqual(h.llm.readFormats(), ["json_schema", "json_object", "json_object"]);
+  });
+
+  it("does not step down for a 400 that is about something else", async () => {
+    const h = await harness();
+    h.llm.override = () => {
+      throw new GroqRequestError(400, "invalid image");
+    };
+    const res = await h.post({ message: "", image: PHOTO });
+    assert.equal(res.status, 502);
+    assert.equal(res.body["error"], "upstream_error");
+    assert.equal(h.llm.calls.length, 1, "one try, no ladder");
+  });
+
+  it("asks once more when what came back was not the record, then says so", async () => {
+    const h = await harness();
+    h.llm.readings.push("I'm sorry, I can't help with that.");
+    const retried = await h.post({ message: "", image: PHOTO });
+    assert.equal(retried.status, 200);
+    assert.equal(h.llm.reads().length, 2);
+
+    const h2 = await harness();
+    h2.llm.extraction = "still not json";
+    const failed = await h2.post({ message: "", image: PHOTO });
+    assert.equal(failed.status, 502);
+    assert.match(String(failed.body["message"]), /could not read that photo/);
+    assert.ok(!/closer/i.test(String(failed.body["message"])), "a format failure is not theirs");
+    assert.equal(h2.llm.replies().length, 0, "nothing was answered from nothing");
+    assert.equal(h2.llm.reads().length, 2);
+  });
+});
+
+describe("a photo of somebody's papers", () => {
+  // The model got this one wrong — it called an Aadhaar card a bill.
+  const AADHAAR = JSON.stringify({
+    ...CARTON,
+    category: "document_or_bill",
+    visual_notes: "A card with a photo and a number.",
+    printed_text: "Government of India\nRamesh Kumar\n2345 6789 0123",
+    safety_flags: [],
+  });
+
+  it("is answered, and nothing read from it is said, kept or remembered", async () => {
+    const h = await harness();
+    h.llm.extraction = AADHAAR;
+    h.llm.reply = "That looks like a private document, so I will not keep any numbers from it.";
+    const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await tick();
+
+    assert.equal(res.status, 200);
+    assert.ok(!JSON.stringify(h.llm.replies()).includes("2345"), "the number reached the reply");
+    assert.ok(!JSON.stringify(h.llm.replies()).includes("Ramesh"));
+    assert.match(h.llm.system(), /will not keep or repeat any numbers/);
+    assert.deepEqual(h.written, [], "the voice line's memory never heard of it");
+    assert.deepEqual(h.recent.list("u1", { excludeSids: [], now: NOW }), []);
+    assert.equal(res.body["shared"], undefined);
+  });
+
+  it("clears the earlier photo's notes rather than leaving them to be asked about", async () => {
+    const h = await harness();
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    h.llm.extraction = AADHAAR;
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await h.post({ message: "and the batch?", uid: "u1", thread: THREAD });
+
+    assert.ok(!h.llm.system().includes("DL8812"));
+  });
+
+  it("is told to the reply model as a fixed sentence, not as what the card said", async () => {
+    const h = await harness();
+    h.llm.extraction = AADHAAR;
+    await h.post({ message: "what is this?", image: PHOTO, uid: "u1", thread: THREAD });
+
+    assert.match(h.llm.userTurn(), /Nothing on it was kept/);
   });
 });
 
@@ -523,56 +701,75 @@ describe("a reply that does not come", () => {
   });
 });
 
-describe("the language a photo with no caption is answered in", () => {
-  // English, on purpose: naming the language moved the script but not the
-  // quality, and a Hindi reply about a medicine ended in Turkish. See
-  // IMAGE_ONLY_PROMPT in chat-photo.ts. This pins that decision.
-  it("is not named, even for somebody who chose Tamil", async () => {
+describe("the language a photo is answered in", () => {
+  // English with no caption, and the caption's language with one — decided
+  // 2026-12-01, and the only thing said about language. A stored choice is NOT
+  // used: see IMAGE_ONLY_PROMPT in chat-photo.ts.
+  it("is English for a photo with no caption, even for somebody who chose Tamil", async () => {
     const h = await harness({ ctx: context({ preferred_language: "ta-IN" }) });
     await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD, locale_hint: "ta-IN" });
 
-    assert.equal(h.llm.photoText(), IMAGE_ONLY_PROMPT);
-    assert.ok(!h.llm.system().includes("Reply in"));
+    assert.ok(h.llm.userTurn().startsWith(IMAGE_ONLY_PROMPT));
+    assert.match(h.llm.system(), /Reply in English\./);
+    assert.ok(!/Tamil/.test(h.llm.system()), "the stored language is not a prompt instruction");
   });
 
-  it("is left to the caption when there is one", async () => {
+  it("is the caption's own language when there is a caption", async () => {
     const h = await harness({ ctx: context({ preferred_language: "ta-IN" }) });
     await h.post({ message: "idhu enna?", image: PHOTO, uid: "u1", thread: THREAD });
 
-    assert.equal(h.llm.photoText(), "idhu enna?");
+    assert.ok(h.llm.userTurn().startsWith("idhu enna?"));
+    assert.match(h.llm.system(), /language their question is written in/);
+    assert.ok(!/Reply in English/.test(h.llm.system()));
   });
 });
 
 describe("a question about a photo sent earlier", () => {
-  const LABELLED = "That is a strip of Dolo 650.\n[[PRINTED TEXT]]\nDOLO-650\nB.No. DL8812";
-
-  it("shows the reply without the printed words it kept", async () => {
+  it("shows the reply, and writes none of what the photo said in print", async () => {
     const h = await harness();
-    h.llm.reply = LABELLED;
+    h.llm.reply = "That is a strip of Gluconorm 500.";
     const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
     await tick();
 
-    assert.equal(res.body["reply"], "That is a strip of Dolo 650.");
-    assert.equal(h.written[0]!.agent_text, "That is a strip of Dolo 650.");
+    assert.equal(res.body["reply"], "That is a strip of Gluconorm 500.");
+    assert.equal(h.written[0]!.agent_text, "That is a strip of Gluconorm 500.");
+    assert.ok(!JSON.stringify(h.written).includes("DL8812"), "printed words reached memory");
+    const [bridged] = h.recent.list("u1", { excludeSids: [], now: NOW });
+    assert.ok(!JSON.stringify(bridged).includes("DL8812"));
   });
 
-  it("is answered from those printed words, by the text model, with no picture", async () => {
+  it("is answered from what was read, by the text model, with no picture", async () => {
     const h = await harness();
-    h.llm.reply = LABELLED;
     await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
     h.llm.reply = "The batch is DL8812.";
     await h.post({ message: "what is the batch number?", uid: "u1", thread: THREAD });
 
+    assert.equal(h.llm.reads().length, 1, "no second reading for a follow-up");
+    assert.match(h.llm.system(), /as it was read then:/);
+    assert.match(h.llm.system(), /GLUCONORM-500\nB\.No\. DL8812/);
     assert.match(
       h.llm.system(),
-      /words printed on it, as you read them then:\nDOLO-650\nB\.No\. DL8812/,
+      /END your reply with one short sentence asking them to check it on the pack/,
     );
-    assert.ok(!h.llm.system().includes("ONE photo"), "a follow-up is not a photo turn");
+    assert.ok(!h.llm.system().includes("They have sent you a photo"), "not a photo turn");
+  });
+
+  it("keeps the rules of the first answer for 'is that normal?'", async () => {
+    const h = await harness();
+    h.llm.extraction = JSON.stringify({
+      ...CARTON,
+      visual_notes: "A blood pressure monitor.",
+      printed_text: "SYS 128\nDIA 82\nPULSE 71",
+      safety_flags: ["medical_reading"],
+    });
+    await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
+    await h.post({ message: "is that normal?", uid: "u1", thread: THREAD });
+
+    assert.match(h.llm.system(), /never call it high, low, normal, better or worse/);
   });
 
   it("works for somebody the server does not know, within their own conversation", async () => {
     const h = await harness({ shared: false });
-    h.llm.reply = LABELLED;
     await h.post({ message: "", image: PHOTO, thread: THREAD });
     await h.post({ message: "batch?", thread: THREAD });
 
@@ -581,7 +778,6 @@ describe("a question about a photo sent earlier", () => {
 
   it("never reaches another conversation", async () => {
     const h = await harness();
-    h.llm.reply = LABELLED;
     await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
     await h.post({ message: "batch?", uid: "u1", thread: "a-different-thread-id" });
 
@@ -590,11 +786,11 @@ describe("a question about a photo sent earlier", () => {
 
   it("keeps nothing for somebody who switched memory off", async () => {
     const h = await harness({ ctx: context({ memory_enabled: false }) });
-    h.llm.reply = LABELLED;
+    h.llm.reply = "That is a strip of Gluconorm 500.";
     const res = await h.post({ message: "", image: PHOTO, uid: "u1", thread: THREAD });
     await h.post({ message: "batch?", uid: "u1", thread: THREAD });
 
-    assert.equal(res.body["reply"], "That is a strip of Dolo 650.", "still hidden from view");
+    assert.equal(res.body["reply"], "That is a strip of Gluconorm 500.");
     assert.ok(!h.llm.system().includes("DL8812"));
   });
 });

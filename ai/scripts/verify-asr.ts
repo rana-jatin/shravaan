@@ -7,6 +7,11 @@
  *
  *   npm run verify:asr              # en-IN
  *   npm run verify:asr -- --hi      # hi-IN, the case Flux barely covers
+ *   npm run verify:asr -- --hi --nova   # the same clip through Nova-3, multi
+ *
+ * --nova is the ear for the nine languages Flux cannot hear (ADR 0020). The
+ * only speech this repo owns is Hindi and English, so the clip is Hindi. Its
+ * end of turn is UtteranceEnd, which the settle time below is long enough for.
  *
  * Four probes, cheapest first, so a dead key costs no audio:
  *   0  is the key valid at all? (REST /v1/auth/token — free, no model runs)
@@ -28,9 +33,11 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { loadConfig } from "@sp-i/shared/config/env.ts";
 import { DeepgramAsr } from "../src/providers/deepgram-asr.ts";
+import { DeepgramNovaAsr } from "../src/providers/deepgram-nova-asr.ts";
 import type { AsrTranscript } from "../src/providers/asr-client.ts";
 
 const HINDI = process.argv.includes("--hi");
+const NOVA = process.argv.includes("--nova");
 const LANG = HINDI ? "hi-IN" : "en-IN";
 const CLIP = `assets/holding/degraded.voice_unavailable.${LANG}.pcm`;
 const MANIFEST = "assets/holding/manifest.json";
@@ -84,12 +91,10 @@ async function main(): Promise<void> {
   // The shipped client takes its sample rate from config. The clip is at the TTS
   // rate, not the ASR one, and Flux accepts both — so we hand it the clip's rate
   // rather than resampling and testing audio we do not actually send in anger.
-  const asr = new DeepgramAsr(
-    { ...cfg, audio: { ...cfg.audio, asrSampleRate: rate } },
-    {
-      languageHint: LANG.split("-")[0]!,
-    },
-  );
+  const atRate = { ...cfg, audio: { ...cfg.audio, asrSampleRate: rate } };
+  const asr = NOVA
+    ? new DeepgramNovaAsr(atRate, { language: "multi" })
+    : new DeepgramAsr(atRate, { languageHint: LANG.split("-")[0]! });
 
   const partials: AsrTranscript[] = [];
   const finals: AsrTranscript[] = [];
@@ -109,7 +114,9 @@ async function main(): Promise<void> {
 
   // ── 1 ─────────────────────────────────────────────────────────────────────
   console.log(
-    `\n-- 1  does the Flux socket open? (${cfg.deepgram.wsBase}/v2/listen, ${cfg.deepgram.asrModel})`,
+    NOVA
+      ? `\n-- 1  does the Nova socket open? (${cfg.deepgram.wsBase}/v1/listen, ${cfg.nova.model}, multi)`
+      : `\n-- 1  does the Flux socket open? (${cfg.deepgram.wsBase}/v2/listen, ${cfg.deepgram.asrModel})`,
   );
   asr.connect();
   const deadline = Date.now() + OPEN_TIMEOUT_MS;

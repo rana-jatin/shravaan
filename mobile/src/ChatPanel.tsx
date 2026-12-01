@@ -8,9 +8,26 @@ import {
 } from "./backend";
 import { fileToDataUrl, ImageInputError } from "./imageInput";
 import { markPhotoNoticeSeen, PHOTO_NOTICE, photoNoticeSeen } from "./photoNotice";
+import { greet, useDisplayName } from "./profile";
 import { SpeakButton } from "./SpeakButton";
-import { CameraIcon, ChatIcon, CloseIcon, ImageIcon, MicIcon, SendIcon } from "./components/icons";
-import { TOUCH_MIN, usePressState } from "./components/primitives";
+import {
+  CameraIcon,
+  ChatIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  HeartPulseIcon,
+  ImageIcon,
+  InfoIcon,
+  MicIcon,
+  RefreshIcon,
+  SendIcon,
+  SparkleIcon,
+} from "./components/icons";
+import { Companion } from "./components/illustrations";
+import { Button, IconBadge, usePressState, type Tint } from "./components/primitives";
+import { useToast } from "./components/Toast";
+import { greeting } from "./services/format";
+import { haptics } from "./services/haptics";
 import { useTheme } from "./theme/ThemeContext";
 import { motion, radius, space, typography } from "./theme/theme";
 
@@ -33,11 +50,24 @@ import { motion, radius, space, typography } from "./theme/theme";
  * on allows about three a minute — and making somebody find and attach the
  * same picture again is where they give up.
  *
- * DRAWN FROM THE THEME, AND SET LARGE. Message text is 17px rather than the
- * 14px the dashboard's body uses: a conversation is read, not glanced at, and
- * many of the people it is for read with glasses. Every control is at least
- * 44px, and the welcome screen offers the two things a first visit most needs
- * — a photo, or the Voice tab — as buttons rather than as instructions.
+ * DRAWN FROM THE THEME, AND SET LARGE. Message text is 18px: a conversation is
+ * read, not glanced at, and many of the people it is for read with glasses.
+ * Every control is at least 52px.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE WELCOME IS A FRIEND, NOT A FORM. The companion, a greeting by name and
+ * time of day, one sentence of what it can do, and the two things a first visit
+ * most needs — a photo, or a voice — as the two biggest buttons on the screen.
+ * Under them, four ways in for somebody who does not know what to type.
+ *
+ * THE SUGGESTIONS NEVER PUT WORDS IN THE MODEL'S MOUTH ABOUT HEALTH. "How am I
+ * doing today?" is the one a person most wants answered, and the chat model
+ * cannot see a single reading — asked, it would invent an answer about
+ * somebody's health. So that suggestion opens the Health tab, which shows the
+ * readings themselves. The two photo ones fill in a question and open the
+ * camera; nothing is sent until the person sends it. Only "I'd like to talk"
+ * sends at once, because it is a message and nothing else.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 /**
@@ -49,11 +79,18 @@ const send: typeof sendChatOverSocket = CHAT_OVER_SOCKET ? sendChatOverSocket : 
 /** One send, kept whole so a retry repeats it exactly. */
 type Outgoing = { text: string; image: string | null; history: ChatTurn[] };
 
-/** Message text, larger than the dashboard's body: see the header above. */
-const MESSAGE_TEXT = { fontSize: 17, lineHeight: 1.5 } as const;
+/** Message text: the body token, kept as its own name because a conversation is read, not glanced at. */
+const MESSAGE_TEXT = typography.body;
 
-export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefined }) {
-  const { colors } = useTheme();
+export function ChatPanel({
+  onOpenVoice,
+  onOpenHealth,
+}: {
+  onOpenVoice?: (() => void) | undefined;
+  onOpenHealth?: (() => void) | undefined;
+}) {
+  const { colors, gradients } = useTheme();
+  const toast = useToast();
   const [focused, setFocused] = useState(false);
   const [thread] = useState(() => crypto.randomUUID());
   const [messages, setMessages] = useState<ChatTurn[]>([]);
@@ -67,11 +104,16 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [noticeSeen, setNoticeSeen] = useState(photoNoticeSeen);
 
+  // To the newest message — but not on an empty conversation, where "the
+  // bottom" is the foot of the welcome and would scroll the companion and the
+  // greeting out of sight before anybody had read them.
+  const started = messages.length > 0 || sending !== null || error !== null;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, sending]);
+    if (started) bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [started, messages, sending, error]);
 
   async function handlePick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -83,6 +125,8 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
     setError(null);
     try {
       setPending(await fileToDataUrl(file));
+      haptics.selection();
+      toast("Picture attached. Tap send when you’re ready.");
     } catch (err) {
       setError(err instanceof ImageInputError ? err.message : "That picture could not be used.");
     }
@@ -119,10 +163,8 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
     }
   }
 
-  function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
-    const image = pending;
+  /** The send itself, shared by the composer and the "I'd like to talk" suggestion. */
+  function submit(text: string, image: string | null) {
     // A picture with no caption is a complete message; text alone still is too.
     if ((!text && !image) || sending) return;
 
@@ -134,8 +176,20 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
       markPhotoNoticeSeen();
       setNoticeSeen(true);
     }
+    haptics.selection();
     // A new message supersedes a failed one; its bubble stays, unanswered.
     void deliver({ text, image, history });
+  }
+
+  function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    submit(input.trim(), pending);
+  }
+
+  /** A suggestion that needs a photo: the question is filled in, and the camera opens. */
+  function askAboutPhoto(question: string) {
+    setInput(question);
+    cameraRef.current?.click();
   }
 
   const canSend = (input.trim() !== "" || pending !== null) && sending === null;
@@ -146,22 +200,35 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
         style={{
           flex: 1,
           overflowY: "auto",
-          padding: space.x2,
+          padding: `${space.x2}px ${space.x2}px ${space.x3}px`,
           display: "flex",
           flexDirection: "column",
-          gap: space.x1_5,
+          gap: space.x2,
+          background: messages.length === 0 ? gradients.glow : undefined,
         }}
       >
         {messages.length === 0 && (
           <Welcome
             onCamera={() => cameraRef.current?.click()}
             onOpenVoice={onOpenVoice}
+            onOpenHealth={onOpenHealth}
+            onReadLabel={() => askAboutPhoto("Can you read this label for me?")}
+            onWhatIsThis={() => askAboutPhoto("What is this?")}
+            onTalk={() => submit("I’d like to talk.", null)}
             disabled={sending !== null}
           />
         )}
 
         {messages.map((m, i) => (
-          <Bubble key={i} role={m.role} text={m.content} image={m.image} speak={m.speak} />
+          <Bubble
+            key={i}
+            role={m.role}
+            text={m.content}
+            image={m.image}
+            speak={m.speak}
+            // The face beside the first of a run of replies, not every one.
+            showAvatar={m.role === "assistant" && messages[i - 1]?.role !== "assistant"}
+          />
         ))}
 
         {sending && (
@@ -169,30 +236,14 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
             role="assistant"
             // A photo takes longer than text, and dots alone for ten seconds
             // read as nothing happening.
-            text={streamed ?? (sending.image ? "Looking at your picture…" : "")}
+            text={streamed ?? ""}
+            thinking={sending.image ? "Looking at your picture" : "Thinking"}
+            showAvatar={messages.at(-1)?.role !== "assistant"}
             pending
           />
         )}
         {error && (
-          <div
-            role="alert"
-            style={{
-              alignSelf: "center",
-              maxWidth: 360,
-              textAlign: "center",
-              padding: `${space.x1_5}px ${space.x2}px`,
-              borderRadius: radius.lg,
-              background: colors.noticeSoft,
-              border: `1px solid ${colors.border}`,
-            }}
-          >
-            <p style={{ ...typography.body, color: colors.text, margin: 0 }}>{error}</p>
-            {failed && (
-              <div style={{ marginTop: space.x1 }}>
-                <PillButton onClick={() => void deliver(failed)}>Try again</PillButton>
-              </div>
-            )}
-          </div>
+          <ErrorCard message={error} onRetry={failed ? () => void deliver(failed) : undefined} />
         )}
         <div ref={bottomRef} />
       </div>
@@ -207,28 +258,39 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
       >
         {pending && (
           <div
+            data-motion="enter"
             style={{
               display: "flex",
               alignItems: "flex-start",
               gap: space.x1_5,
               marginBottom: space.x1_5,
-              padding: space.x1,
+              padding: space.x1_5,
               borderRadius: radius.lg,
               background: colors.card,
-              border: `1px solid ${colors.border}`,
+              border: `1.5px solid ${colors.accent}`,
+              animation: `sh-bubble-in ${motion.base}ms ${motion.standard} both`,
             }}
           >
             <img
               src={pending}
-              alt="Attached"
-              style={{ width: 52, height: 52, objectFit: "cover", borderRadius: radius.sm }}
+              alt="The picture you are about to send"
+              style={{
+                width: 88,
+                height: 88,
+                objectFit: "cover",
+                borderRadius: radius.md,
+                flex: "0 0 auto",
+              }}
             />
-            <span style={{ ...typography.body, flex: 1, color: colors.textMuted }}>
-              <span style={{ color: colors.text, fontWeight: 600 }}>Picture attached.</span>
+            <span
+              style={{ ...typography.label, fontWeight: 500, flex: 1, color: colors.textMuted }}
+            >
+              <span style={{ ...typography.heading, display: "block", color: colors.text }}>
+                Picture attached
+              </span>
               {/* The biggest difference measured: the same carton held close was
                   read without a wrong value in five tries, and at arm's length
                   it was not (backend/scripts/verify-vision.ts). */}
-              <br />
               For small print, hold it close so the words fill the screen, in good light.
               {!noticeSeen && (
                 <>
@@ -237,8 +299,8 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
                 </>
               )}
             </span>
-            <IconButton label="Remove picture" onClick={() => setPending(null)} size={36}>
-              <CloseIcon size={18} />
+            <IconButton label="Remove picture" onClick={() => setPending(null)}>
+              <CloseIcon size={22} />
             </IconButton>
           </div>
         )}
@@ -273,16 +335,18 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
               minWidth: 0,
               display: "flex",
               alignItems: "center",
-              gap: 2,
-              minHeight: 52,
-              padding: `0 ${space.half}px 0 ${space.x2}px`,
+              gap: 0,
+              minHeight: 58,
+              padding: `0 ${space.half}px 0 ${space.x2 + space.half}px`,
               borderRadius: radius.pill,
               background: colors.card,
-              border: `1.5px solid ${focused ? colors.accent : colors.borderStrong}`,
-              transition: `border-color ${motion.fast}ms ${motion.standard}`,
+              border: `2px solid ${focused ? colors.accent : colors.borderStrong}`,
+              boxShadow: focused ? `0 0 0 4px ${colors.accentSoft}` : undefined,
+              transition: `border-color ${motion.fast}ms ${motion.standard}, box-shadow ${motion.fast}ms ${motion.standard}`,
             }}
           >
             <input
+              ref={inputRef}
               className="sh-composer-input"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -306,36 +370,17 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
               onClick={() => cameraRef.current?.click()}
               disabled={sending !== null}
             >
-              <CameraIcon size={22} />
+              <CameraIcon size={24} />
             </IconButton>
             <IconButton
               label="Attach a picture"
               onClick={() => fileRef.current?.click()}
               disabled={sending !== null}
             >
-              <ImageIcon size={22} />
+              <ImageIcon size={24} />
             </IconButton>
           </div>
-          <button
-            type="submit"
-            disabled={!canSend}
-            aria-label="Send"
-            style={{
-              width: 52,
-              height: 52,
-              flex: "0 0 auto",
-              display: "grid",
-              placeItems: "center",
-              borderRadius: radius.pill,
-              border: "none",
-              background: canSend ? colors.accent : colors.track,
-              color: canSend ? colors.accentInk : colors.textFaint,
-              cursor: canSend ? "pointer" : "default",
-              transition: `background-color ${motion.fast}ms ${motion.standard}, color ${motion.fast}ms ${motion.standard}`,
-            }}
-          >
-            <SendIcon size={22} />
-          </button>
+          <SendButton enabled={canSend} />
         </div>
       </form>
     </div>
@@ -343,8 +388,8 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
 }
 
 /**
- * The first screen of a conversation: a greeting, the two things a first visit
- * most often wants as real buttons, and where typed words go.
+ * The first screen of a conversation: the companion, a greeting, the two
+ * things a first visit most often wants as real buttons, and four ways in.
  *
  * The last line is the disclosure the header used to carry ("powered by Groq"):
  * typed chat leaves the country, which the voice line does not (docs/05 Q14),
@@ -354,73 +399,142 @@ export function ChatPanel({ onOpenVoice }: { onOpenVoice?: (() => void) | undefi
 function Welcome({
   onCamera,
   onOpenVoice,
+  onOpenHealth,
+  onReadLabel,
+  onWhatIsThis,
+  onTalk,
   disabled,
 }: {
   onCamera: () => void;
   onOpenVoice?: (() => void) | undefined;
+  onOpenHealth?: (() => void) | undefined;
+  onReadLabel: () => void;
+  onWhatIsThis: () => void;
+  onTalk: () => void;
   disabled: boolean;
 }) {
   const { colors } = useTheme();
+  const name = useDisplayName();
+  const [now] = useState(() => Date.now());
   return (
     <div
       data-motion="enter"
       style={{
         margin: "auto 0",
-        padding: `${space.x3}px ${space.x1}px`,
+        padding: `${space.x1}px ${space.half}px`,
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
         textAlign: "center",
         gap: space.x2,
-        animation: `sensor-rise ${motion.base}ms ${motion.standard} both`,
+        animation: `sensor-rise ${motion.slow}ms ${motion.standard} both`,
       }}
     >
-      <span
-        aria-hidden="true"
-        style={{
-          width: 64,
-          height: 64,
-          borderRadius: radius.pill,
-          display: "grid",
-          placeItems: "center",
-          background: colors.accentSoft,
-          color: colors.accent,
-        }}
-      >
-        <ChatIcon size={30} />
-      </span>
+      <Companion size={132} />
       <div>
         <h2 style={{ ...typography.title, margin: 0, color: colors.text }}>
-          Hello! How can I help today?
+          {greet(greeting(now), name)}!
         </h2>
         <p
           style={{
             ...MESSAGE_TEXT,
             margin: `${space.x1}px auto 0`,
-            maxWidth: "30ch",
+            maxWidth: "28ch",
             color: colors.textMuted,
           }}
         >
-          Type a message below, or show me a medicine strip or a letter and I’ll read it for you.
+          I’m here to chat, and to read things for you — a medicine strip, a letter, a sign.
         </p>
       </div>
+
       <div
         style={{
+          width: "100%",
+          maxWidth: 400,
           display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "center",
-          gap: space.x1,
+          flexDirection: "column",
+          gap: space.x1_5,
         }}
       >
-        <PillButton onClick={onCamera} disabled={disabled} icon={<CameraIcon size={19} />}>
-          Show a photo
-        </PillButton>
+        <Button
+          variant="accent"
+          size="lg"
+          fullWidth
+          onPress={onCamera}
+          disabled={disabled}
+          icon={<CameraIcon size={24} />}
+          hint="Opens the camera. You can add a question before sending."
+        >
+          Take a photo
+        </Button>
         {onOpenVoice && (
-          <PillButton onClick={onOpenVoice} icon={<MicIcon size={19} />}>
-            Talk instead
-          </PillButton>
+          <Button
+            variant="soft"
+            size="lg"
+            fullWidth
+            onPress={onOpenVoice}
+            icon={<MicIcon size={24} />}
+            hint="Opens the Voice tab, to talk out loud"
+          >
+            Talk to me
+          </Button>
         )}
       </div>
+
+      <section
+        aria-label="Things you can ask"
+        style={{ width: "100%", maxWidth: 400, textAlign: "left", marginTop: space.x1 }}
+      >
+        <h3
+          style={{
+            ...typography.label,
+            color: colors.textMuted,
+            margin: `0 0 ${space.x1}px`,
+            display: "flex",
+            alignItems: "center",
+            gap: space.x1,
+          }}
+        >
+          <SparkleIcon size={18} />
+          Or try one of these
+        </h3>
+        <div style={{ display: "flex", flexDirection: "column", gap: space.x1 }}>
+          <Suggestion
+            tint="peach"
+            icon={<CameraIcon size={22} />}
+            title="Can you read this medicine label?"
+            note="Opens the camera"
+            onPress={onReadLabel}
+            disabled={disabled}
+          />
+          <Suggestion
+            tint="lavender"
+            icon={<ImageIcon size={22} />}
+            title="What is this object?"
+            note="Opens the camera"
+            onPress={onWhatIsThis}
+            disabled={disabled}
+          />
+          <Suggestion
+            tint="mint"
+            icon={<ChatIcon size={22} />}
+            title="I’d like to talk"
+            note="Sends this to me now"
+            onPress={onTalk}
+            disabled={disabled}
+          />
+          {onOpenHealth && (
+            <Suggestion
+              tint="accent"
+              icon={<HeartPulseIcon size={22} />}
+              title="How am I doing today?"
+              note="Opens your Health page"
+              onPress={onOpenHealth}
+            />
+          )}
+        </div>
+      </section>
+
       <p style={{ ...typography.caption, margin: 0, color: colors.textFaint, maxWidth: "36ch" }}>
         Typed messages are answered by Groq, a service outside India.
       </p>
@@ -428,44 +542,141 @@ function Welcome({
   );
 }
 
-/** A quiet bordered pill: the secondary action, at 44px. */
-function PillButton({
-  children,
-  onClick,
+/** One suggestion: a full-width row, an icon on a tint, what it asks, and what tapping does. */
+function Suggestion({
   icon,
+  tint,
+  title,
+  note,
+  onPress,
   disabled = false,
 }: {
-  children: React.ReactNode;
-  onClick: () => void;
-  icon?: React.ReactNode;
+  icon: React.ReactNode;
+  tint: Tint;
+  title: string;
+  /** What happens on a tap, said before it happens. */
+  note: string;
+  onPress: () => void;
   disabled?: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, cardShadow } = useTheme();
   const { pressed, handlers } = usePressState();
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={onPress}
       disabled={disabled}
       {...handlers}
       style={{
-        ...typography.heading,
-        display: "inline-flex",
+        display: "flex",
         alignItems: "center",
-        gap: space.x1,
-        minHeight: TOUCH_MIN,
-        padding: `0 ${space.x2}px`,
-        borderRadius: radius.pill,
-        border: `1px solid ${colors.borderStrong}`,
+        gap: space.x1_5,
+        width: "100%",
+        minHeight: 64,
+        padding: `${space.x1}px ${space.x1_5}px`,
+        borderRadius: radius.lg,
+        border: `1px solid ${colors.border}`,
         background: pressed && !disabled ? colors.cardPressed : colors.card,
+        boxShadow: cardShadow,
         color: colors.text,
+        textAlign: "left",
         opacity: disabled ? 0.5 : 1,
         cursor: disabled ? "default" : "pointer",
         transition: `background-color ${motion.fast}ms ${motion.standard}`,
       }}
     >
-      {icon && <span style={{ color: colors.accent }}>{icon}</span>}
-      {children}
+      <IconBadge tint={tint} size={44}>
+        {icon}
+      </IconBadge>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ ...typography.heading, display: "block" }}>{title}</span>
+        <span style={{ ...typography.caption, display: "block", color: colors.textMuted }}>
+          {note}
+        </span>
+      </span>
+      <span aria-hidden="true" style={{ color: colors.textFaint }}>
+        <ChevronRightIcon size={20} />
+      </span>
+    </button>
+  );
+}
+
+/** What went wrong, in the conversation where it went wrong, with the way to try again. */
+function ErrorCard({ message, onRetry }: { message: string; onRetry?: (() => void) | undefined }) {
+  const { colors } = useTheme();
+  return (
+    <div
+      role="alert"
+      data-motion="enter"
+      style={{
+        alignSelf: "stretch",
+        display: "flex",
+        gap: space.x1_5,
+        padding: space.x2,
+        borderRadius: radius.lg,
+        background: colors.noticeSoft,
+        border: `1px solid ${colors.border}`,
+        animation: `sh-bubble-in ${motion.base}ms ${motion.standard} both`,
+      }}
+    >
+      <span aria-hidden="true" style={{ color: colors.notice, paddingTop: 2 }}>
+        <InfoIcon size={24} />
+      </span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <p style={{ ...typography.body, color: colors.text, margin: 0 }}>{message}</p>
+        {onRetry ? (
+          <div style={{ marginTop: space.x1_5 }}>
+            <Button
+              variant="accent"
+              onPress={onRetry}
+              icon={<RefreshIcon size={20} />}
+              hint="Sends the same message again, with its picture"
+            >
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <p
+            style={{
+              ...typography.caption,
+              color: colors.textMuted,
+              margin: `${space.half}px 0 0`,
+            }}
+          >
+            You can type your message again below.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Send: the composer's one filled control, so it is never mistaken for the picture buttons. */
+function SendButton({ enabled }: { enabled: boolean }) {
+  const { colors, gradients } = useTheme();
+  const { pressed, handlers } = usePressState();
+  return (
+    <button
+      type="submit"
+      disabled={!enabled}
+      aria-label="Send"
+      {...handlers}
+      style={{
+        width: 58,
+        height: 58,
+        flex: "0 0 auto",
+        display: "grid",
+        placeItems: "center",
+        borderRadius: radius.pill,
+        border: "none",
+        background: enabled ? gradients.primary : colors.track,
+        color: enabled ? colors.accentInk : colors.textFaint,
+        cursor: enabled ? "pointer" : "default",
+        transform: pressed && enabled ? "scale(0.95)" : undefined,
+        transition: `background-color ${motion.fast}ms ${motion.standard}, color ${motion.fast}ms ${motion.standard}, transform ${motion.fast}ms ${motion.standard}`,
+      }}
+    >
+      <SendIcon size={24} />
     </button>
   );
 }
@@ -476,7 +687,7 @@ function IconButton({
   label,
   onClick,
   disabled = false,
-  size = TOUCH_MIN,
+  size = 48,
 }: {
   children: React.ReactNode;
   label: string;
@@ -492,6 +703,7 @@ function IconButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
+      title={label}
       {...handlers}
       style={{
         width: size,
@@ -502,7 +714,7 @@ function IconButton({
         borderRadius: radius.pill,
         border: "none",
         background: pressed && !disabled ? colors.cardPressed : "transparent",
-        color: colors.textMuted,
+        color: colors.accent,
         opacity: disabled ? 0.45 : 1,
         cursor: disabled ? "default" : "pointer",
         transition: `background-color ${motion.fast}ms ${motion.standard}`,
@@ -513,27 +725,60 @@ function IconButton({
   );
 }
 
-/** Three dots while a reply is on its way. The label is the fact; the motion is not. */
-function TypingDots() {
+/**
+ * While a reply is on its way: the words AND three dots. The words are the
+ * fact — "Thinking…" — and they are on screen, not only announced, so nobody
+ * has to read meaning into moving dots.
+ */
+function Thinking({ label }: { label: string }) {
   const { colors } = useTheme();
   return (
     <span
       role="status"
-      aria-label="Shravaan is replying"
-      style={{ display: "inline-flex", gap: 5, padding: "6px 2px" }}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: space.x1_5,
+        color: colors.textMuted,
+      }}
     >
-      {[0, 1, 2].map((i) => (
-        <span
-          key={i}
-          style={{
-            width: 8,
-            height: 8,
-            borderRadius: radius.pill,
-            background: colors.textFaint,
-            animation: `sh-typing 1.2s ${i * 0.16}s ease-in-out infinite`,
-          }}
-        />
-      ))}
+      <span>{label}…</span>
+      <span aria-hidden="true" style={{ display: "inline-flex", gap: 5 }}>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: radius.pill,
+              background: colors.primary,
+              animation: `sh-typing 1.2s ${i * 0.16}s ease-in-out infinite`,
+            }}
+          />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/** The companion's face beside its replies: small, still, the same one as on the welcome. */
+function Avatar({ visible }: { visible: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: 40,
+        height: 40,
+        flex: "0 0 auto",
+        borderRadius: radius.pill,
+        background: visible ? colors.accentSoft : "transparent",
+        display: "grid",
+        placeItems: "center",
+        alignSelf: "flex-end",
+      }}
+    >
+      {visible && <Companion size={34} still />}
     </span>
   );
 }
@@ -543,6 +788,8 @@ function Bubble({
   text,
   image,
   speak,
+  showAvatar = false,
+  thinking,
   pending = false,
 }: {
   role: "user" | "assistant";
@@ -550,45 +797,61 @@ function Bubble({
   image?: string | undefined;
   /** The server's signature on a photo's reply; see SpeakButton. */
   speak?: string | undefined;
+  showAvatar?: boolean;
+  /** What the reply on its way is doing, while it has no words yet. */
+  thinking?: string;
   pending?: boolean;
 }) {
-  const { colors, cardShadow } = useTheme();
+  const { colors, cardShadow, gradients } = useTheme();
   const mine = role === "user";
   return (
-    <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
+    <div
+      data-motion="enter"
+      style={{
+        display: "flex",
+        alignItems: "flex-end",
+        gap: space.x1,
+        justifyContent: mine ? "flex-end" : "flex-start",
+        // Plays once, on arrival: a bubble already on screen never moves again.
+        animation: `sh-bubble-in ${motion.base}ms ${motion.standard} both`,
+      }}
+    >
+      {!mine && <Avatar visible={showAvatar} />}
       <div
         style={{
           ...MESSAGE_TEXT,
-          maxWidth: "82%",
+          maxWidth: mine ? "84%" : "calc(100% - 56px)",
           // An image-only turn has no text, and the usual padding would frame
           // it in a band of colour. Tighten to the picture and let it be the
           // bubble.
-          padding: image && !text ? 4 : `${space.x1_5}px ${space.x2}px`,
+          padding: image && !text ? 5 : `${space.x1_5}px ${space.x2}px`,
           borderRadius: radius.xl,
-          borderBottomRightRadius: mine ? 6 : radius.xl,
-          borderBottomLeftRadius: mine ? radius.xl : 6,
-          background: mine ? colors.accent : colors.card,
+          borderBottomRightRadius: mine ? 8 : radius.xl,
+          borderBottomLeftRadius: mine ? radius.xl : 8,
+          background: mine ? gradients.primary : colors.card,
           border: mine ? "none" : `1px solid ${colors.border}`,
           boxShadow: mine ? undefined : cardShadow,
           color: mine ? colors.accentInk : colors.text,
           whiteSpace: "pre-wrap",
           overflowWrap: "anywhere",
-          opacity: pending && text ? 0.75 : 1,
+          opacity: pending && text ? 0.8 : 1,
         }}
       >
         {image && (
           <img
             src={image}
-            alt="Attached"
+            alt={mine ? "The picture you sent" : "Picture"}
             style={{
               display: "block",
-              maxWidth: "100%",
+              width: "100%",
+              maxHeight: 340,
+              objectFit: "cover",
               borderRadius: radius.lg,
               marginBottom: text ? space.x1 : 0,
             }}
           />
         )}
-        {pending && !text ? <TypingDots /> : text}
+        {pending && !text ? <Thinking label={thinking ?? "Thinking"} /> : text}
         {speak && text && <SpeakButton text={text} token={speak} />}
       </div>
     </div>

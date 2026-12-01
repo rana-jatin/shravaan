@@ -17,7 +17,14 @@
  *
  * JPEG rather than PNG on the way out, whatever came in: a photograph is not
  * line art, and PNG of a photo is several times the bytes for no visible gain.
+ *
+ * FACES ARE BLURRED HERE, on the downscaled canvas and before the JPEG is made
+ * (faceBlur.ts): after the shrink so the detector sees the picture the server
+ * will, and before the encode so nothing that was blurred is in the bytes.
+ * Best effort and fail-open; see that file for what it does not catch.
  */
+
+import { blurFaces } from "./faceBlur";
 
 /**
  * Long edge, in pixels, after downscaling.
@@ -77,6 +84,9 @@ export async function fileToDataUrl(file: File): Promise<string> {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, 0, 0, width, height);
+
+    // Never throws and never blocks the photo: null means "could not look".
+    await blurFaces(canvas);
 
     // toDataURL rather than toBlob + FileReader: the data URL is what the
     // request body needs anyway, so a Blob would only be converted back.

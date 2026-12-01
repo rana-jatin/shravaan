@@ -18,6 +18,7 @@ import { after, describe, it } from "node:test";
 import { loadConfig, type Config } from "@sp-i/shared/config/env.ts";
 import type { GroqMessage } from "@sp-i/ai/providers/groq-llm.ts";
 import type { StreamChunk } from "@sp-i/ai/providers/llm-client.ts";
+import { VISION_EXTRACTOR_SYSTEM_PROMPT } from "../src/composition/chat-photo.ts";
 import type { TtsClient, TtsEvents, TtsOptions } from "@sp-i/ai/providers/tts-client.ts";
 import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
@@ -103,9 +104,23 @@ class ScriptedTts extends EventEmitter<TtsEvents> implements TtsClient {
   }
 }
 
+/** A photo is read first, then answered: this reads every photo as a carton, and says `reply`. */
 class FixedLlm implements ChatLlm {
   reply = LABEL;
-  async *stream(_messages: GroqMessage[]): AsyncGenerator<StreamChunk> {
+  async *stream(messages: GroqMessage[]): AsyncGenerator<StreamChunk> {
+    if (messages[0]?.content === VISION_EXTRACTOR_SYSTEM_PROMPT) {
+      yield {
+        type: "text",
+        text: JSON.stringify({
+          category: "medicine_or_health",
+          visual_notes: "A carton.",
+          printed_text: "DOLO-650",
+          safety_flags: [],
+          needs_closer_photo: false,
+        }),
+      };
+      return;
+    }
     yield { type: "text", text: this.reply };
   }
 }

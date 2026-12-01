@@ -44,3 +44,6 @@ pi/calibration/
 
 # Python bytecode, wherever an interpreter ran.
 __pycache__/
+
+# Arduino build output: compiled firmware (35 MB), with the Wi-Fi settings baked in.
+esp32/**/build/

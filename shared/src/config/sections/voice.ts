@@ -1,6 +1,6 @@
 /**
  * The voice line: Sarvam, the audio rates, listening on a wake word, the
- * voice check, and Deepgram as the ASR standby.
+ * voice check, and Deepgram as the ASR and TTS standby.
  *
  * One part of `Config`. See ../env.ts for how the sections are put
  * together, and in what order: the order is the order a bad environment's
@@ -8,6 +8,24 @@
  */
 
 import { req, opt, num, positive } from "../read.ts";
+
+/** Which vendor serves first. Anything but `deepgram` is `sarvam`; env.ts refuses the typo. */
+export type VoiceProvider = "sarvam" | "deepgram";
+
+/**
+ * Who thinks. No `groq`: it was tried on the voice path and a free key's 8,000
+ * tokens a minute throttles it after two requests (docs/adr/0021).
+ */
+export type LlmProvider = "sarvam" | "deepgram" | "openai";
+
+function llmPrimary(): LlmProvider {
+  const raw = opt("LLM_PRIMARY", "sarvam").trim().toLowerCase();
+  return raw === "deepgram" || raw === "openai" ? raw : "sarvam";
+}
+
+function primaryProvider(name: string): VoiceProvider {
+  return opt(name, "sarvam").trim().toLowerCase() === "deepgram" ? "deepgram" : "sarvam";
+}
 
 export function voiceSection({
   asrSampleRate,
@@ -131,8 +149,46 @@ export function voiceSection({
       enrolment: opt("VOICE_ENROLMENT_ENABLED", "false") === "true",
     },
 
-    /** Deepgram. Two features share one credential, which is why the key
-     * lives here rather than inside either of them. */
+    /**
+     * WHO THINKS. `sarvam` (sarvam-105b-conversations, India-resident) unless a
+     * deployment says otherwise. `deepgram` is Deepgram's hosted think-fast over
+     * POST /v1/think (Early Access, global endpoint only; see
+     * ai/src/providers/deepgram-llm.ts). One setting for everything that uses
+     * `createLlm`: the voice turn loop AND the memory distiller, so what is said
+     * goes wherever this points.
+     */
+    llm: {
+      primary: llmPrimary(),
+    },
+
+    /**
+     * `LLM_PRIMARY=openai`: any OpenAI-compatible chat endpoint (Azure OpenAI,
+     * Amazon Bedrock's OpenAI endpoint). See ai/src/providers/openai-compat-llm.ts.
+     * UNMEASURED until `npm run verify:llm -- --provider openai` has run.
+     */
+    openaiCompat: {
+      /** Everything before `/chat/completions`. Azure classic: .../openai/deployments/NAME */
+      base: opt("OPENAI_COMPAT_BASE", ""),
+      apiKey: process.env["OPENAI_COMPAT_API_KEY"]?.trim() || null,
+      /** The model id, or on Azure's v1 surface the deployment name. */
+      model: opt("OPENAI_COMPAT_MODEL", ""),
+      /** `api-key` header (Azure classic) or `bearer` (Bedrock, Azure v1). */
+      auth:
+        opt("OPENAI_COMPAT_AUTH", "bearer").trim().toLowerCase() === "api-key"
+          ? ("api-key" as const)
+          : ("bearer" as const),
+      /** Appended to every call, e.g. `api-version=2024-10-21` for Azure classic. */
+      query: opt("OPENAI_COMPAT_QUERY", ""),
+      /**
+       * Sent as `reasoning_effort` when set (none, minimal, low, medium, high).
+       * For a reasoning model such as gpt-5-nano, the default effort took ~6 s to
+       * the first spoken word on the repo's scenarios (ADR 0021). Empty sends nothing.
+       */
+      reasoningEffort: opt("OPENAI_COMPAT_REASONING_EFFORT", "").trim(),
+    },
+
+    /** Deepgram. Several features share one credential, which is why the key
+     * lives here rather than inside any of them. */
     deepgram: {
       apiKey: process.env["DEEPGRAM_API_KEY"]?.trim() || null,
       wsBase: opt("DEEPGRAM_WS_BASE", "wss://api.deepgram.com"),
@@ -140,18 +196,87 @@ export function voiceSection({
       asrModel: opt("DEEPGRAM_ASR_MODEL", "flux-general-multi"),
       /** Same host as the ASR standby, different scheme — this half is REST. */
       readBase: opt("DEEPGRAM_READ_BASE", "https://api.deepgram.com"),
+      /**
+       * The TTS standby's host. INDIA BY DEFAULT, unlike the two above: Deepgram
+       * lists api.in.deepgram.com for its non-English voices, and against a live
+       * key on 2026-12-01 it served Hindi, Tamil and English with first audio in
+       * ~150 ms, against ~430 ms from the global host (`npm run verify:tts`).
+       * Whether it also keeps the text in India is Deepgram's contract to state,
+       * not something a socket shows: docs/05-open-questions.md Q14.
+       */
+      ttsBase: opt("DEEPGRAM_TTS_BASE", "wss://api.in.deepgram.com"),
+      /**
+       * The LLM's host. GLOBAL ONLY: Deepgram's docs say Early Access "requests
+       * run on the global endpoint only", and there is no India host for it.
+       */
+      llmBase: opt("DEEPGRAM_LLM_BASE", "https://agent.deepgram.com"),
+      /** `think-fast` needs the Model Improvement Program: Deepgram KEEPS every
+       * request for training. `phonellm-mini-alpha-2-fp8` can opt out (with a
+       * paid add-on) but measured badly in Indic languages. See ADR 0021. */
+      llmModel: opt("DEEPGRAM_LLM_MODEL", "think-fast"),
+      /** Sent as `mip_opt_out`. Only phoneLLM mini accepts it; think-fast 400s. */
+      llmMipOptOut: opt("DEEPGRAM_LLM_MIP_OPT_OUT", "false") === "true",
+    },
+
+    /**
+     * The TTS standby (docs/adr/0019-deepgram-tts-standby.md). Off by default.
+     *
+     * When Bulbul is gone for good, a session that has a Deepgram voice for its
+     * language keeps talking in that voice instead of apologising and closing.
+     * It is a DIFFERENT VOICE: the companion audibly becomes somebody else for
+     * the rest of the session, which ADR 0005 counted as a cost and still is.
+     * The trade is that versus silence and a closed session.
+     */
+    ttsFailover: {
+      /**
+       * WHO SPEAKS FIRST. `sarvam` (Bulbul, India-resident) unless a deployment
+       * says `deepgram`, which then speaks every language listed in
+       * TTS_FAILOVER_LANGUAGES and leaves the rest to Bulbul; Bulbul is then
+       * the standby, and never the other way round in the same session. Needs
+       * no TTS_FAILOVER_ENABLED: that flag is for Bulbul being the primary.
+       * Residency is the cost: every reply's text goes to Deepgram, always.
+       */
+      primary: primaryProvider("TTS_PRIMARY"),
+      enabled: opt("TTS_FAILOVER_ENABLED", "false") === "true",
+      /**
+       * Which languages may fail over. Hindi and English by default, because they
+       * are the two with Deepgram's number normalisation: the six Early Access
+       * voices (bn, ta, te, gu, kn, mr) are documented to need digits written as
+       * words, and a reply about a reading or a time hands them digits. Add one
+       * after a native speaker has listened to `npm run verify:tts -- --render`.
+       * A language Deepgram has no voice for refuses to boot.
+       */
+      languages: (process.env["TTS_FAILOVER_LANGUAGES"] ?? "hi-IN,en-IN")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== ""),
+      /**
+       * `hi-IN=rahul,ta-IN=vinoth`: a voice per language, in place of the default
+       * (ai/src/domain/tts-failover.ts). The copy is written for a masculine
+       * speaker (src/copy/refusals.ts), so a female voice is a boot warning.
+       */
+      voices: process.env["DEEPGRAM_TTS_VOICES"] ?? "",
     },
 
     /** The ASR standby (ADR 0006). Off by default: enabling it relocates
      * audio out of India. */
     asrFailover: {
+      /**
+       * WHO HEARS FIRST. `sarvam` unless a deployment says `deepgram`, which
+       * then hears every language listed in ASR_FAILOVER_LANGUAGES (Flux for
+       * Hindi and English, Nova-3 for the rest) and leaves the others to
+       * Sarvam. Sarvam is then the standby for a session that Deepgram drops.
+       * Needs no ASR_FAILOVER_ENABLED. Residency is the cost: every word the
+       * person says leaves India, always, not only in an incident (docs/05 Q14).
+       */
+      primary: primaryProvider("ASR_PRIMARY"),
       // --- Degradation (slice 8) ------------------------------------------------
 
       /**
-       * ASR failover to Deepgram Flux. Covers `hi-IN` and `en-IN` ONLY; nine of our
-       * eleven languages have no second ASR at all.
+       * ASR failover to Deepgram: Flux for `hi-IN` and `en-IN`, Nova-3 for the
+       * other nine (ADR 0020), each language opt-in below.
        *
-       * OFF BY DEFAULT, AND NOT BECAUSE OF THE COVERAGE GAP.
+       * OFF BY DEFAULT, AND NOT BECAUSE OF COVERAGE.
        *
        * Sarvam's pitch includes "Data residency in India"
        * (https://docs.sarvam.ai/conversations/overview.md). Deepgram publishes EU
@@ -163,6 +288,31 @@ export function voiceSection({
        * See docs/05-open-questions.md Q14.
        */
       enabled: opt("ASR_FAILOVER_ENABLED", "false") === "true",
+      /**
+       * Which languages may fail over. Hindi and English by default: the two on
+       * Flux, whose turn-taking was verified live (`npm run verify:asr`). The
+       * other nine are heard by Nova-3 (docs/adr/0020-nova-3-asr-standby.md),
+       * whose end of turn is Deepgram's UtteranceEnd and has never been tuned
+       * against a person talking; add one after it has been tried in that
+       * language. A language Deepgram cannot hear refuses to boot.
+       */
+      languages: (process.env["ASR_FAILOVER_LANGUAGES"] ?? "hi-IN,en-IN")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== ""),
+    },
+
+    /** Nova-3, the standby's ear for the nine languages Flux cannot hear. */
+    nova: {
+      model: opt("DEEPGRAM_NOVA_MODEL", "nova-3"),
+      /**
+       * How long without a word ends a turn. Deepgram's minimum is 1000. NOT
+       * Nova's `speech_final`: on a live Hindi capture (2026-12-01) that fired at
+       * the comma in "मुझे आज थोड़ा सरदर्द है, लेकिन मैंने दवा ले ली है", and the
+       * session would have answered half a sentence. The cost is ~1.4 s more
+       * before a reply than Flux's own end-of-turn.
+       */
+      utteranceEndMs: Math.max(1000, num("DEEPGRAM_NOVA_UTTERANCE_END_MS", 1000)),
     },
   };
 }

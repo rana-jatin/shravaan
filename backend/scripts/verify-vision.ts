@@ -9,6 +9,10 @@
  * language comes back, and what it says about a pill with nothing printed on
  * it. This script is that measurement.
  *
+ * SINCE 2026-12-01 THIS MEASURES THE OLD SHAPE. The endpoint reads a photo into
+ * a JSON record and answers from it; `npm run verify:photo` measures that, and
+ * this is kept as its baseline, on the frozen prompts in legacy-single-hop.ts.
+ *
  * It deliberately does NOT use GroqLlm. That client yields `delta.content`
  * and throws the rest away, which is exactly what hides a reasoning leak and
  * the usage block. It speaks to the endpoint directly, parses the stream the
@@ -107,12 +111,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { loadConfig } from "@sp-i/shared/config/env.ts";
 import { MAX_REPLY_TOKENS, SYSTEM_PROMPT } from "../src/composition/chat.ts";
+// The single-hop prompts, frozen: the endpoint is two hops now (verify-photo.ts)
+// and this script is the baseline it is measured against.
 import {
   IMAGE_ONLY_PROMPT,
   IMAGE_RULES,
   photoNotesBlock,
   splitPrinted,
-} from "../src/composition/chat-photo.ts";
+} from "./legacy-single-hop.ts";
 
 const cfg = loadConfig();
 const RAW = process.argv.includes("--raw");

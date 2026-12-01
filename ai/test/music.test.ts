@@ -679,3 +679,111 @@ describe("stopping a refresh that is still running", () => {
     assert.equal(cat.refreshedAt, null);
   });
 });
+
+/**
+ * "Change the radio" used to replay the same station: the tool chose rank 1 every
+ * time and nothing remembered what it had chosen. Found in a live session, where
+ * four requests in a row each ended on "Hindi Gold Radio".
+ */
+describe("play_music — changing what is playing", () => {
+  const three = {
+    hindi: [
+      station({ stationuuid: "a", name: "Station A", url_resolved: "https://s.test/a" }),
+      station({ stationuuid: "b", name: "Station B", url_resolved: "https://s.test/b" }),
+      station({ stationuuid: "c", name: "Station C", url_resolved: "https://s.test/c" }),
+    ],
+  };
+
+  /** A host that remembers, as the session's does. */
+  function rememberingHost() {
+    const recent: string[] = [];
+    const played: MediaRequest[] = [];
+    return {
+      played,
+      host: fakeHost({
+        playMedia: (r: MediaRequest) => {
+          played.push(r);
+          const key = r.source === "radio" ? `radio:${r.title}` : `yt:${r.video_id}`;
+          const at = recent.indexOf(key);
+          if (at >= 0) recent.splice(at, 1);
+          recent.push(key);
+        },
+        recentMedia: () => recent,
+      }),
+    };
+  }
+
+  it("plays a different station each time it is asked to change, then comes round", async () => {
+    const { cat } = await catalogueWith(three);
+    const spec = createPlayMusic({ catalogue: cat, youtubeApiKey: null });
+    const { played, host } = rememberingHost();
+
+    for (let i = 0; i < 4; i++) {
+      await spec.handler(
+        { mode: "radio", query: "change the radio" },
+        invocation({ language: "hi-IN", host }),
+      );
+    }
+
+    assert.deepEqual(
+      played.map((p) => p.title),
+      ["Station A", "Station B", "Station C", "Station A"],
+    );
+  });
+
+  it("puts the chosen station first in the device's fallback list", async () => {
+    const { cat } = await catalogueWith(three);
+    const spec = createPlayMusic({ catalogue: cat, youtubeApiKey: null });
+    const { played, host } = rememberingHost();
+
+    for (let i = 0; i < 2; i++) {
+      await spec.handler(
+        { mode: "radio", query: "another one" },
+        invocation({ language: "hi-IN", host }),
+      );
+    }
+
+    const second = played[1]!;
+    assert.ok(second.source === "radio");
+    assert.equal(second.urls[0], "https://s.test/b", "the device starts with the new one");
+    assert.equal(second.urls.length, 3, "and still has the others to fall back on");
+  });
+
+  it("starts at the top-ranked station when nothing has played yet", async () => {
+    const { cat } = await catalogueWith(three);
+    const spec = createPlayMusic({ catalogue: cat, youtubeApiKey: null });
+    const { played, host } = rememberingHost();
+    await spec.handler(
+      { mode: "radio", query: "put the radio on" },
+      invocation({ language: "hi-IN", host }),
+    );
+    assert.equal(played[0]!.title, "Station A");
+  });
+
+  it("tells the model it can change, so it does not claim it cannot", () => {
+    const spec = createPlayMusic({ catalogue: undefined as never, youtubeApiKey: null });
+    assert.match(spec.description, /CHANGE the station/);
+  });
+});
+
+describe("pickSongLike — avoiding what already played", () => {
+  const video = (id: string, seconds: number) => ({
+    id,
+    snippet: { title: `T ${id}`, channelTitle: "C", liveBroadcastContent: "none" },
+    contentDetails: { duration: `PT${Math.floor(seconds / 60)}M${seconds % 60}S` },
+  });
+
+  it("prefers a result that has not played, down the list", () => {
+    const pick = pickSongLike([video("a", 240), video("b", 250)], new Set(["a"]));
+    assert.equal(pick?.id, "b");
+  });
+
+  it("plays a repeat rather than nothing when every result has played", () => {
+    const pick = pickSongLike([video("a", 240), video("b", 250)], new Set(["a", "b"]));
+    assert.equal(pick?.id, "a");
+  });
+
+  it("is unchanged with nothing to avoid", () => {
+    assert.equal(pickSongLike([video("a", 240), video("b", 250)])?.id, "a");
+  });
+});

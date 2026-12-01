@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { ThemeProvider, useTheme } from "./theme/ThemeContext";
 import { motion, radius, space, typography } from "./theme/theme";
 import { ChatIcon, HeartPulseIcon, MicIcon } from "./components/icons";
+import { Companion } from "./components/illustrations";
 import { TOUCH_MIN, usePressState } from "./components/primitives";
+import { ToastProvider } from "./components/Toast";
 import { haptics } from "./services/haptics";
 import { ChatScreen } from "./screens/ChatScreen";
 import { HealthDashboardScreen } from "./screens/HealthDashboardScreen";
@@ -28,6 +30,11 @@ import { VoicePanel } from "./VoicePanel";
  * literals while health followed the theme, and the shell switched its chrome
  * per tab to match. All three now read the same tokens (`theme/theme.ts`), so
  * the header and tab bar simply follow the theme too.
+ *
+ * THE BAR IS THE ONE PIECE OF NAVIGATION, AND IT NEVER MOVES. Three tabs, each
+ * an icon AND a word, at the bottom where a thumb already is, the open one on a
+ * mint pill in the deep teal and set bold. Nothing hides it on scroll and
+ * nothing is nested under it: somebody who is lost can always see the way back.
  */
 
 type Tab = "chat" | "health" | "voice";
@@ -51,14 +58,16 @@ function tabFromHash(): Tab {
 
 /** What the header says under the name, per tab — what this screen is for, in plain words. */
 const SUBTITLE: Record<Exclude<Tab, "health">, string> = {
-  chat: "Type a message, or show me a photo",
+  chat: "Type, or show me a photo",
   voice: "Talk with me out loud",
 };
 
 export function App() {
   return (
     <ThemeProvider>
-      <Shell />
+      <ToastProvider>
+        <Shell />
+      </ToastProvider>
     </ThemeProvider>
   );
 }
@@ -112,8 +121,21 @@ function Shell() {
         </header>
       )}
 
-      <main style={{ flex: 1, minHeight: 0 }}>
-        {tab === "chat" && <ChatScreen onOpenVoice={() => openTab("voice")} />}
+      {/* Keyed on the tab, so each opening plays one short fade. The screens
+          were already mounted per tab (leaving Voice hangs up its call), so
+          the key adds the entrance and changes nothing about their lives. */}
+      <main
+        key={tab}
+        data-motion="enter"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          animation: `sh-tab-in ${motion.base}ms ${motion.standard} both`,
+        }}
+      >
+        {tab === "chat" && (
+          <ChatScreen onOpenVoice={() => openTab("voice")} onOpenHealth={() => openTab("health")} />
+        )}
         {tab === "health" && <HealthDashboardScreen />}
         {tab === "voice" && <VoicePanel />}
       </main>
@@ -125,11 +147,12 @@ function Shell() {
         aria-label="Sections"
         style={{
           display: "flex",
-          gap: space.half,
-          padding: `${space.x1}px ${space.x1}px`,
+          gap: space.x1,
+          padding: `${space.x1}px ${space.x1_5}px`,
           paddingBottom: `calc(${space.x1}px + env(safe-area-inset-bottom, 0px))`,
           borderTop: `1px solid ${colors.border}`,
           background: colors.card,
+          boxShadow: "0 -6px 20px rgba(39, 53, 50, 0.04)",
         }}
       >
         <TabButton
@@ -137,21 +160,21 @@ function Shell() {
           onClick={() => openTab("chat")}
           label="Chat"
           hint="Typed conversation with Shravaan"
-          icon={<ChatIcon size={22} />}
+          icon={<ChatIcon size={26} />}
         />
         <TabButton
           active={tab === "health"}
           onClick={() => openTab("health")}
           label="Health"
           hint="Your vitals, activity and sleep"
-          icon={<HeartPulseIcon size={22} />}
+          icon={<HeartPulseIcon size={26} />}
         />
         <TabButton
           active={tab === "voice"}
           onClick={() => openTab("voice")}
           label="Voice"
           hint="Talk to Shravaan out loud"
-          icon={<MicIcon size={22} />}
+          icon={<MicIcon size={26} />}
         />
       </nav>
     </div>
@@ -159,10 +182,9 @@ function Shell() {
 }
 
 /**
- * The app's mark beside its name: the three bars of the home-screen icon
- * (scripts/make-icons.py), in a soft accent tile. It is the one piece of
- * identity on the chat and voice screens, and it is decorative — the name next
- * to it is the heading.
+ * The app's mark beside its name: the companion from the chat welcome, small
+ * and still. One face for the product, so the voice tab and the chat tab are
+ * visibly the same someone. Decorative — the name next to it is the heading.
  */
 function AppMark() {
   const { colors } = useTheme();
@@ -170,23 +192,16 @@ function AppMark() {
     <span
       aria-hidden="true"
       style={{
-        width: 40,
-        height: 40,
+        width: 48,
+        height: 48,
         flex: "0 0 auto",
-        borderRadius: radius.md,
+        borderRadius: radius.pill,
         background: colors.accentSoft,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 3,
+        display: "grid",
+        placeItems: "center",
       }}
     >
-      {[10, 18, 10].map((h, i) => (
-        <span
-          key={i}
-          style={{ width: 4, height: h, borderRadius: radius.pill, background: colors.accent }}
-        />
-      ))}
+      <Companion size={40} still />
     </span>
   );
 }
@@ -241,7 +256,7 @@ function TabButton({
       {...handlers}
       style={{
         flex: 1,
-        minHeight: TOUCH_MIN,
+        minHeight: TOUCH_MIN + 12,
         padding: `${space.half}px 0`,
         border: "none",
         borderRadius: radius.md,
@@ -252,7 +267,7 @@ function TabButton({
         alignItems: "center",
         gap: space.half,
         ...typography.label,
-        fontWeight: active ? 700 : 500,
+        fontWeight: active ? 750 : 550,
         cursor: "pointer",
         transition: `color ${motion.fast}ms ${motion.standard}`,
       }}
@@ -260,14 +275,15 @@ function TabButton({
       <span
         aria-hidden="true"
         style={{
-          width: 60,
-          height: 32,
+          width: 72,
+          height: 38,
           borderRadius: radius.pill,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           background: active ? colors.accentSoft : pressed ? colors.cardPressed : "transparent",
-          transition: `background-color ${motion.base}ms ${motion.standard}`,
+          transform: active ? "translateY(-1px)" : undefined,
+          transition: `background-color ${motion.base}ms ${motion.standard}, transform ${motion.base}ms ${motion.standard}`,
         }}
       >
         {icon}

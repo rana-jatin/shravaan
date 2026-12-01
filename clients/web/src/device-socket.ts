@@ -61,8 +61,26 @@ export type DeviceSocketState = {
   lastSid: string | null;
   lastMessage: ServerToDevice | null;
   talking: boolean;
+  /**
+   * The server's speech is playing on this page now: true when reply audio
+   * reaches the player, false once everything queued has been heard, and at
+   * once on a barge-in (`clear_audio`) or a hang-up. For a screen to show
+   * "speaking"; it is the audio arriving, not the model deciding to talk, so it
+   * starts with the first sound rather than before it.
+   */
+  speaking: boolean;
   error: string | null;
 };
+
+/**
+ * How long after the last audio a reply counts as finished, on top of what
+ * the player says is still queued. Frames arrive in bursts, and without a tail
+ * "speaking" would flicker off in the gap between two of them.
+ */
+const SPEAKING_TAIL_MS = 300;
+
+/** For a player that cannot say what is queued: one TTS chunk, roughly. */
+const SPEAKING_FALLBACK_MS = 600;
 
 export type ConnectOptions = {
   localeHint?: string | undefined;
@@ -84,6 +102,7 @@ const INITIAL: DeviceSocketState = {
   lastSid: null,
   lastMessage: null,
   talking: false,
+  speaking: false,
   error: null,
 };
 
@@ -97,6 +116,7 @@ export class DeviceSocket {
   #mic: AudioIn | null = null;
   #media: MediaOut | null = null;
   #muted = false;
+  #speakingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: DeviceSocketDeps) {
     this.#deps = deps;
@@ -144,6 +164,7 @@ export class DeviceSocket {
       const data: unknown = event.data;
       if (data instanceof ArrayBuffer) {
         player.write(data);
+        this.#heard(player);
         return;
       }
       if (typeof data !== "string") return;
@@ -162,6 +183,7 @@ export class DeviceSocket {
       if (this.#ws !== ws) return;
       this.#ws = null;
       this.#stopMic();
+      this.#quiet();
       this.#set({ status: this.#state.status === "error" ? "error" : "closed", talking: false });
     };
 
@@ -176,6 +198,7 @@ export class DeviceSocket {
 
   disconnect = (): void => {
     this.#stopMic();
+    this.#quiet();
     this.#player?.close();
     this.#player = null;
     this.#media?.close();
@@ -239,6 +262,7 @@ export class DeviceSocket {
         break;
       case "clear_audio":
         player.flush();
+        this.#quiet();
         break;
       case "session_closed":
         patch.status = "closed";
@@ -275,6 +299,26 @@ export class DeviceSocket {
         ? media.play(msg.urls, msg.volume, ended)
         : media.playYoutube(msg.video_id, msg.volume, ended));
     if (!started) ended();
+  }
+
+  /** Reply audio was written: speaking now, until what is queued has been heard. */
+  #heard(player: AudioOut): void {
+    if (this.#speakingTimer !== null) clearTimeout(this.#speakingTimer);
+    const left = player.remainingMs?.() ?? SPEAKING_FALLBACK_MS;
+    this.#speakingTimer = setTimeout(() => {
+      this.#speakingTimer = null;
+      if (this.#state.speaking) this.#set({ speaking: false });
+    }, left + SPEAKING_TAIL_MS);
+    // Only a change is published: audio arrives many times a second, and a
+    // new state object each time would re-render every screen reading it.
+    if (!this.#state.speaking) this.#set({ speaking: true });
+  }
+
+  /** Nothing is playing any more: a barge-in, or the call ended. */
+  #quiet(): void {
+    if (this.#speakingTimer !== null) clearTimeout(this.#speakingTimer);
+    this.#speakingTimer = null;
+    if (this.#state.speaking) this.#set({ speaking: false });
   }
 
   #stopMic(): void {

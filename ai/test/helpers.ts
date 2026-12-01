@@ -56,6 +56,7 @@ export function fakeHost(over: Partial<SessionToolHost> = {}): SessionToolHost {
     timezone: () => "Asia/Kolkata",
     playMedia: () => {},
     stopMedia: () => {},
+    recentMedia: () => [],
     // A real one: it is pure, needs nothing, and a fake that always answered
     // "no game running" would make every games test assert against the fake
     // rather than against the round. Pass `{ games: () => … }` for a seeded one.
@@ -273,8 +274,8 @@ export function makeSession(over: Partial<SessionDeps> = {}): SessionHarness {
       asrs.push(asr);
       return asr;
     },
-    makeTts: (_cfg, opts) => {
-      const tts = new FakeTts(opts);
+    makeTts: (_cfg, opts, provider) => {
+      const tts = new FakeTts(opts, provider);
       ttss.push(tts);
       return tts;
     },

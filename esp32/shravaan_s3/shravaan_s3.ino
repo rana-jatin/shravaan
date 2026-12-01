@@ -40,6 +40,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <ESP_I2S.h>
+#include <freertos/stream_buffer.h>
 #include <mbedtls/base64.h>
 #include <time.h>
 #include <esp_system.h>
@@ -136,7 +137,8 @@ constexpr size_t MOTION_QUEUE_FRAMES = 400;
 constexpr int MOTION_HZ = 200;  // what startMotionFifo() sets; the model takes nothing else
 
 // Pulse sensor 1 reports heart rate and SpO2. Pulse sensor 2 reports the
-// second pulse rate, and SpO2 only when sensor 1 has none.
+// second pulse rate, and stands in for sensor 1's heart rate and SpO2 when
+// sensor 1 has none.
 constexpr uint32_t TELEMETRY_EVERY_MS = 2000;
 // Below this IR level there is no finger on the sensor. SparkFun's examples
 // use 50000 at this LED current; the sketch that ran on this board used 25000,
@@ -154,7 +156,7 @@ constexpr uint32_t SATURATED_IR = 260000;
 // Both LEDs' current, 0.2 mA a step: 0x3C is about 12 mA. Raise it if the
 // Serial log shows ir= under about 80000 with a finger on; lower it if it
 // says SATURATED.
-constexpr uint8_t LED_AMPLITUDE = 0x3c;
+constexpr uint8_t LED_AMPLITUDE = 0x28;  // was 0x3c: pulse 1 read ir=230k-251k, near the 262k clip, and its answers swung 51..166
 // The algorithm misses beats on a moving finger. A value it gave within this
 // long is still reported, so the phone does not flicker between 72 and "--".
 constexpr uint32_t HOLD_MS = 8000;
@@ -170,6 +172,11 @@ constexpr int32_t BPM_SPREAD = 15, SPO2_SPREAD = 4;
 
 TwoWire sensorBus(0), pulseBus(1);
 I2SClass mic, amplifier;
+// Set by the server's play_media, cleared by stop_media: what is coming down
+// the socket is music. A spoken reply gates the microphone for 400 ms after its
+// last sample (our own voice, heard back); music must not, or "stop" is never
+// heard. The volume the server plays it at is what keeps the echo down.
+volatile bool mediaOn = false;
 WiFiClient localClient;
 WiFiClientSecure secureClient;
 Client *socketClient = nullptr;
@@ -726,6 +733,7 @@ void disconnectBackend(const char *why = nullptr) {
   if (why && socketClient) Serial.printf("Disconnected: %s\n", why);
   backendReady = false;
   listening = false;
+  mediaOn = false;
   if (socketClient) socketClient->stop();
   socketClient = nullptr;
 }
@@ -734,10 +742,20 @@ bool connectBackend() {
   disconnectBackend();
   if (BACKEND_USE_TLS) {
     if (!BACKEND_CA_CERT[0]) { Serial.println("Set BACKEND_CA_CERT for wss://"); return false; }
-    configTime(0, 0, "pool.ntp.org");
+    // Started once, with three servers: a phone hotspot often resolves or
+    // reaches only some of them, and restarting SNTP on every attempt (as this
+    // did, with pool.ntp.org alone) throws away a sync still in flight.
+    static bool ntpStarted = false;
+    if (!ntpStarted) {
+      configTime(0, 0, "time.google.com", "time.cloudflare.com", "pool.ntp.org");
+      ntpStarted = true;
+    }
     uint32_t start = millis();
-    while (time(nullptr) < 1700000000 && millis() - start < 10000) delay(100);
-    if (time(nullptr) < 1700000000) { Serial.println("TLS clock not set"); return false; }
+    while (time(nullptr) < 1700000000 && millis() - start < 15000) delay(100);
+    if (time(nullptr) < 1700000000) {
+      Serial.println("TLS clock not set: no NTP answer over this Wi-Fi (UDP 123 blocked?)");
+      return false;
+    }
     secureClient.setCACert(BACKEND_CA_CERT);
     socketClient = &secureClient;
   } else socketClient = &localClient;
@@ -767,9 +785,12 @@ bool connectBackend() {
     String line = socketClient->readStringUntil('\n');
     if (line == "\r" || line.length() == 0) break;
   }
-  char hello[112];
+  char hello[160];
   // `on_wake`: hold the microphone until the server says `listen`. See the top.
-  snprintf(hello, sizeof(hello), "{\"type\":\"hello\",\"uid\":\"%s\",\"listen\":\"on_wake\"}",
+  // `media: "pcm"`: this board cannot decode a radio stream, so the server does
+  // it and sends the audio down this socket like a spoken reply.
+  snprintf(hello, sizeof(hello),
+           "{\"type\":\"hello\",\"uid\":\"%s\",\"listen\":\"on_wake\",\"media\":\"pcm\"}",
            PERSON_UID);
   if (!sendFrame(1, (const uint8_t *)hello, strlen(hello))) {
     disconnectBackend(); return false;
@@ -780,16 +801,65 @@ bool connectBackend() {
   return true;
 }
 
+// ── speaker ─────────────────────────────────────────────────────────────────
+// The socket is read by the loop, the amplifier is fed by its own task, and a
+// byte buffer sits between them. Before this, one 512-byte read (about 10 ms of
+// sound at 24 kHz) was written straight to the amplifier, so any late packet
+// over TLS, and every telemetry or 200 Hz motion send made between chunks,
+// ran the I2S DMA dry: a break in the voice, nearly all the time. The task
+// holds back until PLAY_PREBUFFER_BYTES are queued (or the reply's tail has
+// stopped arriving), and after an underrun it waits for that much again
+// rather than stuttering through whatever trickles in.
+const size_t PLAY_BUFFER_BYTES = 32768;       // ~0.7 s at 24 kHz, 16-bit mono
+const size_t PLAY_PREBUFFER_BYTES = 9600;     // 200 ms
+const uint32_t PLAY_TAIL_MS = 150;            // no new bytes this long: play what is left
+StreamBufferHandle_t playBuf = nullptr;
+volatile uint32_t lastEnqueueMs = 0;
+volatile uint32_t playedChunks = 0, underruns = 0, amplifierWrites = 0;
+
+void playerTask(void *) {
+  static uint8_t pcm[512];
+  static int16_t stereo[512];
+  bool primed = false;
+  for (;;) {
+    size_t avail = xStreamBufferBytesAvailable(playBuf);
+    if (!primed) {
+      if (avail >= PLAY_PREBUFFER_BYTES || (avail >= 2 && millis() - lastEnqueueMs > PLAY_TAIL_MS))
+        primed = true;
+      else { vTaskDelay(pdMS_TO_TICKS(2)); continue; }
+    }
+    size_t got = xStreamBufferReceive(playBuf, pcm, sizeof(pcm), 0);
+    got &= ~(size_t)1;
+    if (!got) { primed = false; underruns++; vTaskDelay(pdMS_TO_TICKS(2)); continue; }
+    for (size_t i = 0; i < got / 2; ++i) {
+      int16_t sample = (int16_t)(pcm[i * 2] | (pcm[i * 2 + 1] << 8));
+      stereo[i * 2] = stereo[i * 2 + 1] = sample;
+    }
+    amplifier.write((const uint8_t *)stereo, got * 2);  // blocks until the DMA takes it
+    amplifierWrites++;
+    if (!mediaOn) lastAudioMs = millis();  // the microphone stays gated until the speaker is really quiet
+  }
+}
+
 void playAudio(size_t bytes) {
-  int16_t stereo[256 * 2];
   while (bytes) {
     size_t take = min(bytes, (size_t)512);
     if (take & 1) --take;
     if (!take) { uint8_t extra; readExact(&extra, 1); break; }
     uint8_t pcm[512];
     if (!readExact(pcm, take)) { disconnectBackend("the server stopped in the middle of a reply"); return; }
-    lastAudioMs = millis();
-    if (amplifierReady) {
+    if (!mediaOn) lastAudioMs = millis();
+    if (amplifierReady && playBuf) {
+      size_t sent = 0;
+      uint32_t since = millis();
+      while (sent < take && millis() - since < 2000) {  // full: the speaker drains it in real time
+        size_t n = xStreamBufferSend(playBuf, pcm + sent, take - sent, pdMS_TO_TICKS(20));
+        if (n) { sent += n; since = millis(); lastEnqueueMs = millis(); }
+      }
+      playedChunks++;
+    } else if (amplifierReady) {
+      // No buffer (it did not allocate): the old way, straight to the amplifier.
+      int16_t stereo[256 * 2];
       for (size_t i = 0; i < take / 2; ++i) {
         int16_t sample = (int16_t)(pcm[i * 2] | (pcm[i * 2 + 1] << 8));
         stereo[i * 2] = stereo[i * 2 + 1] = sample;
@@ -842,7 +912,19 @@ bool receiveFrame() {
     return socketClient && socketClient->connected();
   }
   uint8_t control[512];
-  if (length >= sizeof(control)) return skipPayload(length);
+  if (length >= sizeof(control)) {
+    // play_media with several station URLs is this long. The URLs are of no
+    // use here (the server plays them for us), but the frame still says that
+    // music has started, and `type` comes first.
+    uint8_t head[64];
+    if (length > sizeof(head) && opcode == 1) {
+      if (!readExact(head, sizeof(head))) return false;
+      head[sizeof(head) - 1] = 0;
+      if (strstr((char *)head, "\"type\":\"play_media\"")) mediaOn = true;
+      return skipPayload(length - sizeof(head));
+    }
+    return skipPayload(length);
+  }
   if (!readExact(control, (size_t)length)) return false;
   control[length] = 0;
   if (opcode == 9) return sendFrame(10, control, length);  // ping -> pong
@@ -850,7 +932,12 @@ bool receiveFrame() {
   if (opcode == 8) return false;
   if (opcode == 1) {
     if (strstr((char *)control, "\"ready\"")) { backendReady = true; Serial.println("Backend ready"); }
-    if (strstr((char *)control, "\"clear_audio\"")) lastAudioMs = millis();
+    if (strstr((char *)control, "\"type\":\"play_media\"")) mediaOn = true;
+    if (strstr((char *)control, "\"type\":\"stop_media\"")) mediaOn = false;
+    if (strstr((char *)control, "\"clear_audio\"")) {
+      lastAudioMs = millis();
+      if (playBuf) xStreamBufferReset(playBuf);  // barge-in: drop what was queued, not just what is coming
+    }
     // The whole type, quotes and all: the server sends `{"type":"listen"}`
     // and `{"type":"sleep"}`, and a bare "listen" could be inside some other
     // message's text.
@@ -886,7 +973,7 @@ void sendTelemetry() {
   portEXIT_CRITICAL(&sharedLock);
 
   char json[400] = "{\"type\":\"telemetry\"";
-  appendField(json, sizeof(json), "heart_rate_bpm", r.bpm1, 0);
+  appendField(json, sizeof(json), "heart_rate_bpm", isnan(r.bpm1) ? r.bpm2 : r.bpm1, 0);
   appendField(json, sizeof(json), "spo2_percent", isnan(r.spo21) ? r.spo22 : r.spo21, 0);
   appendField(json, sizeof(json), "pulse_rate_bpm", r.bpm2, 0);
   appendField(json, sizeof(json), "temperature_c", r.tempC, 2);
@@ -1038,6 +1125,19 @@ void setup() {
   amplifier.setPins(AMP_BCLK, AMP_LRCK, AMP_DOUT);
   amplifierReady = amplifier.begin(I2S_MODE_STD, 24000, I2S_DATA_BIT_WIDTH_16BIT,
                                    I2S_SLOT_MODE_STEREO);
+  if (amplifierReady) {
+    playBuf = xStreamBufferCreate(PLAY_BUFFER_BYTES, 1);
+    // Core 1 with the loop, above it: the I2S write must never wait on a TLS read.
+    if (playBuf) {
+      if (xTaskCreatePinnedToCore(playerTask, "speaker", 8192, nullptr, 3, nullptr, 1) != pdPASS) {
+        Serial.println("Speaker task did not start: playing straight to the amplifier");
+        vStreamBufferDelete(playBuf);
+        playBuf = nullptr;
+      }
+    } else {
+      Serial.println("Speaker buffer: out of memory, playing straight to the amplifier");
+    }
+  }
   Serial.printf("Mic: %s; amplifier: %s\n", micReady ? "ready" : "error",
                 amplifierReady ? "ready" : "error");
   WiFi.mode(WIFI_STA);
@@ -1065,6 +1165,11 @@ void loop() {
       strcpy(motion, "starting");
     lastMotionSeq = seq;
     lastStatusMs = now;
+    if (playedChunks)
+      Serial.printf("Speaker: %lu chunks queued, %lu written, %lu underruns, %u bytes buffered\n",
+                    (unsigned long)playedChunks, (unsigned long)amplifierWrites,
+                    (unsigned long)underruns,
+                    playBuf ? (unsigned)xStreamBufferBytesAvailable(playBuf) : 0u);
     Serial.printf("Wi-Fi: %s; IP: %s; backend: %s; mic: %s; motion: %s\n",
                   WiFi.status() == WL_CONNECTED ? "connected" : "waiting",
                   WiFi.localIP().toString().c_str(), backendReady ? "ready" : "waiting",

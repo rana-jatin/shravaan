@@ -132,6 +132,10 @@ eleven speakable languages is **`hi-IN` and `en-IN`**
 languages have no second ASR at any stage
 ([00 §7.1b](../00-provider-research.md#71b-fail-over-to-the-other-provider-survives-for-exactly-one-language)).
 
+> **Amended 2026-12-01:** Nova-3 now lists all eleven, and [ADR 0020](0020-nova-3-asr-standby.md)
+> wires it as the standby's ear for the nine Flux cannot hear, opt-in per language
+> (`ASR_FAILOVER_LANGUAGES`). The "Nova-3 as the standby" item under *Open* below is that.
+
 But that is not why it ships disabled. Sarvam is India-resident by design
 ([overview](https://docs.sarvam.ai/conversations/overview.md)); Deepgram publishes EU and AU
 endpoints and **no India region**

@@ -28,6 +28,7 @@ import type { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts"
 import { randomUUID } from "node:crypto";
 import type { MotionHandler, TelemetryHandler } from "@sp-i/ai/capabilities/types.ts";
 import type { Credentials, DeviceAuth } from "../composition/device-auth.ts";
+import { createPcmMediaRelay, type PcmMediaRelay, type SpawnFfmpeg } from "./pcm-media-relay.ts";
 
 /** What a transport must offer for a device on it. */
 export type DeviceConnection = {
@@ -79,6 +80,12 @@ export type DeviceGatewayDeps = {
   motion?: readonly MotionHandler[];
   /** A new id per connection, for motion handlers. A test pins it. */
   connectionId?: () => string;
+  /**
+   * Decode radio for a device whose hello says `media: "pcm"`. Absent, such a
+   * device is treated like any other and fetches the URLs itself (which the
+   * ESP32 cannot). See ./pcm-media-relay.ts.
+   */
+  pcmRelay?: { ffmpegPath: string; spawnFfmpeg?: SpawnFfmpeg };
 };
 
 export type DeviceGateway = {
@@ -112,6 +119,7 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
       // network hop now, and a second hello sent while the first is being
       // checked must not open a second session.
       let helloSeen = false;
+      let relay: PcmMediaRelay | null = null;
 
       // Everything below this used to run synchronously inside the message
       // handler. It still runs once per connection; it just waits for the
@@ -140,6 +148,19 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
           });
         }
 
+        if (hello.media === "pcm" && deps.pcmRelay) {
+          relay = createPcmMediaRelay({
+            log,
+            ffmpegPath: deps.pcmRelay.ffmpegPath,
+            ...(deps.pcmRelay.spawnFfmpeg ? { spawnFfmpeg: deps.pcmRelay.spawnFfmpeg } : {}),
+            sendAudio: (pcm) => conn.sendAudio(pcm),
+            sendControl: (msg) => conn.sendControl(msg),
+            onEnded: () => session?.mediaEnded(),
+          });
+        } else if (hello.media === "pcm") {
+          log("warn", "device wants relayed media and this server has none configured");
+        }
+
         const opened = new Session({
           // Config, stores, tools, the provider seams, and the capabilities'
           // contributions: the alerter and `fetchContext`, each absent when the
@@ -166,7 +187,12 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
           voiceId: hello.voice_id ?? null,
           device: {
             sendAudio: (pcm) => conn.sendAudio(pcm),
-            sendControl: (msg) => conn.sendControl(msg),
+            sendControl: (msg) => {
+              conn.sendControl(msg);
+              // After the frame, so the device sees `play_media` before the
+              // audio that follows it and `stop_media` before `clear_audio`.
+              relay?.handle(msg);
+            },
             close: () => conn.close(),
           },
         });
@@ -278,6 +304,7 @@ export function createDeviceGateway(deps: DeviceGatewayDeps): DeviceGateway {
           // already tearing down its sockets. The registry prunes closed
           // sessions on read as well: a session can end without the
           // connection doing so.
+          relay?.close();
           if (session) sessions.remove(session.sid);
           session?.close("device_disconnected");
         },

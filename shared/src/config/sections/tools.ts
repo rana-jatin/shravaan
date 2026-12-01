@@ -161,6 +161,12 @@ export function toolsSection({
        * comfort setting again rather than the thing keeping the product usable.
        */
       volume: num("MUSIC_VOLUME", 70),
+      /**
+       * The ffmpeg that turns a radio stream into 24 kHz PCM for a device that
+       * cannot decode one itself (hello `media: "pcm"`, the ESP32). Only run
+       * for such a device, so a server with none of them never needs it.
+       */
+      ffmpegPath: opt("MUSIC_FFMPEG_PATH", "ffmpeg"),
       radioApi: opt("MUSIC_RADIO_API", "https://de1.api.radio-browser.info"),
       /**
        * How often to refill the station list. Never inside a turn — a refresh of

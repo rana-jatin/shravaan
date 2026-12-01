@@ -1,9 +1,10 @@
 /**
  * Sarvam Bulbul TTS client — streaming WebSocket.
  *
- * Bulbul is the ONLY voice in this system. There is no failover for any
- * language — see docs/adr/0005-tts-provider-split.md. Treat every failure here
- * as user-visible.
+ * Bulbul is the voice of this system. When it is gone, a session ends, unless
+ * TTS_FAILOVER_ENABLED names a Deepgram standby for its language
+ * (docs/adr/0019-deepgram-tts-standby.md) — and even then the person hears
+ * somebody else. Treat every failure here as user-visible.
  *
  * TWO NON-OBVIOUS PROTOCOL FACTS, both documented by Sarvam and both load-bearing:
  *   1. The socket auto-closes after ~1 minute idle. A companion pauses far longer

@@ -226,7 +226,7 @@ flowchart LR
 | Voice turn | not set (provider default) | not set | yes | OpenAI-style function calling | none |
 | Distiller | **0.2** (`distiller.ts:93`) | not set | yes (collected) | none | JSON requested in the prompt, parsed defensively (`distiller.ts:112-125`). No `response_format`/JSON schema: **NOT IN CODE** |
 | Typed chat | not set | **800** (`chat.ts:174`) | yes | **none** | plain text, `plainText()` |
-| Photo chat | not set | 800 | yes (deltas held back) | none | split at the `[[PRINTED TEXT]]` marker (`chat-photo.ts:20`) |
+| Photo chat | not set | 450 (read) + 800 (reply) | yes (after the read) | none | two hops: JSON record (`chat-photo.ts`), reply from it |
 
 - **Sarvam quirks the code handles:**
   - tool-call arguments arrive in fragments and are put back together (`sarvam-llm.ts:102-105`)

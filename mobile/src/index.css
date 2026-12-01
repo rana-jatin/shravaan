@@ -15,18 +15,35 @@ body,
   margin: 0;
 }
 
+/* 100%, never a px value: the browser's own text-size setting is what 1rem
+   means, and every type token is in rem (theme.ts). */
+html {
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
+  /* Rounded where the platform has one (SF Rounded on Apple devices), which
+     is most of the warmth a system font can offer without a download; the
+     plain system face everywhere else. Noto Sans last for Indic scripts on
+     the language buttons. No web font: one less request before the first
+     word, and nothing fetched from a third party. */
   font-family:
+    ui-rounded,
+    "SF Pro Rounded",
     system-ui,
     -apple-system,
+    "Segoe UI Variable Text",
     "Segoe UI",
     Roboto,
+    "Noto Sans",
     sans-serif;
   /* The light theme's own background and text, so the first frame before React
      mounts is already the calm palette rather than a flash of navy.
      ThemeProvider takes over from here. */
-  background: #f6f4ef;
-  color: #24302d;
+  background: #f8f7f2;
+  color: #273532;
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
@@ -45,10 +62,11 @@ textarea::placeholder {
   opacity: 1;
 }
 
-/* A keyboard user's focus, in the accent. Pointer taps do not draw it. */
+/* A keyboard user's focus, in the accent. Pointer taps do not draw it. 3px,
+   because a 2px ring on a rounded 52px button is easy to lose. */
 :focus-visible {
-  outline: 2px solid var(--sh-accent, #2f7a6f);
-  outline-offset: 2px;
+  outline: 3px solid var(--sh-accent, #286b66);
+  outline-offset: 3px;
 }
 
 /* The composer draws its own focus on the pill around the input. */
@@ -217,6 +235,143 @@ textarea::placeholder {
   }
   to {
     opacity: 1;
+  }
+}
+
+/*
+ * The 2026 redesign's motion: the companion, the voice orb, the chat bubbles,
+ * the tabs and the toasts. Same rule as everything above: each sits beside
+ * words that already say what it shows, so the block below can switch them off.
+ * The looping ones are slow (2.4s and up) and only run while their screen is
+ * open, and a hidden tab's animations are paused by the browser.
+ */
+
+/* The companion and the orb, at rest: a slow float. */
+@keyframes sh-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+/* The companion blinking, once every few seconds. */
+@keyframes sh-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+/* The orb breathing while it waits. */
+@keyframes sh-orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+/* Listening: a ring leaving the orb and fading. Three, offset. */
+@keyframes sh-ring {
+  from {
+    opacity: 0.5;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+/* Speaking: one bar of the waveform. */
+@keyframes sh-wave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* Working: particles going round. */
+@keyframes sh-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The hero's heart: two soft beats and a long rest. Slower than any pulse. */
+@keyframes sh-heartbeat {
+  0%,
+  40%,
+  100% {
+    transform: scale(1);
+  }
+  10% {
+    transform: scale(1.07);
+  }
+  20% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.04);
+  }
+}
+
+/* A cloud drifting, on the sleep card. */
+@keyframes sh-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(4px, -2px, 0);
+  }
+}
+
+/* A message arriving. Short: the words must be readable at once. */
+@keyframes sh-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* A tab opening. */
+@keyframes sh-tab-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* A toast, arriving from below the content it sits over. */
+@keyframes sh-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 

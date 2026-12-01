@@ -27,6 +27,12 @@ export type AudioOut = {
   /** Barge-in: drop whatever is queued or playing. */
   flush(): void;
   close(): void;
+  /**
+   * How long until everything written so far has been heard. Optional: a
+   * player without it is taken to have finished a moment after each write,
+   * which is what `DeviceSocket#speaking` falls back to.
+   */
+  remainingMs?(): number;
 };
 
 /** Where the person's voice comes from, in DEVICE_FRAME_MS frames. */

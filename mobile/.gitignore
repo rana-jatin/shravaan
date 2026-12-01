@@ -1,2 +1,5 @@
 .env.local
 dist/
+# Google's face detector and its WASM runtime, put here by scripts/vendor-face-model.mjs
+public/models/
+public/mediapipe/

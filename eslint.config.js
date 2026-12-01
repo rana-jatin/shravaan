@@ -26,7 +26,16 @@ export default tseslint.config(
     // that reach the server had no lint at all (docs/09 F11). They get the
     // same type-checked rules as everything else now, plus the hooks rules
     // below.
-    ignores: ["node_modules/", "**/dist/", "assets/", "*.config.js", "SisFall_model/", ".venv/"],
+    ignores: [
+      "node_modules/",
+      "**/dist/",
+      "mobile/public/mediapipe/",
+      "mobile/scripts/*.mjs",
+      "assets/",
+      "*.config.js",
+      "SisFall_model/",
+      ".venv/",
+    ],
   },
 
   eslint.configs.recommended,

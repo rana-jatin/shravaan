@@ -39,8 +39,12 @@ export const visuallyHidden: CSSProperties = {
   border: 0,
 };
 
-/** The floor for anything you can tap. */
-export const TOUCH_MIN = 44;
+/**
+ * The floor for anything you can tap: 52px, inside the brief's 48–56. A tremor,
+ * a thick fingertip or a phone held at arm's length all miss a 44px target more
+ * often than the guidelines that chose 44 assumed.
+ */
+export const TOUCH_MIN = 52;
 
 /**
  * The four surfaces a card can sit on. `raised` is the step above an ordinary
@@ -49,13 +53,76 @@ export const TOUCH_MIN = 44;
  * for "different from your usual", and it is the only tinted surface on the
  * screen.
  */
-export type CardTone = "default" | "raised" | "sunken" | "notice";
+export type CardTone = "default" | "raised" | "sunken" | "notice" | "hero";
+
+/**
+ * The three soft tints a card or a badge can wear, and the plain accent. One per
+ * KIND of thing (mint: the companion and the heart; peach: movement; lavender:
+ * night), never per reading.
+ */
+export type Tint = "mint" | "peach" | "lavender" | "accent" | "neutral";
+
+export function useTint(tint: Tint): { fill: string; ink: string } {
+  const { colors } = useTheme();
+  switch (tint) {
+    case "mint":
+      return { fill: colors.mint, ink: colors.mintInk };
+    case "peach":
+      return { fill: colors.peach, ink: colors.peachInk };
+    case "lavender":
+      return { fill: colors.lavender, ink: colors.lavenderInk };
+    case "accent":
+      return { fill: colors.accentSoft, ink: colors.accent };
+    case "neutral":
+      return { fill: colors.cardSunken, ink: colors.textMuted };
+  }
+}
+
+/**
+ * An icon on a soft tinted tile. Decorative: whatever it sits beside says the
+ * same thing in words, so it is hidden from a screen reader.
+ */
+export function IconBadge({
+  children,
+  tint = "mint",
+  size = 44,
+}: {
+  children: ReactNode;
+  tint?: Tint;
+  size?: number;
+}) {
+  const { fill, ink } = useTint(tint);
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        flex: "0 0 auto",
+        borderRadius: Math.round(size * 0.34),
+        background: fill,
+        color: ink,
+        display: "grid",
+        placeItems: "center",
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 type Surface = { background: string; border: string; shadow: string | undefined };
 
 function useSurface(tone: CardTone, pressed: boolean): Surface {
-  const { colors, cardShadow, raisedShadow } = useTheme();
+  const { colors, cardShadow, raisedShadow, gradients } = useTheme();
   return useMemo(() => {
+    if (tone === "hero") {
+      return {
+        background: pressed ? colors.cardPressed : gradients.hero,
+        border: colors.border,
+        shadow: raisedShadow,
+      };
+    }
     if (tone === "notice") {
       return {
         background: pressed ? colors.cardPressed : colors.noticeSoft,
@@ -82,7 +149,7 @@ function useSurface(tone: CardTone, pressed: boolean): Surface {
       border: colors.border,
       shadow: cardShadow,
     };
-  }, [tone, pressed, colors, cardShadow, raisedShadow]);
+  }, [tone, pressed, colors, cardShadow, raisedShadow, gradients]);
 }
 
 /**
@@ -140,7 +207,7 @@ export function Card({
         background: surface.background,
         border: `1px solid ${surface.border}`,
         borderRadius: radius.lg,
-        padding: space.x2,
+        padding: space.x2 + space.half,
         boxShadow: surface.shadow,
         ...style,
       }}
@@ -205,7 +272,7 @@ export function PressableCard({
         background: surface.background,
         border: `1px solid ${surface.border}`,
         borderRadius: radius.lg,
-        padding: space.x2,
+        padding: space.x2 + space.half,
         boxShadow: surface.shadow,
         minHeight: TOUCH_MIN,
         cursor: disabled ? "default" : "pointer",
@@ -238,7 +305,18 @@ export function PressableCard({
  * `right` is for the one piece of status that belongs beside a heading rather
  * than inside the group — "Live", above the vitals.
  */
-export function SectionLabel({ children, right }: { children: ReactNode; right?: ReactNode }) {
+export function SectionLabel({
+  children,
+  right,
+  icon,
+  tint = "mint",
+}: {
+  children: ReactNode;
+  right?: ReactNode;
+  /** A small icon on a tinted tile before the heading. Decorative. */
+  icon?: ReactNode;
+  tint?: Tint;
+}) {
   const { colors } = useTheme();
   return (
     <div
@@ -248,10 +326,17 @@ export function SectionLabel({ children, right }: { children: ReactNode; right?:
         justifyContent: "space-between",
         gap: space.x1,
         marginBottom: space.x1_5,
-        minHeight: 22,
+        minHeight: 32,
       }}
     >
-      <h2 style={{ ...typography.section, margin: 0, color: colors.text }}>{children}</h2>
+      <div style={{ display: "flex", alignItems: "center", gap: space.x1_5, minWidth: 0 }}>
+        {icon !== undefined && (
+          <IconBadge tint={tint} size={36}>
+            {icon}
+          </IconBadge>
+        )}
+        <h2 style={{ ...typography.section, margin: 0, color: colors.text }}>{children}</h2>
+      </div>
       {right}
     </div>
   );
@@ -303,6 +388,9 @@ export function ValueUnit({
  * being that tall, the padding is a function of `onPress` rather than a prop
  * somebody remembers to pass.
  */
+/** A chip's drawn height. Its tap target, when it has one, is TOUCH_MIN around it. */
+const CHIP_HEIGHT = 32;
+
 export function Chip({
   children,
   leading,
@@ -358,8 +446,8 @@ export function Chip({
     background: fill,
     border: `1px solid ${tone === "muted" ? colors.border : ink}`,
     borderRadius: radius.pill,
-    padding: `0 ${space.x1}px`,
-    height: 26,
+    padding: `0 ${space.x1_5}px`,
+    minHeight: CHIP_HEIGHT,
   };
 
   if (onPress === undefined) {
@@ -369,8 +457,8 @@ export function Chip({
   return (
     <>
       {/*
-        The pill is 26px tall and a 44px pill would push the header out of shape,
-        so the button is a transparent 44px box and the pill is drawn inside it.
+        The pill is 32px tall and a 52px pill would push the header out of shape,
+        so the button is a transparent 52px box and the pill is drawn inside it.
         The negative margin pulls the surrounding layout back to the pill's own
         height. Touch target ≥44 (§33), visible chrome unchanged.
       */}
@@ -385,7 +473,7 @@ export function Chip({
           display: "inline-flex",
           alignItems: "center",
           minHeight: TOUCH_MIN,
-          margin: `${-(TOUCH_MIN - 26) / 2}px 0`,
+          margin: `${-(TOUCH_MIN - CHIP_HEIGHT) / 2}px 0`,
           padding: 0,
           background: "transparent",
           border: "none",
@@ -497,8 +585,8 @@ export function StatusDot({ colour, pulse = false }: { colour: string; pulse?: b
     <span
       aria-hidden="true"
       style={{
-        width: 7,
-        height: 7,
+        width: 9,
+        height: 9,
         borderRadius: radius.pill,
         background: colour,
         flex: "0 0 auto",
@@ -569,6 +657,9 @@ export function Button({
   label,
   hint,
   variant = "quiet",
+  size = "md",
+  icon,
+  fullWidth = false,
   disabled = false,
   loading = false,
   loadingLabel = "Working…",
@@ -577,25 +668,36 @@ export function Button({
   onPress: () => void;
   label?: string;
   hint?: string;
-  variant?: "quiet" | "accent";
+  /**
+   * `accent` is the primary action, on the brand gradient: one per view. `soft`
+   * is a mint secondary that still reads as a button; `quiet` is bordered.
+   */
+  variant?: "quiet" | "accent" | "soft";
+  /** `lg` is 60px and heading type: for the one thing a screen is for. */
+  size?: "md" | "lg";
+  icon?: ReactNode;
+  fullWidth?: boolean;
   disabled?: boolean;
   loading?: boolean;
   /** What the button says while it is busy. Shown, not just announced. */
   loadingLabel?: string;
 }) {
-  const { colors } = useTheme();
+  const { colors, gradients } = useTheme();
   const hintId = useId();
   const { pressed, handlers } = usePressState();
-  const accent = variant === "accent";
   const inert = disabled || loading;
+  const down = pressed && !inert;
 
-  const background = accent
-    ? pressed && !inert
-      ? colors.accentSoft
-      : colors.accent
-    : pressed && !inert
-      ? colors.cardPressed
-      : "transparent";
+  const background =
+    variant === "accent"
+      ? gradients.primary
+      : variant === "soft"
+        ? colors.accentSoft
+        : down
+          ? colors.cardPressed
+          : colors.card;
+  const ink =
+    variant === "accent" ? colors.accentInk : variant === "soft" ? colors.accent : colors.text;
 
   return (
     <>
@@ -608,23 +710,33 @@ export function Button({
         aria-busy={loading || undefined}
         {...handlers}
         style={{
-          ...typography.label,
+          ...(size === "lg" ? typography.heading : typography.label),
           display: "inline-flex",
           alignItems: "center",
           justifyContent: "center",
-          gap: space.half + 2,
-          minHeight: TOUCH_MIN,
-          padding: `0 ${space.x2}px`,
+          gap: space.x1,
+          width: fullWidth ? "100%" : undefined,
+          minHeight: size === "lg" ? 60 : TOUCH_MIN,
+          padding: `0 ${size === "lg" ? space.x3 : space.x2 + space.half}px`,
           borderRadius: radius.pill,
-          border: `1px solid ${accent ? colors.accent : colors.borderStrong}`,
+          border: variant === "quiet" ? `1.5px solid ${colors.borderStrong}` : "none",
           background,
-          color: accent ? colors.accentInk : colors.text,
+          color: ink,
           cursor: inert ? "default" : "pointer",
           opacity: disabled ? 0.45 : 1,
           whiteSpace: "nowrap",
-          transition: `background-color ${motion.fast}ms ${motion.standard}, opacity ${motion.fast}ms linear`,
+          // A button may give under the thumb; a card holding a reading may not
+          // (see PressableCard). 2% is felt rather than watched.
+          transform: down ? "scale(0.98)" : undefined,
+          filter: down && variant !== "quiet" ? "brightness(0.94)" : undefined,
+          transition: `background-color ${motion.fast}ms ${motion.standard}, transform ${motion.fast}ms ${motion.standard}, filter ${motion.fast}ms linear, opacity ${motion.fast}ms linear`,
         }}
       >
+        {icon !== undefined && !loading && (
+          <span aria-hidden="true" style={{ display: "inline-grid", placeItems: "center" }}>
+            {icon}
+          </span>
+        )}
         {loading ? loadingLabel : children}
       </button>
       {hint !== undefined && (

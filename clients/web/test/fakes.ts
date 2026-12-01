@@ -89,6 +89,11 @@ export class FakePlayer implements AudioOut {
   flushes = 0;
   closed = false;
   sampleRate = 24000;
+  /** What `remainingMs` answers: set by a test to stand for queued audio. */
+  remaining = 0;
+  remainingMs(): number {
+    return this.remaining;
+  }
   write(pcm: ArrayBuffer): void {
     this.written.push(pcm);
   }

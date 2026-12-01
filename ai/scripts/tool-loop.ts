@@ -14,7 +14,7 @@
  * round, and a failed call fed back as `{error: code}`.
  */
 
-import type { ChatMessage, SarvamLlm } from "../src/providers/sarvam-llm.ts";
+import type { ChatMessage, LlmClient } from "../src/providers/llm-client.ts";
 import { MAX_TOOL_ROUNDS } from "../src/orchestrator/session-deps.ts";
 import type { ToolExecutor } from "../src/tools/executor.ts";
 import type { ToolRegistry } from "../src/tools/registry.ts";
@@ -72,6 +72,7 @@ export function stubHost(games: GameController, print = console.log): SessionToo
     recentMood: async () => null,
     timezone: () => "Asia/Kolkata",
     playMedia: (req) => print(`   [host] play ${req.source}: ${req.title}`),
+    recentMedia: () => [],
     stopMedia: (reason) => print(`   [host] stop media (${reason})`),
     games: () => games,
   };
@@ -84,7 +85,7 @@ export function stubHost(games: GameController, print = console.log): SessionToo
  * conversation, which is how a follow-up question is tested.
  */
 export async function runTurn(opts: {
-  llm: SarvamLlm;
+  llm: LlmClient;
   registry: ToolRegistry;
   executor: ToolExecutor;
   messages: ChatMessage[];

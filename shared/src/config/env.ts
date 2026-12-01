@@ -61,6 +61,53 @@ export function loadConfig() {
     );
   }
 
+  // Who serves first. A typo here must not quietly mean Sarvam, and Deepgram
+  // first with no key would fail every session's first word.
+  for (const name of ["ASR_PRIMARY", "TTS_PRIMARY"]) {
+    const raw = opt(name, "sarvam").trim().toLowerCase();
+    if (raw !== "sarvam" && raw !== "deepgram") {
+      throw new Error(`${name} must be "sarvam" or "deepgram". Got "${raw}".`);
+    }
+    if (raw === "deepgram" && !process.env["DEEPGRAM_API_KEY"]?.trim()) {
+      throw new Error(
+        `${name}=deepgram requires DEEPGRAM_API_KEY — Deepgram would serve every session first.`,
+      );
+    }
+  }
+
+  // Who thinks. Same rules as the ASR and TTS primaries above: a typo must not
+  // quietly mean Sarvam, and a provider with no key would fail every first turn.
+  {
+    const raw = opt("LLM_PRIMARY", "sarvam").trim().toLowerCase();
+    if (raw !== "sarvam" && raw !== "deepgram" && raw !== "openai") {
+      throw new Error(`LLM_PRIMARY must be "sarvam", "deepgram" or "openai". Got "${raw}".`);
+    }
+    if (raw === "openai") {
+      for (const name of ["OPENAI_COMPAT_BASE", "OPENAI_COMPAT_API_KEY", "OPENAI_COMPAT_MODEL"]) {
+        if (!process.env[name]?.trim()) {
+          throw new Error(`LLM_PRIMARY=openai requires ${name}.`);
+        }
+      }
+      const auth = opt("OPENAI_COMPAT_AUTH", "bearer").trim().toLowerCase();
+      if (auth !== "bearer" && auth !== "api-key") {
+        throw new Error(`OPENAI_COMPAT_AUTH must be "bearer" or "api-key". Got "${auth}".`);
+      }
+    }
+    if (raw === "deepgram" && !process.env["DEEPGRAM_API_KEY"]?.trim()) {
+      throw new Error("LLM_PRIMARY=deepgram requires DEEPGRAM_API_KEY.");
+    }
+  }
+
+  // The same rule, for the TTS standby: switched on with no key, the first
+  // Bulbul outage would find no second voice and close every session anyway,
+  // which is the one moment the flag exists for.
+  if (opt("TTS_FAILOVER_ENABLED", "false") === "true" && !process.env["DEEPGRAM_API_KEY"]?.trim()) {
+    throw new Error(
+      "TTS_FAILOVER_ENABLED=true requires DEEPGRAM_API_KEY — the standby voice is " +
+        "Deepgram's. See docs/adr/0019-deepgram-tts-standby.md.",
+    );
+  }
+
   // The same rule, for the health snapshot: switched on with nowhere to fetch
   // it from would boot a deployment that believes the model can see readings
   // and renders nothing, turn after turn, with no line saying why.

@@ -257,6 +257,12 @@ If Aura-2 ever ships Hindi, the accepted single point of failure in
 it is worth a quarterly check of the changelog, since it would change a decision we have
 consciously accepted risk on.
 
+**Answered 2026-12-01: yes, on Flux TTS rather than Aura-2.** `/v2/speak` lists Hindi, and
+Bengali, Tamil, Telugu, Gujarati, Kannada and Marathi in Early Access; not Malayalam, Punjabi
+or Odia. The protocol checks out against a live key (`npm run verify:tts`); how it sounds has
+not been judged by anyone who speaks the languages. See the amendment at the top of
+[ADR 0005](adr/0005-tts-provider-split.md).
+
 ### Q14. Does Deepgram have an India region on any roadmap?
 
 Regional endpoints exist for EU (`api.eu.deepgram.com`) and Australia
@@ -268,6 +274,15 @@ hard requirement, the **Hindi ASR standby** is now the only part of the stack th
 leave the country — and since it only engages during a Sarvam outage, dropping it entirely
 would make the system fully India-resident at the cost of Hindi's one redundant stage. Worth
 knowing before that becomes a compliance conversation rather than a technical one.
+
+**There is one now, 2026-12-01: `api.in.deepgram.com`.** Deepgram's TTS docs list it, and two
+live runs used it. `DEEPGRAM_WS_BASE=wss://api.in.deepgram.com npm run verify:asr -- --hi`
+passed all three probes, so the ASR standby below moves to it by configuration alone, with no
+code change. `npm run verify:tts` spoke Hindi, Tamil and English from it, with first audio in
+~150 ms against ~430 ms from the global host. **What a socket cannot show is where the audio
+and text are processed and kept**: that is for Deepgram's data-processing terms, and it is
+the question to put to them before any of the paragraphs below is reconsidered. Until it is
+answered they stand as written.
 
 **Escalated by slice 8, and now a live product question rather than a planning note.** The
 failover is built and works. It is shipped **disabled by default**

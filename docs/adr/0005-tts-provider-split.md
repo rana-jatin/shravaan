@@ -4,6 +4,26 @@
 **Supersedes the earlier framing of this decision** as a Sarvam-Indic / Deepgram-non-Indic
 split. With scope fixed to Hindi, Hinglish and Indian languages, there is no split left.
 
+> **Amended 2026-12-01: finding 1 below is no longer true.** The watch item at the foot of
+> this ADR fired. Flux TTS (`/v2/speak`) now lists Hindi, and Bengali, Tamil, Telugu,
+> Gujarati, Kannada and Marathi in Early Access
+> ([voices](https://developers.deepgram.com/docs/flux-tts/voices)): with English, **eight of
+> our eleven**. Malayalam, Punjabi and Odia are not listed. It also lists **Urdu**, the loss
+> this ADR names first.
+>
+> Checked against a live key with `npm run verify:tts` (`ai/scripts/verify-tts.ts`) for `hi`,
+> `ta` and `en`: the socket speaks linear16 at our 24 kHz, `Interrupt` stops a reply with no
+> audio after it, `Configure` changes speed mid-stream, and **`api.in.deepgram.com` serves
+> the same voices**, with first audio in ~150 ms against ~430 ms from the global host. Whether
+> that endpoint keeps the text in India is a contract question the socket cannot answer.
+>
+> Not yet known: whether the voices are good enough. The six Early Access languages have no
+> number normalisation, and nobody who speaks them has listened (`npm run verify:tts --
+> --render` writes the set). **The decision below stands until that review and an ADR that
+> replaces it.** What changed is that "no TTS failover exists" is now a choice, not a fact
+> about the market. [ADR 0019](0019-deepgram-tts-standby.md) builds the standby, off by
+> default and Hindi and English only when on.
+
 ## Context
 
 The originally proposed architecture said "Sarvam is the default path for everything;
@@ -143,3 +163,4 @@ target.
   Punjabi August 2026 ([changelog](https://developers.deepgram.com/changelog)) — while Indic
   *TTS* has not moved. Do not extrapolate. But Aura-2 shipping Hindi would convert an accepted
   risk into a solved problem ([Q13](../05-open-questions.md#q13-will-deepgram-add-indic-tts)).
+  **Fired, on Flux rather than Aura-2: see the amendment at the top.**

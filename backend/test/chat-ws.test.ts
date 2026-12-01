@@ -20,6 +20,7 @@ import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import { MemorySessionStore } from "@sp-i/ai/store/memory-store.ts";
 import { InMemoryRecentExchanges } from "@sp-i/ai/store/recent-exchanges.ts";
 import { buildChatHandler, MAX_BODY_BYTES, type ChatLlm } from "../src/composition/chat.ts";
+import { VISION_EXTRACTOR_SYSTEM_PROMPT } from "../src/composition/chat-photo.ts";
 import { trustedDeviceAuth } from "../src/composition/device-auth.ts";
 import { createRouter, originAllowed, type CorsPolicy } from "../src/transport/http.ts";
 import { routeUpgrades } from "../src/transport/upgrade.ts";
@@ -43,14 +44,26 @@ const GROQ = { GROQ_ENABLED: "true", GROQ_API_KEY: "test-key-never-used" };
 /** Streams its reply in pieces, or waits to be abandoned. */
 class StreamingLlm implements ChatLlm {
   chunks = ["It is ", "**Monday**", "."];
+  /** What the vision model answers a photo's reading with: the record, in one piece. */
+  extraction = JSON.stringify({
+    category: "medicine_or_health",
+    visual_notes: "A white carton of tablets.",
+    printed_text: "GLUCONORM-500",
+    safety_flags: [],
+    needs_closer_photo: false,
+  });
   hang = false;
   aborted = false;
   calls = 0;
   async *stream(
-    _messages: GroqMessage[],
+    messages: GroqMessage[],
     opts: GroqStreamOptions = {},
   ): AsyncGenerator<StreamChunk> {
     this.calls++;
+    if (messages[0]?.content === VISION_EXTRACTOR_SYSTEM_PROMPT) {
+      yield { type: "text", text: this.extraction };
+      return;
+    }
     if (this.hang) {
       const signal = opts.signal;
       await new Promise<void>((_, reject) => {
@@ -194,19 +207,27 @@ describe("chat over a WebSocket", () => {
     assert.deepEqual(overSocket, posted.body);
   });
 
-  it("streams nothing for a photo, whose hidden part comes last", async () => {
+  it("streams a photo's reply once it has been read, and never the reading", async () => {
     const h = await harness();
-    h.llm.chunks = ["A carton of tablets.", "\n[[PRINTED TEXT]]\nGLUCONORM-500"];
+    h.llm.chunks = ["A carton ", "of tablets."];
     const frames = await h.ask({
       type: "chat",
       id: "m-3",
       image: "data:image/png;base64,iVBORw0KGgo=",
     });
-    assert.equal(frames.length, 1, JSON.stringify(frames));
-    const done = frames[0];
+    assert.deepEqual(
+      frames.slice(0, -1),
+      [
+        { type: "delta", id: "m-3", text: "A carton " },
+        { type: "delta", id: "m-3", text: "of tablets." },
+      ],
+      "the record is never shown, in pieces or whole",
+    );
+    const done = frames.at(-1);
     assert.ok(done?.type === "done");
     assert.equal(done.reply, "A carton of tablets.");
     assert.equal(typeof done.speak, "string");
+    assert.equal(h.llm.calls, 2, "one call to read it, one to answer");
   });
 
   it("refuses what the POST refuses, with the same sentence, as a code", async () => {

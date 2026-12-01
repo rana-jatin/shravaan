@@ -12,6 +12,17 @@ import { HeroSnapshot } from "../components/HeroSnapshot";
 import { PullToRefresh } from "../components/PullToRefresh";
 import { Reveal } from "../components/motion";
 import { SectionLabel } from "../components/primitives";
+import {
+  InfoIcon,
+  MoonIcon,
+  MotionIcon,
+  ShieldIcon,
+  StepsIcon,
+  TrendIcon,
+} from "../components/icons";
+import { NightArt, WalkArt } from "../components/illustrations";
+import { SampleDataNotice } from "../components/SampleDataNotice";
+import { useDisplayName } from "../profile";
 import { SensorSkeleton } from "../components/SensorSkeleton";
 import { SleepCard } from "../components/SleepCard";
 import { TrendGrid } from "../components/TrendCard";
@@ -68,14 +79,6 @@ import { FallMomentScreen } from "./FallMomentScreen";
  * mode, and it is last because it explains the detector rather than reporting
  * on anybody.
  */
-
-/**
- * Whose dashboard this is. A real deployment reads the name from the preferences
- * the person chose, which live in Postgres on the care service and arrive on
- * `JsonContext.preferences` — the same "call me Amma" that survives a restart.
- * Hardcoded here because this tab has no session yet.
- */
-const PERSON = "Jatin";
 
 /** How far the dashboard scrolls before the header contracts. */
 const COMPACT_AFTER = 24;
@@ -137,6 +140,9 @@ function Overview({
   scrollTop: React.MutableRefObject<number>;
 }) {
   const { colors } = useTheme();
+  // Whose dashboard this is: the name the person gave in Settings, or the
+  // build's, or none (profile.ts). It used to be a hard-coded "Jatin".
+  const name = useDisplayName();
   // Ticks on its own so "last synced 18 min ago" keeps ageing while the feed is
   // silent — which is exactly the state where nothing else would re-render.
   const clock = useNow();
@@ -199,7 +205,8 @@ function Overview({
       }}
     >
       <HealthHeader
-        name={PERSON}
+        name={name}
+        scripted={feed.scripted}
         status={feed.status}
         lastSyncedAt={feed.lastSyncedAt}
         now={now}
@@ -214,12 +221,13 @@ function Overview({
         // of a sync is for. The first read is reported by the skeletons.
         syncing={feed.refreshing}
         onOpenDevice={() => setDeviceOpen(true)}
-        // The ⋮ menu forces the mock's states by hand. A phone's or a real
-        // device's state is whatever it reports, so neither has a menu.
+        onSync={() => void feed.refresh()}
+        // The settings menu forces the mock's states by hand as well. A
+        // phone's or a real device's state is whatever it reports, so for
+        // those the menu has only the real settings.
         actions={
           feed.scripted
             ? {
-                onSync: () => void feed.refresh(),
                 onSetStatus: (status) => feed.setScenario({ status }),
                 onToggleTemperature: () =>
                   feed.setScenario({ temperature: !feed.availability.temperature }),
@@ -245,6 +253,15 @@ function Overview({
             margin: "0 auto",
           }}
         >
+          {/* Before anything else, every time: these readings are made up.
+              The mock is the default build, and nothing else on the screen
+              would tell a viewer its numbers were not somebody's. */}
+          {feed.scripted && !feed.loading && (
+            <Reveal index={0}>
+              <SampleDataNotice />
+            </Reveal>
+          )}
+
           {feed.loading ? (
             <SensorSkeleton />
           ) : feed.source === "phone" ? (
@@ -261,7 +278,13 @@ function Overview({
               </Reveal>
               {feed.status !== "no-device" && (
                 <Reveal index={1} as="section" aria-label="Activity">
-                  <SectionLabel>Activity</SectionLabel>
+                  <SectionLabel
+                    icon={<StepsIcon size={20} />}
+                    tint="peach"
+                    right={<WalkArt size={48} />}
+                  >
+                    Activity
+                  </SectionLabel>
                   <ActivityCard day={activity} available onOpen={() => onOpen("activity")} />
                 </Reveal>
               )}
@@ -342,7 +365,13 @@ function Overview({
               </Reveal>
 
               <Reveal index={4} as="section" aria-label="Activity">
-                <SectionLabel>Activity</SectionLabel>
+                <SectionLabel
+                  icon={<StepsIcon size={20} />}
+                  tint="peach"
+                  right={<WalkArt size={48} />}
+                >
+                  Activity
+                </SectionLabel>
                 <ActivityCard
                   day={activity}
                   available={paired && feed.availability.steps}
@@ -352,13 +381,21 @@ function Overview({
               </Reveal>
 
               <Reveal index={5} as="section" aria-label="Sleep">
-                <SectionLabel>Sleep</SectionLabel>
+                <SectionLabel
+                  icon={<MoonIcon size={20} />}
+                  tint="lavender"
+                  right={<NightArt size={48} />}
+                >
+                  Sleep
+                </SectionLabel>
                 <SleepCard night={night} onOpen={() => onOpen("sleep")} />
               </Reveal>
 
               {feed.fall != null && (
                 <Reveal index={5} as="section" aria-label="Fall detection">
-                  <SectionLabel>Fall detection</SectionLabel>
+                  <SectionLabel icon={<ShieldIcon size={20} />} tint="mint">
+                    Fall detection
+                  </SectionLabel>
                   <FallCard
                     fall={feed.fall}
                     now={now}
@@ -371,7 +408,9 @@ function Overview({
 
               {feed.motion != null && (
                 <Reveal index={5} as="section" aria-label="Motion">
-                  <SectionLabel>Motion</SectionLabel>
+                  <SectionLabel icon={<MotionIcon size={20} />} tint="neutral">
+                    Motion
+                  </SectionLabel>
                   <MotionCard motion={feed.motion} now={now} />
                 </Reveal>
               )}
@@ -382,7 +421,9 @@ function Overview({
                   feed that keeps no week (the device's) has none to show. */}
               {trends.length > 0 && (
                 <Reveal index={6} as="section" aria-label="Trends">
-                  <SectionLabel>This week</SectionLabel>
+                  <SectionLabel icon={<TrendIcon size={20} />} tint="accent">
+                    This week
+                  </SectionLabel>
                   <TrendGrid trends={trends} />
                 </Reveal>
               )}
@@ -391,7 +432,9 @@ function Overview({
 
           {!feed.loading && (
             <Reveal index={7} as="section" aria-label="How fall detection works">
-              <SectionLabel>How fall detection works</SectionLabel>
+              <SectionLabel icon={<InfoIcon size={20} />} tint="neutral">
+                How fall detection works
+              </SectionLabel>
               <FallWindowCard onOpen={() => onOpen("fallWindow")} />
             </Reveal>
           )}
@@ -400,6 +443,7 @@ function Overview({
 
       {deviceOpen && (
         <DeviceSheet
+          scripted={feed.scripted}
           status={feed.status}
           lastSyncedAt={feed.lastSyncedAt}
           batteryPercent={feed.batteryPercent}

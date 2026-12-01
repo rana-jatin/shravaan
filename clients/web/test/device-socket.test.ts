@@ -5,7 +5,7 @@
  * (docs/09 step 7.3). The Pi's equivalent is pi/tests/test_protocol_fixtures.py.
  */
 
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -215,6 +215,63 @@ describe("the device socket", () => {
     assert.equal(h.mics[0]!.stopped, true);
     assert.equal(h.player().closed, true);
     assert.notEqual(h.net.last().closedWith, null);
+  });
+});
+
+describe("speaking", () => {
+  function connected() {
+    const h = harness();
+    h.device.connect("ws://server");
+    h.net.last().open();
+    h.net.last().receiveJson({ type: "ready", sid: "s-1" });
+    return h;
+  }
+
+  it("is speaking from the first reply audio until what was queued has been heard", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = connected();
+    assert.equal(h.device.getState().speaking, false);
+
+    h.player().remaining = 1000;
+    h.net.last().receive(new ArrayBuffer(320));
+    assert.equal(h.device.getState().speaking, true);
+
+    // More audio pushes the end out to what is now queued.
+    t.mock.timers.tick(800);
+    h.player().remaining = 900;
+    h.net.last().receive(new ArrayBuffer(320));
+    t.mock.timers.tick(1000);
+    assert.equal(h.device.getState().speaking, true, "still 200ms of reply to hear");
+
+    t.mock.timers.tick(300);
+    assert.equal(h.device.getState().speaking, false);
+  });
+
+  it("publishes a change only, not a new state for every frame", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = connected();
+    const seen = mock.fn();
+    h.device.subscribe(seen);
+    for (let i = 0; i < 20; i++) h.net.last().receive(new ArrayBuffer(320));
+    assert.equal(seen.mock.callCount(), 1);
+  });
+
+  it("stops at once on a barge-in, and on a hang-up", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = connected();
+    h.player().remaining = 5000;
+    h.net.last().receive(new ArrayBuffer(320));
+    h.net.last().receiveJson({ type: "clear_audio" });
+    assert.equal(h.device.getState().speaking, false);
+
+    h.net.last().receive(new ArrayBuffer(320));
+    assert.equal(h.device.getState().speaking, true);
+    h.device.disconnect();
+    assert.equal(h.device.getState().speaking, false);
+
+    // The old timer is gone with it: nothing flips back later.
+    t.mock.timers.tick(10_000);
+    assert.equal(h.device.getState().speaking, false);
   });
 });
 

@@ -11,3 +11,7 @@ mobile/src/data/fall-windows.json
 # every column to the widest cell, turning a readable `|---|---|` table into
 # 200-column lines. The compact hand-written form is the better source.
 *.md
+
+# Google's face detector runtime and model, copied here by mobile/scripts/vendor-face-model.mjs.
+mobile/public/mediapipe/
+mobile/public/models/

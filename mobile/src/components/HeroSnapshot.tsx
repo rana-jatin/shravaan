@@ -4,6 +4,7 @@ import { Chip, PressableCard, StatusDot, ValueUnit, visuallyHidden } from "./pri
 import { AnimatedNumber } from "./motion";
 import { SPARK_MIN_SPAN, Sparkline } from "./Sparkline";
 import { ChevronRightIcon } from "./icons";
+import { HeartArt } from "./illustrations";
 import {
   VITAL_STATUS_COPY,
   baselineCopy,
@@ -96,7 +97,7 @@ export function HeroSnapshot({
 
   return (
     <PressableCard
-      tone="raised"
+      tone="hero"
       onPress={onOpen}
       label={spoken}
       hint="Opens the heart rate detail screen"
@@ -111,7 +112,7 @@ export function HeroSnapshot({
           gap: space.x1,
         }}
       >
-        <span style={{ ...typography.label, color: colors.textMuted }}>Your day at a glance</span>
+        <span style={{ ...typography.label, color: colors.accent }}>Your day at a glance</span>
         {hasReadings && (
           <span
             style={{
@@ -123,12 +124,17 @@ export function HeroSnapshot({
             }}
           >
             Details
-            <ChevronRightIcon size={12} />
+            <ChevronRightIcon size={16} />
           </span>
         )}
       </div>
 
-      <p style={{ ...typography.title, margin: 0, color: colors.text }}>{descriptor}</p>
+      {/* The heart beside the sentence is decoration: it beats on its own slow
+          rhythm, never the reading's, and stops under reduced motion. */}
+      <div style={{ display: "flex", alignItems: "center", gap: space.x1_5 }}>
+        <p style={{ ...typography.title, margin: 0, color: colors.text, flex: 1 }}>{descriptor}</p>
+        {hasReadings && <HeartArt size={60} />}
+      </div>
 
       {hasReadings ? (
         <>
@@ -184,10 +190,10 @@ export function HeroSnapshot({
       ) : (
         <p style={{ ...typography.body, margin: 0, color: colors.textMuted, maxWidth: "34ch" }}>
           {status === "no-device"
-            ? "Pair a wearable and its readings will appear here."
+            ? "Connect a device and its readings will appear here."
             : status === "disconnected"
-              ? "Your band is not connected, so nothing new has arrived."
-              : "Your band has not sent anything yet today."}
+              ? "Your device is not connected, so nothing new has arrived."
+              : "Your device has not sent anything yet today."}
         </p>
       )}
 

@@ -3,6 +3,11 @@ import type { CSSProperties } from "react";
 /**
  * The design tokens every tab is drawn from — chat, voice and health alike.
  *
+ * WARM, LIGHT AND LARGE. The 2026 redesign kept every rule below and changed
+ * the materials: a warmer paper (#F8F7F2), a deep teal that carries words and a
+ * brighter one that only decorates, three soft tints (mint, peach, lavender) to
+ * tell kinds of card apart, 18px body text and a 52px touch floor.
+ *
  * CALM AND LIGHT BY DEFAULT. The app opened on a near-black navy for its first
  * versions; it now opens on a warm off-white with white cards, soft charcoal
  * text and one muted teal accent. The people this is for are often older and
@@ -37,10 +42,16 @@ export const space = {
   x2: UNIT * 2,
   x3: UNIT * 3,
   x4: UNIT * 4,
+  x5: UNIT * 5,
   x6: UNIT * 6,
 } as const;
 
-export const radius = { sm: 10, md: 14, lg: 18, xl: 24, pill: 999 } as const;
+/**
+ * Rounder than a dashboard's usual 8–12px. Soft corners are most of what makes a
+ * card read as friendly rather than as a form field, and at the larger type
+ * sizes below a tight corner looks pinched.
+ */
+export const radius = { sm: 12, md: 16, lg: 22, xl: 28, pill: 999 } as const;
 
 /**
  * The motion vocabulary, decided once.
@@ -73,22 +84,33 @@ export const motion = {
  * three seconds visibly twitches — which reads as an unstable reading rather
  * than a stable one.
  */
+/**
+ * IN REM, SO THE PHONE'S OWN TEXT SIZE WINS. 1rem is 16px at the browser's
+ * default, and somebody who has turned their text size up has told every page
+ * what they need; px would ignore them. Layout (padding, touch targets, chart
+ * geometry) stays in px, so larger text wraps rather than overlapping.
+ */
 export const typography = {
   /**
-   * The hero reading, and the only thing on the screen set this big. The brief
-   * asks for 32–40px on a primary metric; 44 is above that band on purpose,
-   * because the hero carries one number and the four sizes below it have to be
-   * unambiguously smaller for the hierarchy to survive being glanced at.
+   * The hero reading, and the only thing on the screen set this big. It has to
+   * stay unambiguously larger than `display` and `metric` for the hierarchy to
+   * survive being glanced at.
    */
-  hero: { fontSize: 44, lineHeight: 1, fontWeight: 700, letterSpacing: "-0.03em" },
-  display: { fontSize: 34, lineHeight: 1.05, fontWeight: 700, letterSpacing: "-0.02em" },
-  metric: { fontSize: 27, lineHeight: 1.1, fontWeight: 700, letterSpacing: "-0.015em" },
-  title: { fontSize: 22, lineHeight: 1.2, fontWeight: 650, letterSpacing: "-0.015em" },
-  section: { fontSize: 17, lineHeight: 1.25, fontWeight: 650, letterSpacing: "-0.01em" },
-  heading: { fontSize: 15, lineHeight: 1.3, fontWeight: 600 },
-  body: { fontSize: 14, lineHeight: 1.45, fontWeight: 400 },
-  label: { fontSize: 12.5, lineHeight: 1.35, fontWeight: 600 },
-  caption: { fontSize: 11.5, lineHeight: 1.35, fontWeight: 500 },
+  hero: { fontSize: "3.375rem", lineHeight: 1, fontWeight: 700, letterSpacing: "-0.03em" },
+  display: { fontSize: "2.25rem", lineHeight: 1.05, fontWeight: 700, letterSpacing: "-0.02em" },
+  metric: { fontSize: "1.875rem", lineHeight: 1.1, fontWeight: 700, letterSpacing: "-0.015em" },
+  title: { fontSize: "1.5625rem", lineHeight: 1.22, fontWeight: 700, letterSpacing: "-0.015em" },
+  section: { fontSize: "1.3125rem", lineHeight: 1.25, fontWeight: 700, letterSpacing: "-0.01em" },
+  heading: { fontSize: "1.125rem", lineHeight: 1.35, fontWeight: 650 },
+  /**
+   * 18px, not the 14 a dashboard usually runs at. The people this is for often
+   * read with glasses, at arm's length, in daylight, and the brief's floor for
+   * body text is 18. Everything below it is for short secondary lines only.
+   */
+  body: { fontSize: "1.125rem", lineHeight: 1.5, fontWeight: 400 },
+  label: { fontSize: "1rem", lineHeight: 1.35, fontWeight: 650 },
+  /** The smallest text in the app: timestamps, footnotes. Never a sentence somebody needs. */
+  caption: { fontSize: "0.9375rem", lineHeight: 1.4, fontWeight: 500 },
 } as const satisfies Record<string, CSSProperties>;
 
 export const numeric: CSSProperties = { fontVariantNumeric: "tabular-nums" };
@@ -124,6 +146,24 @@ export type ThemeColors = {
   skeletonSheen: string;
   /** The scrim behind the device sheet. */
   scrim: string;
+  /**
+   * The brand teal at its brightest. DECORATION ONLY: it carries white text at
+   * about 3.8:1, under the 4.5 body text needs, so anything with words on or in
+   * it uses `accent` (the deep teal) instead. Gradients, the orb, illustrations.
+   */
+  primary: string;
+  /**
+   * Three soft tints, one per kind of thing, so a card can be told apart from
+   * its neighbour without a saturated colour: mint for the companion and the
+   * heart, peach for movement, lavender for night. A tint is never a judgement
+   * of a reading: `notice` is still the only colour that means anything.
+   */
+  mint: string;
+  mintInk: string;
+  peach: string;
+  peachInk: string;
+  lavender: string;
+  lavenderInk: string;
   sleep: { deep: string; light: string; rem: string; awake: string };
   /**
    * The three axes of a motion sensor, on the fall detector's charts. Three
@@ -140,6 +180,15 @@ export type ThemeColors = {
 export type Theme = {
   mode: ThemeMode;
   colors: ThemeColors;
+  /** Gradients, as CSS `background` values. Text on each clears 4.5:1 at its lightest stop. */
+  gradients: {
+    /** The primary button and the person's own chat bubble. White text. */
+    primary: string;
+    /** The hero card: barely a gradient, mint into the card. */
+    hero: string;
+    /** A soft light at the top of a page, behind the voice orb and the chat welcome. */
+    glow: string;
+  };
   /** One shadow, or none. Cards are separated by border and background, not lift. */
   cardShadow: string | undefined;
   /**
@@ -151,30 +200,43 @@ export type Theme = {
   raisedShadow: string | undefined;
 };
 
+/**
+ * The evening palette. Not the old navy, and not the light theme inverted: a
+ * warm green-charcoal, so the screen still reads as the same companion with the
+ * lights down rather than as a developer tool. The teal is lifted until it is
+ * readable on the dark card, and the ink on it goes dark to match.
+ */
 const dark: ThemeColors = {
-  background: "#0b1120",
-  card: "#141d33",
-  cardRaised: "#1b2542",
-  cardPressed: "#222d4e",
-  cardSunken: "#0f1729",
-  border: "#22304c",
-  borderStrong: "#33425f",
-  text: "#e2e8f0",
-  textMuted: "#94a3b8",
-  textFaint: "#64748b",
-  accent: "#3b82f6",
-  accentSoft: "rgba(59, 130, 246, 0.16)",
-  accentInk: "#ffffff",
-  live: "#34d399",
-  liveSoft: "rgba(52, 211, 153, 0.16)",
-  notice: "#e3a93c",
-  noticeSoft: "rgba(227, 169, 60, 0.14)",
-  track: "#1f2a44",
-  skeleton: "#1b2540",
-  skeletonSheen: "#243357",
-  scrim: "rgba(2, 6, 23, 0.62)",
-  sleep: { deep: "#2f6fe0", light: "#5f93ee", rem: "#9bbdf7", awake: "#475569" },
-  axes: { x: "#3987e5", y: "#d95926", z: "#199e70" },
+  background: "#121715",
+  card: "#1b2220",
+  cardRaised: "#222b28",
+  cardPressed: "#2b3532",
+  cardSunken: "#161c1a",
+  border: "#2b3532",
+  borderStrong: "#3d4945",
+  text: "#eef1ec",
+  textMuted: "#b9c2bd",
+  textFaint: "#9aa5a0",
+  accent: "#7cc9be",
+  accentSoft: "rgba(124, 201, 190, 0.15)",
+  accentInk: "#0d2421",
+  live: "#86d19f",
+  liveSoft: "rgba(134, 209, 159, 0.14)",
+  notice: "#eab877",
+  noticeSoft: "rgba(234, 184, 119, 0.13)",
+  track: "#26302d",
+  skeleton: "#212a27",
+  skeletonSheen: "#2b3633",
+  scrim: "rgba(5, 9, 8, 0.66)",
+  primary: "#5fb0a6",
+  mint: "rgba(124, 201, 190, 0.13)",
+  mintInk: "#8fd6cb",
+  peach: "rgba(240, 170, 130, 0.13)",
+  peachInk: "#f0b896",
+  lavender: "rgba(170, 155, 235, 0.15)",
+  lavenderInk: "#c4b8f5",
+  sleep: { deep: "#8c86e6", light: "#aaa5ef", rem: "#cfcbf7", awake: "#46504c" },
+  axes: { x: "#5c9ff0", y: "#ef7e4c", z: "#33c08f" },
 };
 
 /**
@@ -185,28 +247,40 @@ const dark: ThemeColors = {
  * already associate with night.
  */
 const light: ThemeColors = {
-  background: "#f6f4ef",
+  background: "#f8f7f2",
   card: "#ffffff",
   cardRaised: "#ffffff",
-  cardPressed: "#efece5",
-  cardSunken: "#f2efe9",
-  border: "#e8e3da",
-  borderStrong: "#d6cfc3",
-  text: "#24302d",
-  textMuted: "#5d6965",
-  textFaint: "#8b9590",
-  accent: "#2f7a6f",
-  accentSoft: "rgba(47, 122, 111, 0.11)",
+  cardPressed: "#eff0ea",
+  cardSunken: "#f1f1ea",
+  border: "#e7e6de",
+  borderStrong: "#d3d3c8",
+  // The brief's #273532, and secondary text DARKER than its #73817B: that grey
+  // is 3.8:1 on this background, under the 4.5 body text needs. Same hue,
+  // pulled down to 5.9:1, and the faintest step still clears 4.5.
+  text: "#273532",
+  textMuted: "#56635e",
+  textFaint: "#66726d",
+  // The deep teal, because this is the one that carries words: 6.2:1 under
+  // white text. The brighter #438F87 is `primary`, for decoration.
+  accent: "#286b66",
+  accentSoft: "#e5f3ed",
   accentInk: "#ffffff",
-  live: "#3a8550",
-  liveSoft: "rgba(58, 133, 80, 0.11)",
-  notice: "#a5600f",
-  noticeSoft: "rgba(196, 128, 40, 0.11)",
-  track: "#ece8e0",
-  skeleton: "#ece8e0",
-  skeletonSheen: "#f6f3ee",
-  scrim: "rgba(36, 48, 45, 0.28)",
-  sleep: { deep: "#5b60b5", light: "#8b8fd4", rem: "#b9bbe7", awake: "#d9d4ca" },
+  live: "#2f7d4f",
+  liveSoft: "rgba(47, 125, 79, 0.10)",
+  notice: "#985611",
+  noticeSoft: "#f9e9df",
+  track: "#ebeae2",
+  skeleton: "#ecebe4",
+  skeletonSheen: "#f7f6f1",
+  scrim: "rgba(39, 53, 50, 0.32)",
+  primary: "#438f87",
+  mint: "#e5f3ed",
+  mintInk: "#286b66",
+  peach: "#f9e9df",
+  peachInk: "#985a2f",
+  lavender: "#eee9fa",
+  lavenderInk: "#5b4c98",
+  sleep: { deep: "#5b52b0", light: "#8c84d6", rem: "#bdb7ec", awake: "#dcd9cf" },
   axes: { x: "#2a78d6", y: "#eb6834", z: "#1baf7a" },
 };
 
@@ -214,15 +288,25 @@ export const themes: Record<ThemeMode, Theme> = {
   dark: {
     mode: "dark",
     colors: dark,
+    gradients: {
+      primary: "linear-gradient(135deg, #7cc9be 0%, #5fb0a6 100%)",
+      hero: "linear-gradient(160deg, #23302c 0%, #1d2522 60%)",
+      glow: "radial-gradient(120% 60% at 50% 0%, rgba(124, 201, 190, 0.10) 0%, rgba(18, 23, 21, 0) 70%)",
+    },
     cardShadow: undefined,
-    raisedShadow: undefined,
+    raisedShadow: "0 10px 30px rgba(0, 0, 0, 0.28)",
   },
   light: {
     mode: "light",
     colors: light,
-    // Warm-tinted rather than blue-black, so a card's edge reads as paper on
-    // paper instead of a grey smudge on cream.
-    cardShadow: "0 1px 2px rgba(64, 52, 32, 0.05)",
-    raisedShadow: "0 4px 16px rgba(64, 52, 32, 0.07), 0 1px 2px rgba(64, 52, 32, 0.04)",
+    gradients: {
+      // Both stops carry white text above 4.5:1 (4.7 and 7.6).
+      primary: "linear-gradient(135deg, #357f78 0%, #22605b 100%)",
+      hero: "linear-gradient(160deg, #e5f3ed 0%, #f6fbf8 55%, #ffffff 100%)",
+      glow: "radial-gradient(120% 60% at 50% 0%, rgba(67, 143, 135, 0.13) 0%, rgba(248, 247, 242, 0) 70%)",
+    },
+    // Warm, wide and faint: a card on paper, not a panel on a screen.
+    cardShadow: "0 1px 2px rgba(39, 53, 50, 0.04), 0 6px 18px rgba(39, 53, 50, 0.05)",
+    raisedShadow: "0 2px 6px rgba(39, 53, 50, 0.05), 0 14px 36px rgba(40, 107, 102, 0.10)",
   },
 };

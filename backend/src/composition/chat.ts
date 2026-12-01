@@ -8,11 +8,13 @@
  * `shared: true` says the exchange was written where the voice line reads, so
  * the app may tell somebody they can ask about it out loud.
  *
- * `image` is a base64 `data:` URL the phone attached, and it changes which
- * model answers — `cfg.groq.visionModel` rather than `cfg.groq.model`, because
- * only one model on Groq's current lineup can see. The path is otherwise the
- * same one a typed message takes, plus what chat-photo.ts adds: the photo
- * rules, and the printed words kept for a follow-up.
+ * `image` is a base64 `data:` URL the phone attached, and it makes the answer
+ * TWO calls: `cfg.groq.visionModel` reads the photo into a fixed record
+ * (nobody is shown that), and `cfg.groq.model` — which cannot see — writes the
+ * reply from the record, under the rules of the photo's category. Only one model
+ * on Groq's current lineup can see, which is why they are two. What the record
+ * is, how it is scrubbed of identity documents, and what is kept for a
+ * follow-up are all in chat-photo.ts.
  *
  * DELIBERATELY NOT THE VOICE `Session`. That machine is turn-loop-shaped —
  * barge-in, the echo guard, an ASR socket and a TTS socket per turn — for a
@@ -43,10 +45,14 @@
  *          anything. A chat conversation closes after the same idle window a
  *          voice one does, and becomes an episode.
  *
- * A PHOTO IS REMEMBERED AS WHAT THE VISION MODEL SAID ABOUT IT. The picture
- * itself goes nowhere but Groq, as before; what is kept is the caption, a
+ * A PHOTO IS REMEMBERED AS WHAT THE REPLY SAID ABOUT IT. The picture itself
+ * goes nowhere but Groq, as before; what is kept is the caption, a
  * "(sent a photo)" marker and the reply. That is the only form of an image
- * the voice model — which cannot see — can use.
+ * the voice model — which cannot see — can use. Neither the extraction's notes
+ * nor its printed words are ever written here: a reading on a monitor's display
+ * is in the notes, and the vitals rule says the voice line is told it by
+ * nobody. A photo of an ID or a card is not remembered at all, not even as a
+ * reply.
  *
  * MEMORY OFF MEANS OFF HERE TOO. `memory_enabled: false` renders no profile and
  * no bridge, writes nothing and tracks no thread — the same switch the voice
@@ -76,7 +82,12 @@ import type { ChatErrorBody, ChatErrorCode, ChatTextResponse } from "@sp-i/proto
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { JsonContext, Profile } from "@sp-i/shared/domain/types.ts";
 import { TTL } from "@sp-i/shared/domain/redis-keys.ts";
-import { GroqLlm, type GroqMessage, type GroqStreamOptions } from "@sp-i/ai/providers/groq-llm.ts";
+import {
+  GroqLlm,
+  GroqRequestError,
+  type GroqMessage,
+  type GroqStreamOptions,
+} from "@sp-i/ai/providers/groq-llm.ts";
 import { RateLimitError, type StreamChunk } from "@sp-i/ai/providers/llm-client.ts";
 import { plainText } from "@sp-i/ai/domain/plain-text.ts";
 import {
@@ -90,11 +101,15 @@ import type { MemWriteEvent } from "@sp-i/shared/domain/types.ts";
 import type { MemWriteStream } from "@sp-i/ai/memory/stream.ts";
 import type { TtsFactory } from "@sp-i/ai/providers/factories.ts";
 import {
-  IMAGE_ONLY_PROMPT,
-  IMAGE_RULES,
+  EXTRACTION_USER_TEXT,
+  PHOTO_EXTRACTION_JSON_SCHEMA,
   PhotoNotes,
-  photoNotesBlock,
-  splitPrinted,
+  VISION_EXTRACTOR_SYSTEM_PROMPT,
+  followUpBlock,
+  isPrivate,
+  parseExtraction,
+  photoReplyPrompt,
+  type PhotoExtraction,
 } from "./chat-photo.ts";
 import {
   MAX_SPEAK_BODY_BYTES,
@@ -172,6 +187,31 @@ const MAX_UID_CHARS = 128;
  * of truncating a long reading.
  */
 export const MAX_REPLY_TOKENS = 800;
+
+/**
+ * The photo extraction's ceiling. Total tokens is what the vision key rations
+ * (8,000 a minute, ~1,965 of them the photo itself), and a record of a label is
+ * a few hundred tokens: 450 is the room for a full label with its words, and it
+ * is 350 under the old single reply's cap, which is headroom for the next photo.
+ * Measured 2026-12-01 (`npm run verify:photo`, two cartons, one sample each):
+ * neither record was cut off. Two samples; rerun with --repeat before trusting it.
+ */
+export const EXTRACT_MAX_TOKENS = 450;
+
+/**
+ * How the extraction is asked to be JSON, strictest first. Which of these the
+ * vision model on a given key takes is not something to assume (a model that
+ * rejects `json_schema` answers 400), so the handler walks down on a 400 that
+ * names the parameter and remembers where it landed for the life of the
+ * process. The last rung is the prompt alone, which `parseExtraction` is
+ * written to survive.
+ */
+export type ExtractFormat = GroqStreamOptions["responseFormat"];
+export const EXTRACT_FORMATS: ExtractFormat[] = [
+  { type: "json_schema", json_schema: PHOTO_EXTRACTION_JSON_SCHEMA },
+  { type: "json_object" },
+  undefined,
+];
 
 /**
  * The vitals rule, which does not stop at the server (CLAUDE.md, "Nothing
@@ -275,7 +315,8 @@ const REPLY_DEADLINE_MS = 45_000;
  * What one chat request produces, on any transport.
  *
  * `delta` is the model's text as it arrives, emitted only when the caller
- * asked to stream and never for a photo (whose hidden part comes last). `done`
+ * asked to stream. A photo's deltas start once its reading is done, so they
+ * arrive after a pause rather than not at all. `done`
  * is the final, cleaned reply, carrying exactly what a 200 over HTTP carries.
  * `error` is every refusal and failure, as a code a transport maps to its own
  * vocabulary: a status over HTTP, an `error` frame over the socket.
@@ -353,9 +394,11 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     now,
     deps.idleMs ?? TTL.SESSION_SECONDS * 1000,
   );
-  // The printed words of each conversation's latest photo, for its follow-ups.
-  // Same idle window as the conversation itself. See chat-photo.ts.
+  // What each conversation's latest photo showed, for its follow-ups. Same idle
+  // window as the conversation itself. See chat-photo.ts.
   const photoNotes = new PhotoNotes(deps.idleMs ?? TTL.SESSION_SECONDS * 1000);
+  // Where the extraction's format ladder has got to. See EXTRACT_FORMATS.
+  let extractRung = 0;
   // What lets a photo's reply be read aloud later, and only a reply this
   // process wrote. See chat-speech.ts.
   const speech = new SpeechTokens(SPEAK_TOKEN_TTL_MS);
@@ -475,6 +518,116 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
     }
   }
 
+  /** A failed model call, as the person is told of it. Logged here, once. */
+  function failure(
+    err: unknown,
+    deadline: AbortSignal,
+    what: string,
+    extra: Record<string, unknown> = {},
+  ): { code: "timeout" | "rate_limited" | "upstream_error"; message: string } {
+    // Read off the signal rather than the error: an abort surfaces as a
+    // DOMException from fetch, or as an error from the body stream, depending
+    // on where the request was when time ran out.
+    const timedOut = deadline.aborted;
+    const rateLimited = err instanceof RateLimitError;
+    log(timedOut ? "warn" : "error", `groq ${what} failed`, {
+      err: err instanceof Error ? err.message : String(err),
+      ...(timedOut ? { timed_out: true } : {}),
+      ...extra,
+    });
+    return {
+      code: timedOut ? "timeout" : rateLimited ? "rate_limited" : "upstream_error",
+      message: timedOut
+        ? "That took too long to answer. Please try again."
+        : rateLimited
+          ? "The chat model is busy — try again in a moment."
+          : "Could not reach the chat model. Try again in a moment.",
+    };
+  }
+
+  /**
+   * Hop one of a photo: the vision model reads it into the record.
+   *
+   * The request is the same bytes for every photo (the extractor prompt, a
+   * constant sentence, the image) and NEVER carries the caption: a caption can
+   * only steer the reading, and the person's question belongs to the reply.
+   * Temperature 0, because there is one right transcription.
+   *
+   * Two things are retried and nothing else. A 400 that names `response_format`
+   * steps down the format ladder (EXTRACT_FORMATS), once and for good. A reply
+   * that is not the record at all is asked for once more. A record that never
+   * comes is an `upstream_error`, deliberately NOT "send a closer photo": a
+   * formatting failure is the server's to own, not the person's.
+   */
+  async function extract(
+    model: ChatLlm,
+    image: string,
+    gone: AbortSignal | undefined,
+  ): Promise<
+    | { type: "ok"; extraction: PhotoExtraction }
+    | { type: "gone" }
+    | { type: "error"; code: "timeout" | "rate_limited" | "upstream_error"; message: string }
+  > {
+    const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
+    const signal = gone ? AbortSignal.any([deadline, gone]) : deadline;
+    const messages: GroqMessage[] = [
+      { role: "system", content: VISION_EXTRACTOR_SYSTEM_PROMPT },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: EXTRACTION_USER_TEXT },
+          { type: "image_url", image_url: { url: image } },
+        ],
+      },
+    ];
+
+    let unparseable = 0;
+    // Bounded: two parse attempts, plus at most two steps down the ladder.
+    for (let tries = 0; tries < 5; tries++) {
+      const format = EXTRACT_FORMATS[extractRung];
+      let text = "";
+      try {
+        for await (const chunk of model.stream(messages, {
+          model: cfg.groq.visionModel,
+          maxTokens: EXTRACT_MAX_TOKENS,
+          temperature: 0,
+          signal,
+          ...(format === undefined ? {} : { responseFormat: format }),
+        })) {
+          if (chunk.type === "text") text += chunk.text;
+        }
+      } catch (err) {
+        if (gone?.aborted && !deadline.aborted) return { type: "gone" };
+        if (
+          err instanceof GroqRequestError &&
+          err.status === 400 &&
+          /response_format|json_schema|json_object|structured/i.test(err.message) &&
+          extractRung < EXTRACT_FORMATS.length - 1
+        ) {
+          extractRung++;
+          log("warn", "photo extraction format not accepted; stepping down", { rung: extractRung });
+          continue;
+        }
+        return { type: "error", ...failure(err, deadline, "photo read") };
+      }
+      if (gone?.aborted) return { type: "gone" };
+
+      const extraction = parseExtraction(text);
+      if (extraction !== null) return { type: "ok", extraction };
+      unparseable++;
+      log("warn", "photo extraction was not the record", {
+        chars: text.length,
+        attempt: unparseable,
+      });
+      if (unparseable >= 2) break;
+    }
+    return {
+      type: "error",
+      code: "upstream_error",
+      message: "I could not read that photo. Please try again in a moment.",
+    };
+  }
+
   async function* reply(
     body: Record<string, unknown>,
     opts: ReplyOptions = {},
@@ -519,108 +672,98 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
 
     // The notes of this conversation's last photo — only with a thread to
     // key them by, and never for somebody who switched memory off: the
-    // server holding words off their photo is keeping something, however
+    // server holding what was on their photo is keeping something, however
     // briefly. See PhotoNotes.
     const keepsNotes = hint !== null && memory?.remembering !== false;
     const notesKey = keepsNotes ? `${memory?.uid ?? ""}|${hint}` : null;
-    const notes = image === null && notesKey !== null ? photoNotes.get(notesKey, now()) : null;
+    const earlier = image === null && notesKey !== null ? photoNotes.get(notesKey, now()) : null;
 
-    const messages: GroqMessage[] = [
-      {
-        role: "system",
-        content:
-          systemPrompt(memory, ownSids, now(), cfg, deps.recent) +
-          (image === null ? (notes === null ? "" : photoNotesBlock(notes)) : IMAGE_RULES),
-      },
-      ...sanitizeHistory(body["history"]),
-      image === null
-        ? { role: "user", content: text }
-        : {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: text === "" ? IMAGE_ONLY_PROMPT : text,
-              },
-              { type: "image_url", image_url: { url: image } },
-            ],
-          },
-    ];
+    let system = systemPrompt(memory, ownSids, now(), cfg, deps.recent);
+    let userTurn = text;
+    let read: PhotoExtraction | null = null;
 
-    // One line per image, and none for ordinary text. A photo from inside
-    // somebody's home leaving the country is the largest thing this endpoint
-    // does; the boot log states the posture, and this says when it was acted
-    // on. The bytes themselves are never logged.
     if (image !== null) {
+      // One line per image, and none for ordinary text. A photo from inside
+      // somebody's home leaving the country is the largest thing this
+      // endpoint does; the boot log states the posture, and this says when it
+      // was acted on. The bytes themselves are never logged.
       log("info", "chat image sent to groq", {
         bytes: Buffer.byteLength(image, "utf8"),
         model: cfg.groq.visionModel,
         captioned: text !== "",
         shared_memory: memory !== null,
       });
+
+      const got = await extract(llm, image, opts.signal);
+      if (got.type === "gone") return;
+      if (got.type === "error") {
+        yield { type: "error", code: got.code, message: got.message };
+        return;
+      }
+      read = got.extraction;
+      // A private photo clears the last one's notes rather than leaving them
+      // to be asked about; see PhotoNotes#put.
+      const kept = notesKey !== null && photoNotes.put(notesKey, read, now());
+      // What the record is, never what it says: the words on somebody's
+      // medicine or letter are not a log line.
+      log("info", "chat photo read", {
+        category: read.category,
+        flags: read.safety_flags,
+        needs_closer_photo: read.needs_closer_photo,
+        printed_chars: read.printed_text.length,
+        notes_kept: kept,
+      });
+
+      const prompt = photoReplyPrompt(read, text);
+      system += prompt.addendum;
+      userTurn = prompt.user;
+    } else if (earlier !== null) {
+      system += followUpBlock(earlier);
     }
+
+    const messages: GroqMessage[] = [
+      { role: "system", content: system },
+      ...sanitizeHistory(body["history"]),
+      { role: "user", content: userTurn },
+    ];
 
     let raw = "";
     // Covers the connect, the wait for a first word and the stream, as one
-    // budget: the person is waiting for all three.
+    // budget: the person is waiting for all three. A photo's reading had its
+    // own, above.
     const deadline = AbortSignal.timeout(deps.deadlineMs ?? REPLY_DEADLINE_MS);
     const gone = opts.signal;
     try {
-      // The text model cannot see, so an image reroutes the whole request to
-      // the vision one. See cfg.groq.visionModel for why there are two.
+      // The text model writes every reply, a photo's included: it reads the
+      // record, it does not need to see.
       for await (const chunk of llm.stream(messages, {
         maxTokens: MAX_REPLY_TOKENS,
         signal: gone ? AbortSignal.any([deadline, gone]) : deadline,
-        ...(image === null ? {} : { model: cfg.groq.visionModel }),
       })) {
         if (chunk.type !== "text") continue;
         raw += chunk.text;
-        // Never for a photo: its printed words come after a marker, last, and
-        // are hidden from the person. See ChatDelta in protocol/src/chat.ts.
-        if (opts.stream && image === null && chunk.text !== "") {
+        if (opts.stream && chunk.text !== "") {
           yield { type: "delta", text: chunk.text };
         }
       }
     } catch (err) {
       // The caller hung up. Not a failure of the model, and nobody to tell.
       if (gone?.aborted && !deadline.aborted) return;
-      // Read off the signal rather than the error: an abort surfaces as a
-      // DOMException from fetch, or as an error from the body stream,
-      // depending on where the request was when time ran out.
-      const timedOut = deadline.aborted;
-      const rateLimited = err instanceof RateLimitError;
-      log(timedOut ? "warn" : "error", "groq chat failed", {
-        err: err instanceof Error ? err.message : String(err),
-        ...(timedOut ? { timed_out: true } : {}),
-        image: image !== null,
-      });
-      yield {
-        type: "error",
-        code: timedOut ? "timeout" : rateLimited ? "rate_limited" : "upstream_error",
-        message: timedOut
-          ? "That took too long to answer. Please try again."
-          : rateLimited
-            ? "The chat model is busy — try again in a moment."
-            : "Could not reach the chat model. Try again in a moment.",
-      };
+      yield { type: "error", ...failure(err, deadline, "chat", { image: image !== null }) };
       return;
     }
     // Finished, but the caller went away first: it was never seen.
     if (gone?.aborted) return;
 
-    // A photo reply carries the printed words after a marker, for later;
-    // the person sees what comes before it. What is shown and what is
-    // remembered are the same text, cleaned once.
-    const parted = image === null ? { reply: raw, printed: null } : splitPrinted(raw);
-    const reply = plainText(parted.reply);
-    if (parted.printed !== null && notesKey !== null) {
-      photoNotes.put(notesKey, plainText(parted.printed), now());
-    }
+    const reply = plainText(raw);
     // Only for a reply that exists: an exchange that failed is not something
-    // the voice line should know was said. Written just before the reply is
-    // handed over rather than just after, so a consumer that stops reading at
-    // `done` cannot skip it. Nothing here awaits, so the reply is no later.
-    const shared = memory?.remembering === true && reply !== "";
+    // the voice line should know was said. And not for a photo of somebody's
+    // papers, whose reply says what kind of document it was. Written just
+    // before the reply is handed over rather than just after, so a consumer
+    // that stops reading at `done` cannot skip it. Nothing here awaits, so the
+    // reply is no later.
+    const shared =
+      memory?.remembering === true && reply !== "" && (read === null || !isPrivate(read));
     if (memory && shared) {
       const sid = threads.record(memory.uid, hint, {
         user: text,

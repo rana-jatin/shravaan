@@ -33,7 +33,22 @@ import { transition } from "../domain/turn-state.ts";
 import { TURN_WINDOW } from "@sp-i/shared/domain/redis-keys.ts";
 import { LLM_RETRY, withBackoff } from "@sp-i/shared/domain/backoff.ts";
 import { DEGRADATIONS, DegradationLedger, type DegradationKey } from "../domain/degradation.ts";
-import { standbyFor } from "../domain/asr-failover.ts";
+import {
+  asrFirstProvider,
+  planAsrFailover,
+  standbyEarFor,
+  standbyFor,
+  type AsrFailoverPlan,
+  type AsrProviderName,
+} from "../domain/asr-failover.ts";
+import {
+  planTtsFailover,
+  standbyVoiceFor,
+  ttsFirstProvider,
+  ttsStandbyFor,
+  type TtsFailoverPlan,
+  type TtsProviderName,
+} from "../domain/tts-failover.ts";
 import { moodTrend } from "../domain/care-signals.ts";
 import { ASR_STABLE_MS, reopenDecision } from "../domain/asr-reopen.ts";
 import { GameController } from "../domain/games/controller.ts";
@@ -145,6 +160,18 @@ export class Session {
   #profile: Profile | null = null;
   #asr: AsrClient | null = null;
   #tts: TtsClient | null = null;
+  /**
+   * The deployment's first voice (Bulbul unless TTS_PRIMARY says otherwise)
+   * until it is gone, then the other one for the rest of the session. Never
+   * back: a voice that changed twice in one conversation would be worse than
+   * one that changed once, and the next session starts on the first again.
+   * Set from the seed language in start(), before the voice opens.
+   */
+  #ttsProvider: TtsProviderName = "sarvam";
+  /** Which languages may fail over, in which voice. Validated at boot by server.ts. */
+  #ttsPlanCache: TtsFailoverPlan | null = null;
+  /** Which languages may fail over to Deepgram's ear. Validated at boot by server.ts. */
+  #asrPlanCache: AsrFailoverPlan | null = null;
   readonly #llm: LlmClient;
   readonly #chunker = new ClauseChunker();
   readonly #echo: EchoGuard;
@@ -363,7 +390,7 @@ export class Session {
       slots: {},
       started_at: now,
       last_activity_at: now,
-      asr_provider: "sarvam",
+      asr_provider: this.#asrFirst(seed.code),
       degraded: [],
       switch_declined_acknowledged: false,
     };
@@ -549,6 +576,8 @@ export class Session {
 
       stopMedia: (reason: string) => this.#media.stop(reason),
 
+      recentMedia: () => this.#media.recentKeys(),
+
       games: () => this.#games,
     };
   }
@@ -725,6 +754,10 @@ export class Session {
 
     // The voice opens either way: a reminder has to be sayable into a session
     // nobody has woken, and that is the reason the session exists at all.
+    // The language may have moved since the constructor (a stored preference), and
+    // a resumed session starts on the first provider again, as it always did.
+    this.#state.asr_provider = this.#asrFirst(this.#state.language);
+    this.#ttsProvider = this.#ttsFirst(this.#state.language);
     this.#openTts(this.#state.language);
     if (!this.#onWake) this.#openAsr();
     this.#apply({ type: "session_open" });
@@ -941,16 +974,28 @@ export class Session {
     });
   }
 
-  #openAsr(provider: "sarvam" | "deepgram" = "sarvam"): void {
+  /** Who hears a session in this language first: ASR_PRIMARY, for the languages it covers. */
+  #asrFirst(language: LanguageCode): AsrProviderName {
+    return asrFirstProvider(language, {
+      primary: this.#d.cfg.asrFailover.primary,
+      hasKey: this.#d.cfg.deepgram.apiKey !== null,
+      plan: this.#asrPlan(),
+    });
+  }
+
+  /** Who speaks first in this language: TTS_PRIMARY, for the languages with a voice. */
+  #ttsFirst(language: LanguageCode): TtsProviderName {
+    return ttsFirstProvider(language, {
+      primary: this.#d.cfg.ttsFailover.primary,
+      hasKey: this.#d.cfg.deepgram.apiKey !== null,
+      plan: this.#ttsPlan(),
+    });
+  }
+
+  #openAsr(provider: AsrProviderName = this.#state.asr_provider): void {
     const spec: AsrSpec =
       provider === "deepgram"
-        ? {
-            provider,
-            opts: {
-              // Flux wants a bare primary subtag. Only reached for hi-IN / en-IN.
-              languageHint: this.#state.language.split("-")[0]!,
-            },
-          }
+        ? this.#standbySpec()
         : {
             provider,
             // Auto-detect on the first turn so the user's actual language wins
@@ -1012,17 +1057,39 @@ export class Session {
   }
 
   #openTts(language: LanguageCode): void {
-    const tts = (this.#d.makeTts ?? createTts)(this.#d.cfg, {
-      languageCode: language,
-      speaker: this.#d.cfg.audio.ttsSpeaker,
-      // `#pace`, NOT the config default. This socket is opened more than once —
-      // at session start, and again on the degradation path at #refuse — and
-      // reading the deployment default here meant a pace the user had asked
-      // for was silently discarded the second time. It also meant a stored
-      // preference could not survive session open at all, which is how this
-      // was found.
-      pace: this.#pace,
-    });
+    let speaker = this.#d.cfg.audio.ttsSpeaker;
+    if (this.#ttsProvider === "deepgram") {
+      // Reached from #refuse, which opens a voice for a language the session was
+      // not in. On the standby that language may have no voice at all.
+      const voice = standbyVoiceFor(language, this.#ttsPlan());
+      if (voice === null) {
+        // Deepgram first: a language it has no voice for is Bulbul's, not a loss.
+        if (this.#d.cfg.ttsFailover.primary === "deepgram") {
+          this.#ttsProvider = "sarvam";
+        } else {
+          this.#loseVoice(new Error(`on the standby voice, which has none for ${language}`));
+          return;
+        }
+      } else {
+        speaker = voice;
+      }
+    }
+    const provider = this.#ttsProvider;
+    const tts = (this.#d.makeTts ?? createTts)(
+      this.#d.cfg,
+      {
+        languageCode: language,
+        speaker,
+        // `#pace`, NOT the config default. This socket is opened more than once —
+        // at session start, and again on the degradation path at #refuse — and
+        // reading the deployment default here meant a pace the user had asked
+        // for was silently discarded the second time. It also meant a stored
+        // preference could not survive session open at all, which is how this
+        // was found.
+        pace: this.#pace,
+      },
+      provider,
+    );
     tts.on("audio", (buf) => {
       // First audio of a reply starts the echo suppression window — the clock
       // begins when sound leaves for the device, not when the LLM finished.
@@ -1058,9 +1125,9 @@ export class Session {
       }),
     );
 
-    // The accepted single point of failure, arriving. No Indic TTS failover
-    // exists anywhere in the stack — docs/adr/0005-tts-provider-split.md.
-    tts.on("unavailable", (err) => this.#loseVoice(err));
+    // Bulbul has spent its reconnects, or the standby has. The first may fail
+    // over (docs/adr/0019-deepgram-tts-standby.md); the second ends the session.
+    tts.on("unavailable", (err) => this.#onTtsDown(err));
 
     tts.connect();
     this.#tts = tts;
@@ -1091,10 +1158,7 @@ export class Session {
     this.#asr?.close();
     this.#asr = null;
 
-    const standby = standbyFor(this.#state.language, {
-      configured: this.#d.cfg.asrFailover.enabled && this.#d.cfg.deepgram.apiKey !== null,
-      current: this.#state.asr_provider,
-    });
+    const standby = this.#asrStandby();
 
     const decision = reopenDecision({
       reopens: this.#asrReopens,
@@ -1108,12 +1172,22 @@ export class Session {
     this.#asrReopens = decision.reopens;
 
     if (decision.action === "failover") {
+      // The other one: only ever reached with a standby available, which is
+      // Sarvam for a session that Deepgram was serving first, and Deepgram
+      // otherwise. Moving TOWARD Sarvam is toward India, so no residency line.
+      const next: AsrProviderName = this.#state.asr_provider === "deepgram" ? "sarvam" : "deepgram";
       this.#degrade("asr_failover_active", {
         from: reason,
         language: this.#state.language,
-        residency: "audio now leaves India — Deepgram publishes no India region",
+        to: next,
+        ear: standby.available ? standby.model : undefined,
+        ...(next === "deepgram"
+          ? {
+              residency: `audio now goes to Deepgram at ${hostOf(this.#d.cfg.deepgram.wsBase)} (docs/05 Q14)`,
+            }
+          : {}),
       });
-      this.#openAsr("deepgram");
+      this.#openAsr(next);
       return;
     }
 
@@ -1135,7 +1209,172 @@ export class Session {
     this.#asrReopenTimer.unref?.();
   }
 
-  /** Bulbul is gone. The accepted single point of failure, actually happening. */
+  /**
+   * Where this session's hearing goes if its ear will not stay up. With Sarvam
+   * first that is Deepgram, if the deployment allowed this language
+   * (src/domain/asr-failover.ts). With Deepgram first (ASR_PRIMARY) it is Sarvam,
+   * which needs no flag and covers every language; and a session already on
+   * Sarvam has no third ear, whether it started there or came back to it.
+   */
+  #asrStandby():
+    | { available: true; provider: AsrProviderName; model?: "flux" | "nova-3" }
+    | { available: false; reason: string; detail: string } {
+    if (this.#d.cfg.asrFailover.primary === "deepgram") {
+      return this.#state.asr_provider === "deepgram"
+        ? { available: true, provider: "sarvam" }
+        : {
+            available: false,
+            reason: "already_on_sarvam",
+            detail: "already on Sarvam; there is no third provider",
+          };
+    }
+    const d = standbyFor(this.#state.language, {
+      configured: this.#d.cfg.asrFailover.enabled && this.#d.cfg.deepgram.apiKey !== null,
+      current: this.#state.asr_provider,
+      plan: this.#asrPlan(),
+    });
+    return d.available ? { available: true, provider: "deepgram", model: d.model } : d;
+  }
+
+  /**
+   * ASR_PRIMARY=deepgram only: the session moved to a language Deepgram was not
+   * asked to hear (or cannot), so the ear moves to Sarvam for the rest of the
+   * session. Not a failure and not an incident; Deepgram would transcribe it
+   * into the wrong script. Never back, for the reason the voice never goes back.
+   */
+  #followLanguageWithAsr(code: LanguageCode): void {
+    if (this.#d.cfg.asrFailover.primary !== "deepgram") return;
+    if (this.#state.asr_provider !== "deepgram") return;
+    if (this.#asrFirst(code) === "deepgram") return;
+    const asr = this.#asr;
+    this.#state.asr_provider = "sarvam";
+    this.#log("info", "asr follows the language", { to: code, provider: "sarvam" });
+    // Asleep or between reopens: whoever opens the next socket reads the state.
+    if (!asr) return;
+    this.#asleep.add(asr);
+    asr.close();
+    this.#asr = null;
+    this.#asrReady = false;
+    this.#openAsr("sarvam");
+  }
+
+  /**
+   * Which of Deepgram's ears this language gets: Flux for Hindi and English,
+   * Nova-3 for the rest (src/domain/asr-failover.ts). Reached on the failover,
+   * and again on every reopen of the standby, always for the language the
+   * session is in NOW. A language no ear covers cannot be here — #onAsrDown
+   * would not have failed over — but if it is, Flux with the bare subtag is what
+   * this did before Nova existed.
+   */
+  #standbySpec(): AsrSpec {
+    const ear = standbyEarFor(this.#state.language);
+    if (ear?.model === "nova-3") {
+      return { provider: "deepgram", model: "nova-3", opts: { language: ear.language } };
+    }
+    return {
+      provider: "deepgram",
+      opts: { languageHint: ear?.languageHint ?? this.#state.language.split("-")[0]! },
+    };
+  }
+
+  #asrPlan(): AsrFailoverPlan {
+    this.#asrPlanCache ??= planAsrFailover(this.#d.cfg.asrFailover).plan;
+    return this.#asrPlanCache;
+  }
+
+  #ttsPlan(): TtsFailoverPlan {
+    this.#ttsPlanCache ??= planTtsFailover(this.#d.cfg.ttsFailover).plan;
+    return this.#ttsPlanCache;
+  }
+
+  /**
+   * A voice spent its reconnects. Fail over to Deepgram if this language has a
+   * voice there and the deployment said yes; otherwise apologise and close.
+   *
+   * WHAT IS LOST ON THE WAY: whatever Bulbul was asked to say while it was
+   * failing. Its queue drops text past three seconds old, and the reconnects
+   * take longer than that, so the reply in flight is gone and is not replayed:
+   * spoken now it would answer a question the person has probably asked again.
+   * The phase is put back to listening once what DID reach the device has
+   * played, because no `done` is coming for the reply Bulbul never finished.
+   *
+   * Unlike the ASR standby there is no reconnect-first rung here: SarvamTts has
+   * already been through its whole backoff before it says `unavailable`.
+   */
+  #onTtsDown(err: Error): void {
+    if (this.#closed || this.#terminating) return;
+    if (this.#d.cfg.ttsFailover.primary === "deepgram") {
+      // The first voice was Deepgram's; Bulbul is the standby, for every
+      // language, with no flag. A session already on Bulbul has no third voice.
+      if (this.#ttsProvider !== "deepgram") {
+        this.#loseVoice(new Error(`${err.message} (no standby voice: already on Bulbul)`));
+        return;
+      }
+      this.#degrade("tts_failover_active", {
+        from: err.message,
+        language: this.#state.language,
+        to: "sarvam",
+      });
+      this.#tts?.close();
+      this.#tts = null;
+      this.#ttsProvider = "sarvam";
+      this.#openTts(this.#state.language);
+      this.#drainWhenPlayed();
+      return;
+    }
+    const standby = ttsStandbyFor(this.#state.language, {
+      configured: this.#d.cfg.ttsFailover.enabled && this.#d.cfg.deepgram.apiKey !== null,
+      current: this.#ttsProvider,
+      plan: this.#ttsPlan(),
+    });
+    if (!standby.available) {
+      this.#loseVoice(new Error(`${err.message} (no standby voice: ${standby.detail})`));
+      return;
+    }
+
+    this.#degrade("tts_failover_active", {
+      from: err.message,
+      language: this.#state.language,
+      voice: standby.voice,
+      endpoint: hostOf(this.#d.cfg.deepgram.ttsBase),
+    });
+    this.#tts?.close();
+    this.#tts = null;
+    this.#ttsProvider = "deepgram";
+    this.#openTts(this.#state.language);
+    this.#drainWhenPlayed();
+  }
+
+  /**
+   * The voice follows the language. On Bulbul that is a config frame; on the
+   * standby it is a different Deepgram voice, and a language the standby has no
+   * voice for leaves the session with nothing to speak it in.
+   */
+  #retargetTts(code: LanguageCode): void {
+    if (!this.#tts) return;
+    if (this.#ttsProvider === "sarvam") {
+      this.#tts.reconfigure({ languageCode: code });
+      return;
+    }
+    const voice = standbyVoiceFor(code, this.#ttsPlan());
+    if (voice === null) {
+      if (this.#d.cfg.ttsFailover.primary === "deepgram") {
+        // Not an outage: the person moved to a language Deepgram has no voice
+        // for, and Bulbul speaks it. Never back, as with a failover.
+        this.#tts.close();
+        this.#tts = null;
+        this.#ttsProvider = "sarvam";
+        this.#log("info", "tts follows the language", { to: code, provider: "sarvam" });
+        this.#openTts(code);
+        return;
+      }
+      this.#loseVoice(new Error(`on the standby voice, which has none for ${code}`));
+      return;
+    }
+    this.#tts.reconfigure({ languageCode: code, speaker: voice });
+  }
+
+  /** No voice is left: Bulbul is gone, and no standby could take over. */
   #loseVoice(err: Error): void {
     this.#terminate("tts_unavailable", err.message);
   }
@@ -1935,7 +2174,8 @@ export class Session {
     if (conf !== undefined) this.#state.language_confidence = conf;
     // Voice follows the language. Whether the speaker sounds like the same
     // person across languages is undocumented — docs/05 Q2.
-    this.#tts?.reconfigure({ languageCode: code });
+    this.#retargetTts(code);
+    this.#followLanguageWithAsr(code);
     this.#log("info", "language switched", { to: code });
   }
 
@@ -2542,7 +2782,10 @@ export class Session {
 
     // Gate 1 fires before any socket exists, so open one purely to apologise.
     if (!this.#tts) this.#openTts(decision.respond_in);
-    else this.#tts.reconfigure({ languageCode: decision.respond_in });
+    else this.#retargetTts(decision.respond_in);
+    // On the standby voice, a language it cannot speak ends the session there,
+    // and the goodbye is already playing in its place.
+    if (this.#terminating) return;
 
     this.#speak(copy.text);
 
@@ -2674,5 +2917,14 @@ export class Session {
 
   #emit(event: OpsEvent): void {
     this.#d.events?.(event);
+  }
+}
+
+/** For a log line: which host the standby voice went to, never the key. */
+function hostOf(base: string): string {
+  try {
+    return new URL(base).host;
+  } catch {
+    return base;
   }
 }

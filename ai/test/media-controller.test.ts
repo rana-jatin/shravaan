@@ -157,3 +157,28 @@ describe("MediaController", () => {
     assert.deepEqual(logs, []);
   });
 });
+
+describe("MediaController — what it remembers", () => {
+  it("remembers what played, oldest first, each once", () => {
+    const { c } = controller();
+    c.start(radio);
+    c.start(song);
+    c.start(radio);
+    assert.deepEqual(c.recentKeys(), ["yt:abc123", "radio:Vividh Bharati"]);
+  });
+
+  it("keeps it after the track has ended, so 'something else' does not bring it back", () => {
+    const { c } = controller();
+    c.start(song);
+    c.endedOnDevice();
+    assert.equal(c.playing, false);
+    assert.deepEqual(c.recentKeys(), ["yt:abc123"]);
+  });
+
+  it("keeps only the latest few", () => {
+    const { c } = controller();
+    for (let i = 0; i < 20; i++) c.start({ ...song, video_id: `v${i}` });
+    assert.equal(c.recentKeys().length, 12);
+    assert.equal(c.recentKeys().at(-1), "yt:v19");
+  });
+});

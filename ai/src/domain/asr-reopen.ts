@@ -60,8 +60,10 @@ export type ReopenInput = {
 
 /**
  * Note the ordering: failover is considered BEFORE the give-up threshold, so a
- * language with a standby relocates rather than going deaf. Nine of our eleven
- * languages have no standby at all and take the second branch.
+ * language with a standby relocates rather than going deaf. A language with no
+ * standby takes the second branch: by default nine of our eleven, because
+ * ASR_FAILOVER_LANGUAGES names Hindi and English only, although Nova-3 can now
+ * hear all eleven (src/domain/asr-failover.ts, ADR 0020).
  */
 export function reopenDecision(input: ReopenInput): ReopenDecision {
   const {

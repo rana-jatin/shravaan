@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useTheme } from "../theme/ThemeContext";
 import { motion, numeric, radius, space, typography } from "../theme/theme";
-import { Button, KeyValueRow, StatusDot, visuallyHidden } from "./primitives";
-import { StepsIcon, WatchIcon } from "./icons";
+import { Button, IconBadge, KeyValueRow, StatusDot, visuallyHidden } from "./primitives";
+import { CompanionDeviceIcon, InfoIcon, PhoneIcon } from "./icons";
 import { relativeTime } from "../services/format";
 import type { Availability, ConnectionState, SensorSource } from "../types/sensors";
 
@@ -23,6 +23,13 @@ import type { Availability, ConnectionState, SensorSource } from "../types/senso
  * still puts its own card at the top of the dashboard, above the readings,
  * because then the state IS the most useful thing on the screen. What moved in
  * here is the housekeeping, not the alarm.
+ *
+ * IT NAMES ITS SOURCE, IN WORDS. Three feeds reach this sheet and each is
+ * described as what it is: "Sample device" (the mock — made-up readings, said
+ * plainly), "This phone" (steps from its motion sensor, and nothing it cannot
+ * measure), or "Companion device" (the device in the room, through the server).
+ * The phone is never shown as measuring SpO₂ or temperature: those rows say it
+ * needs a wearable.
  *
  * IT IS A DIALOG, PROPERLY. `role="dialog"` with `aria-modal`, focus moved in on
  * open and returned to the chip on close, Escape and the scrim both dismiss. A
@@ -46,6 +53,7 @@ export function DeviceSheet({
   now,
   availability,
   source = "band",
+  scripted = false,
   busy,
   onReconnect,
   onSync,
@@ -62,6 +70,8 @@ export function DeviceSheet({
    * sensor, and every other reading named as needing a wearable.
    */
   source?: SensorSource;
+  /** The mock: its readings are made up, and the sheet says so. */
+  scripted?: boolean;
   /** A sync or reconnect is in flight, so both actions report it and neither fires twice. */
   busy: boolean;
   onReconnect: () => void;
@@ -112,7 +122,7 @@ export function DeviceSheet({
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label="Wearable device"
+        aria-label={phone ? "This phone" : scripted ? "Sample device" : "Companion device"}
         data-motion="enter"
         style={{
           position: "fixed",
@@ -145,8 +155,8 @@ export function DeviceSheet({
         <div
           aria-hidden="true"
           style={{
-            width: 36,
-            height: 4,
+            width: 44,
+            height: 5,
             borderRadius: radius.pill,
             background: colors.borderStrong,
             margin: `0 auto ${space.x2}px`,
@@ -154,32 +164,26 @@ export function DeviceSheet({
         />
 
         <div style={{ display: "flex", alignItems: "center", gap: space.x1_5 }}>
-          <span
-            aria-hidden="true"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 13,
-              background: colors.cardSunken,
-              border: `1px solid ${colors.border}`,
-              display: "grid",
-              placeItems: "center",
-              color: colors.textMuted,
-              flex: "0 0 auto",
-            }}
-          >
-            {phone ? <StepsIcon size={20} /> : <WatchIcon size={20} />}
-          </span>
+          <IconBadge tint={scripted ? "lavender" : phone ? "peach" : "mint"} size={56}>
+            {scripted ? (
+              <InfoIcon size={28} />
+            ) : phone ? (
+              <PhoneIcon size={28} />
+            ) : (
+              <CompanionDeviceIcon size={28} />
+            )}
+          </IconBadge>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 style={{ ...typography.section, margin: 0, color: colors.text }}>
-              {phone ? "This phone" : "Wearable"}
+              {phone ? "This phone" : scripted ? "Sample device" : "Companion device"}
             </h2>
             <div
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: space.half + 2,
-                ...typography.caption,
+                ...typography.label,
+                fontWeight: 500,
                 color: colors.textMuted,
                 marginTop: 2,
               }}
@@ -198,6 +202,23 @@ export function DeviceSheet({
             </div>
           </div>
         </div>
+
+        <p
+          style={{
+            ...typography.body,
+            color: colors.text,
+            margin: `${space.x2}px 0 0`,
+            padding: space.x1_5,
+            borderRadius: radius.md,
+            background: colors.cardSunken,
+          }}
+        >
+          {scripted
+            ? "No real device is connected. The readings on this page are made up, so you can see how it works."
+            : phone
+              ? "This phone counts your steps with its motion sensor while this page is open. It has no sensor for heart rate, oxygen or temperature."
+              : "Your companion device measures these readings and sends them here through the server."}
+        </p>
 
         <div
           style={{
@@ -252,11 +273,11 @@ export function DeviceSheet({
               onPress={onReconnect}
               loading={busy}
               loadingLabel="Connecting…"
-              label={status === "no-device" ? "Pair a wearable" : "Reconnect wearable"}
+              label={status === "no-device" ? "Pair a device" : "Reconnect device"}
               hint={
                 status === "no-device"
                   ? "Pairing is not part of this preview"
-                  : "Tries to reach your band again"
+                  : "Tries to reach your device again"
               }
             >
               {status === "no-device" ? "Pair device" : "Reconnect"}
@@ -267,7 +288,7 @@ export function DeviceSheet({
               loading={busy}
               loadingLabel="Syncing…"
               label="Sync now"
-              hint="Fetches the latest readings from your band"
+              hint="Fetches the latest readings from your device"
             >
               Sync now
             </Button>
@@ -328,7 +349,11 @@ export function DeviceSheet({
                 label={row.label}
                 value={
                   <span style={{ color: available ? colors.text : colors.textFaint }}>
-                    {available ? "Wearable" : "Not available"}
+                    {!available
+                      ? "Not available"
+                      : scripted
+                        ? "Sample (made up)"
+                        : "Companion device"}
                   </span>
                 }
               />
@@ -339,7 +364,9 @@ export function DeviceSheet({
         <p style={{ ...typography.caption, color: colors.textFaint, margin: `${space.x2}px 0 0` }}>
           {phone
             ? "Steps are estimated from this phone's motion sensor while the app is open, so they are not a pedometer's count. A phone has no sensor for the other readings."
-            : "Readings come from a wrist-worn band. They are sensor measurements, not clinical ones."}
+            : scripted
+              ? "Sample readings are generated on this phone. They are nobody's measurements."
+              : "These are sensor measurements, not clinical ones."}
         </p>
 
         <span style={visuallyHidden}>{copy.detail}</span>

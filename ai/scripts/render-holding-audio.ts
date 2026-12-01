@@ -3,12 +3,12 @@
  *
  *   npm run render:holding
  *
- * WHY THIS SCRIPT EXISTS AT ALL: Bulbul is the only voice in this system and
- * there is no Indic TTS failover anywhere in either provider
- * ([ADR 0005](../docs/adr/0005-tts-provider-split.md)). When it goes, the bot has
- * nothing to say and no way to say it — the same silent failure the speakability
- * gate was built to prevent, arriving from a different direction. So the one
- * message that matters is synthesised ahead of time and shipped as bytes.
+ * WHY THIS SCRIPT EXISTS AT ALL: when Bulbul goes, the bot has nothing to say
+ * and no way to say it — the same silent failure the speakability gate was built
+ * to prevent, arriving from a different direction. So the one message that
+ * matters is synthesised ahead of time and shipped as bytes. The Deepgram
+ * standby voice (ADR 0019) does not retire this: it is off by default, and
+ * Malayalam, Punjabi and Odia have no Deepgram voice even when it is on.
  *
  * THE OBVIOUS TRAP, STATED PLAINLY: **you cannot run this during the outage it
  * exists for.** It needs a working Bulbul and a live key. Generate it now, commit

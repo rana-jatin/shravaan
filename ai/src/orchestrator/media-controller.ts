@@ -15,6 +15,10 @@
 
 import type { PlayMedia, SetMediaVolume, StopMedia } from "@sp-i/protocol/device.ts";
 import type { MediaRequest } from "../tools/types.ts";
+import { mediaKey } from "../tools/media-key.ts";
+
+/** Enough to cycle every station a language has, and a good few songs. */
+const RECENT_LIMIT = 12;
 
 type Playing = { title: string; startedAt: number; volume: number };
 
@@ -28,6 +32,13 @@ export type MediaControllerDeps = {
 
 export class MediaController {
   #now: Playing | null = null;
+  /**
+   * What this session has played, oldest first, each once. WHY IT EXISTS: "change
+   * the station" used to replay the same one, because the tool chose by rank and
+   * nothing remembered what it had chosen. It outlives a track on purpose: "play
+   * something else" after a song has ended must not bring the same song back.
+   */
+  #recent: string[] = [];
   readonly #d: MediaControllerDeps;
 
   constructor(deps: MediaControllerDeps) {
@@ -39,10 +50,17 @@ export class MediaController {
     return this.#now !== null;
   }
 
+  /** Keys of what has played, oldest first and newest last. See `mediaKey`. */
+  recentKeys(): readonly string[] {
+    return this.#recent;
+  }
+
   start(req: MediaRequest): void {
     // Replaces whatever was playing. Two stations at once is the one
     // outcome nobody could recover from by talking.
     if (this.#now) this.stop("replaced");
+    const key = mediaKey(req);
+    this.#recent = [...this.#recent.filter((k) => k !== key), key].slice(-RECENT_LIMIT);
     this.#now = { title: req.title, startedAt: Date.now(), volume: this.#d.defaultVolume };
     // Volume travels with the request: there is no ducking, so the ONE
     // chance to make the microphone's job possible is at start.

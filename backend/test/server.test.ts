@@ -167,6 +167,45 @@ describe("device transport", () => {
     assert.ok((line.extra["in_process"] as string[]).includes("live sessions"));
   });
 
+  it("says at boot whether a Bulbul outage has a second voice, and it is off by default", () => {
+    const line = booted.find((l) => l.msg === "tts failover" && "enabled" in l.extra);
+    assert.ok(line, booted.map((l) => l.msg).join(", "));
+    assert.equal(line.extra["enabled"], false);
+    assert.deepEqual(line.extra["redundant_languages"], []);
+  });
+
+  it("refuses to boot with a standby voice Deepgram does not have", async () => {
+    // Checked while the flag is still off: turning it on during an outage must
+    // not be the moment the typo is found.
+    const { start } = await import("../src/server.ts");
+    const { loadConfig } = await import("@sp-i/shared/config/env.ts");
+    const cfg = loadConfig();
+    assert.throws(
+      () =>
+        start({
+          ...fakeProviders(),
+          cfg: { ...cfg, ttsFailover: { ...cfg.ttsFailover, languages: ["ml-IN"] } },
+          log: () => {},
+        }),
+      /no voice for "ml-IN"/,
+    );
+  });
+
+  it("refuses to boot with an ASR failover language Deepgram cannot hear", async () => {
+    const { start } = await import("../src/server.ts");
+    const { loadConfig } = await import("@sp-i/shared/config/env.ts");
+    const cfg = loadConfig();
+    assert.throws(
+      () =>
+        start({
+          ...fakeProviders(),
+          cfg: { ...cfg, asrFailover: { ...cfg.asrFailover, languages: ["ur-IN"] } },
+          log: () => {},
+        }),
+      /cannot hear "ur-IN"/,
+    );
+  });
+
   it("has no ops event stream without OPERATOR_TOKEN, rather than an open one", async () => {
     const status = await new Promise<number>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${PORT}/events`);

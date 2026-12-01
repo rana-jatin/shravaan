@@ -1,6 +1,7 @@
 import { useTheme } from "../theme/ThemeContext";
 import { space } from "../theme/theme";
 import { Card, Chip, MetaFigure, SectionLabel, StatusDot } from "./primitives";
+import { DropletIcon } from "./icons";
 import { VitalCard } from "./VitalCard";
 import { VITAL_STATUS_COPY, livelinessCopy, relativeTime } from "../services/format";
 import type {
@@ -109,6 +110,8 @@ export function VitalsGrid({
   return (
     <section aria-label="Current vitals">
       <SectionLabel
+        icon={<DropletIcon size={20} />}
+        tint="mint"
         right={
           <Chip
             tone={live.tone === "live" ? "live" : "muted"}

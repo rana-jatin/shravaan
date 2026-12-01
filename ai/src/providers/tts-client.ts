@@ -1,12 +1,12 @@
 /**
  * The shared TTS surface.
  *
- * Unlike ASR, this interface does NOT exist because there are two providers.
- * There is one, and there will be one: no Indic TTS failover exists anywhere in
- * the stack (docs/adr/0005-tts-provider-split.md), which is exactly why Bulbul is
- * recorded as the system's accepted single point of failure.
+ * It was written when there was one provider and was expected to stay one: no
+ * Indic TTS failover existed (docs/adr/0005-tts-provider-split.md). There are two
+ * now — Bulbul, and Deepgram Flux as a standby voice that is off by default
+ * (docs/adr/0019-deepgram-tts-standby.md, providers/deepgram-tts.ts).
  *
- * It exists so the orchestrator can be constructed against something other than a
+ * It exists first so the orchestrator can be constructed against something other than a
  * live WebSocket. `Session` owns the barge-in path, the filler policy and the
  * echo-guard lifecycle, and until this interface existed none of that could be
  * tested without opening a socket to Sarvam — see docs/07-defect-register.md §9.

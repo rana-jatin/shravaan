@@ -35,6 +35,7 @@ export type DegradationKey =
   | "mem_writes_dropped"
   | "asr_failover_active"
   | "asr_unavailable"
+  | "tts_failover_active"
   | "tts_unavailable"
   | "llm_retrying"
   | "llm_unavailable"
@@ -84,9 +85,17 @@ export const DEGRADATIONS: Record<DegradationKey, DegradationSpec> = {
     // TTS is by definition still up on this path, so we can say it ourselves.
     requires_prerendered_audio: false,
   },
+  tts_failover_active: {
+    severity: "shallow",
+    // Shallow by the ledger's own rule: the conversation continues, so nothing
+    // is announced. That is a choice with a cost — the person hears their
+    // companion become somebody else mid-conversation and is not told why —
+    // and ADR 0019 records it rather than this line pretending it is free.
+    lost: "Bulbul's voice; the companion now speaks in a Deepgram voice, a different person",
+  },
   tts_unavailable: {
     severity: "mute",
-    lost: "voice. The accepted single point of failure — no Indic TTS failover exists",
+    lost: "voice. Bulbul is gone and there is no standby voice for this language, or it failed too",
     message_key: "degraded.voice_unavailable",
     // The one message that cannot be synthesised, because synthesis is what broke.
     requires_prerendered_audio: true,

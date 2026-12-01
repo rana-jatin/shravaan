@@ -208,6 +208,13 @@ export interface SessionToolHost {
   stopMedia(reason: string): void;
 
   /**
+   * What this conversation has already played, oldest first (`mediaKey`). Lets
+   * `play_music` answer "change it" with something DIFFERENT; without it the tool
+   * can only ever choose the top-ranked station again.
+   */
+  recentMedia(): readonly string[];
+
+  /**
    * This conversation's game round — start it, answer it, end it.
    *
    * ONE ACCESSOR RATHER THAN FIVE FLAT METHODS, unlike `playMedia`/`stopMedia`

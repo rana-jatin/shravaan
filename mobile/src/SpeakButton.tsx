@@ -93,17 +93,23 @@ export function SpeakButton({
           alignItems: "center",
           gap: space.x1,
           minHeight: TOUCH_MIN,
-          padding: `0 ${space.x2}px`,
+          padding: `0 ${space.x2 + space.half}px 0 ${space.x2}px`,
           borderRadius: radius.pill,
-          border: "none",
+          border: busy ? "none" : `1.5px solid ${colors.accent}`,
           background: busy ? colors.accent : colors.accentSoft,
           color: busy ? colors.accentInk : colors.accent,
           cursor: "pointer",
           transition: `background-color ${motion.fast}ms ${motion.standard}, color ${motion.fast}ms ${motion.standard}`,
         }}
       >
-        {busy ? <StopIcon size={16} /> : <SpeakerIcon size={20} />}
-        {state === "loading" ? "Starting… Stop" : state === "playing" ? "Stop" : "Read aloud"}
+        {busy ? <StopIcon size={18} /> : <SpeakerIcon size={24} />}
+        {/* What is happening AND what a tap does now, in words: the state is
+            not left to the colour change alone. */}
+        {state === "loading"
+          ? "Getting ready… tap to stop"
+          : state === "playing"
+            ? "Reading aloud… tap to stop"
+            : "Read it aloud"}
       </button>
       {error && (
         <p style={{ ...typography.body, color: colors.notice, margin: `${space.half}px 0 0` }}>

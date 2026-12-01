@@ -55,7 +55,9 @@ import {
   type LlmClient,
   type StreamChunk,
   type StreamOptions,
+  type ToolSchema,
 } from "./llm-client.ts";
+import { accumulateArgs, parseToolArgs } from "./sarvam-llm.ts";
 
 /**
  * One piece of a multimodal user message, in OpenAI's shape — which Groq
@@ -86,7 +88,29 @@ export type GroqStreamOptions = StreamOptions & {
    * routed to `cfg.groq.visionModel` without a second client.
    */
   model?: string;
+  /**
+   * OpenAI's `response_format`, passed through untouched. Only a request that
+   * asks for one carries the field, so a typed reply's body is byte-for-byte
+   * what it was. Used by the photo extractor (backend chat-photo.ts), which
+   * needs a record and not prose.
+   */
+  responseFormat?: { type: "json_object" } | { type: "json_schema"; json_schema: unknown };
 };
+
+/**
+ * A request Groq answered with a status that is not a success and not a rate
+ * limit. Still an `Error` with the message it always had; the status is there
+ * so a caller can tell "this model does not take that parameter" (400) from
+ * "Groq is down" (5xx).
+ */
+export class GroqRequestError extends Error {
+  readonly status: number;
+  constructor(status: number, detail: string) {
+    super(`Groq LLM request failed: ${status} ${detail}`);
+    this.name = "GroqRequestError";
+    this.status = status;
+  }
+}
 
 /**
  * NOTE both parameters below are WIDER than `LlmClient.stream` asks for, which
@@ -124,8 +148,16 @@ export class GroqLlm implements LlmClient {
         model: opts.model ?? this.#cfg.groq.model,
         messages,
         stream: true,
+        // Typed chat sends no tools, so its request is byte-for-byte what it was.
+        // The voice turn loop (LLM_PRIMARY=groq) sends them, and Groq speaks
+        // OpenAI's dialect for both fields directly.
+        ...(opts.tools && opts.tools.length > 0 ? { tools: opts.tools.map(toGroqTool) } : {}),
+        ...(opts.toolChoice && opts.tools && opts.tools.length > 0
+          ? { tool_choice: opts.toolChoice }
+          : {}),
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
         ...(opts.maxTokens !== undefined ? { max_tokens: opts.maxTokens } : {}),
+        ...(opts.responseFormat !== undefined ? { response_format: opts.responseFormat } : {}),
       }),
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
@@ -134,7 +166,7 @@ export class GroqLlm implements LlmClient {
       throw new RateLimitError("Groq rate limit hit.");
     }
     if (!res.ok) {
-      throw new Error(`Groq LLM request failed: ${res.status} ${await res.text().catch(() => "")}`);
+      throw new GroqRequestError(res.status, await res.text().catch(() => ""));
     }
     if (!res.body) throw new Error("Groq LLM response had no body");
 
@@ -143,6 +175,20 @@ export class GroqLlm implements LlmClient {
     let buf = "";
     let yielded = 0;
     let finishReason = "";
+    const partialCalls = new Map<number, { id: string; name: string; args: string }>();
+    const emitCalls = function* (): Generator<StreamChunk> {
+      for (const [, acc] of partialCalls) {
+        if (acc.name === "") continue;
+        yielded++;
+        yield {
+          type: "tool_call",
+          id: acc.id || `call-${acc.name}`,
+          name: acc.name,
+          args: parseToolArgs(acc.args, acc.name, opts.onWarn),
+        };
+      }
+      partialCalls.clear();
+    };
 
     for (;;) {
       const { done, value } = await reader.read();
@@ -157,6 +203,7 @@ export class GroqLlm implements LlmClient {
 
         const payload = line.slice(5).trim();
         if (payload === "[DONE]") {
+          yield* emitCalls();
           if (yielded === 0) throw new EmptyCompletionError(finishReason, 0);
           return;
         }
@@ -165,7 +212,14 @@ export class GroqLlm implements LlmClient {
           const parsed = JSON.parse(payload) as {
             choices?: Array<{
               finish_reason?: string | null;
-              delta?: { content?: string };
+              delta?: {
+                content?: string;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
+              };
             }>;
           };
           const choice = parsed.choices?.[0];
@@ -175,6 +229,14 @@ export class GroqLlm implements LlmClient {
             yielded++;
             yield { type: "text", text: content };
           }
+          for (const tc of choice?.delta?.tool_calls ?? []) {
+            const idx = tc.index ?? 0;
+            const acc = partialCalls.get(idx) ?? { id: "", name: "", args: "" };
+            if (tc.id) acc.id = tc.id;
+            if (tc.function?.name) acc.name = tc.function.name;
+            if (tc.function?.arguments) acc.args = accumulateArgs(acc.args, tc.function.arguments);
+            partialCalls.set(idx, acc);
+          }
         } catch {
           // A malformed SSE frame mid-stream is not worth failing a chat reply over.
         }
@@ -183,6 +245,24 @@ export class GroqLlm implements LlmClient {
 
     // Body ended without `[DONE]` — a truncated stream. Same accounting as the
     // clean-close path above: nothing yielded is a failed turn, not a quiet one.
+    // A call is acted on only if the model said it had finished.
+    if (finishReason !== "") yield* emitCalls();
     if (yielded === 0) throw new EmptyCompletionError(finishReason, 0);
   }
+}
+
+/**
+ * Groq validates a tool's JSON Schema where Sarvam and Deepgram do not: `required`
+ * with no `properties` is a 400 ("'required' present but 'properties' is
+ * missing", measured on get_time, which takes no arguments). So an object schema
+ * gets an explicit empty `properties`, and an empty `required` is dropped.
+ */
+function toGroqTool(t: ToolSchema): unknown {
+  const p = t.function.parameters;
+  if (typeof p !== "object" || p === null) return t;
+  const params = { ...(p as Record<string, unknown>) };
+  if (params["type"] === "object" && params["properties"] === undefined) params["properties"] = {};
+  if (Array.isArray(params["required"]) && params["required"].length === 0)
+    delete params["required"];
+  return { ...t, function: { ...t.function, parameters: params } };
 }

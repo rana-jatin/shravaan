@@ -32,7 +32,14 @@ import {
   survivability,
   type DegradationKey,
 } from "../src/domain/degradation.ts";
-import { FLUX_MULTI_COVERAGE, redundancyProfile, standbyFor } from "../src/domain/asr-failover.ts";
+import {
+  ASR_STANDBY_COVERAGE,
+  FLUX_MULTI_COVERAGE,
+  planAsrFailover,
+  redundancyProfile,
+  standbyEarFor,
+  standbyFor,
+} from "../src/domain/asr-failover.ts";
 import { ASR_STABLE_MS, reopenDecision } from "../src/domain/asr-reopen.ts";
 import { BufferedMemWriteStream } from "../src/memory/buffered-stream.ts";
 import { InMemoryMemWriteStream, type MemWriteStream } from "../src/memory/stream.ts";
@@ -333,37 +340,67 @@ describe("degradation ledger", () => {
 // ---------------------------------------------------------------------------
 
 describe("asr failover", () => {
-  it("covers two of eleven languages, and that is the whole redundancy story", () => {
-    const profile = redundancyProfile(SPEAKABLE.map((l) => l.code));
-    assert.deepEqual(profile.redundant.sort(), [...FLUX_MULTI_COVERAGE].sort());
-    assert.equal(
-      profile.singleVendor.length,
-      SPEAKABLE.length - FLUX_MULTI_COVERAGE.length,
-      "nine speakable languages have no second ASR at any stage",
+  const DEFAULT_PLAN = planAsrFailover({ languages: ["hi-IN", "en-IN"] }).plan;
+  const ALL_PLAN = planAsrFailover({ languages: SPEAKABLE.map((l) => l.code) }).plan;
+
+  it("can hear all eleven, and by default fails over the two Flux has always heard", () => {
+    // Was "two of eleven, and that is the whole redundancy story" until Nova-3
+    // listed the other nine (ADR 0020). Coverage moved; the default did not.
+    const speakable = SPEAKABLE.map((l) => l.code);
+    assert.deepEqual([...ASR_STANDBY_COVERAGE].sort(), [...speakable].sort());
+    assert.deepEqual(
+      redundancyProfile(speakable, DEFAULT_PLAN).redundant.sort(),
+      [...FLUX_MULTI_COVERAGE].sort(),
     );
+    assert.equal(redundancyProfile(speakable, ALL_PLAN).singleVendor.length, 0);
   });
 
-  it("offers the standby for Hindi", () => {
-    const d = standbyFor("hi-IN", { configured: true, current: "sarvam" });
-    assert.equal(d.available, true);
-    assert.equal(d.available && d.languageHint, "hi", "Flux wants a bare subtag, not hi-IN");
+  it("offers Flux for Hindi, with a bare subtag", () => {
+    const d = standbyFor("hi-IN", { configured: true, current: "sarvam", plan: DEFAULT_PLAN });
+    assert.equal(d.available && d.model, "flux");
+    assert.equal(d.available && d.model === "flux" && d.languageHint, "hi", "not hi-IN");
   });
 
-  it("refuses honestly for a language Deepgram cannot hear", () => {
-    const d = standbyFor("ta-IN", { configured: true, current: "sarvam" });
-    assert.equal(d.available, false);
-    assert.equal(d.available === false && d.reason, "no_coverage");
+  it("offers Nova-3 in its multilingual mode for Tamil, so a switch is still heard", () => {
+    const d = standbyFor("ta-IN", { configured: true, current: "sarvam", plan: ALL_PLAN });
+    assert.equal(d.available && d.model, "nova-3");
+    assert.equal(d.available && d.model === "nova-3" && d.language, "multi");
+  });
+
+  it("pins Nova-3 to Malayalam, Punjabi and Odia, which its multilingual mode lacks", () => {
+    for (const [code, sub] of [
+      ["ml-IN", "ml"],
+      ["pa-IN", "pa"],
+      ["or-IN", "or"],
+    ] as const) {
+      assert.deepEqual(standbyEarFor(code), { model: "nova-3", language: sub }, code);
+    }
+  });
+
+  it("separates a language left out from one nobody can hear", () => {
+    // Different incidents; a postmortem must not conflate them.
+    const left = standbyFor("ta-IN", { configured: true, current: "sarvam", plan: DEFAULT_PLAN });
+    assert.equal(left.available === false && left.reason, "not_enabled");
+    const none = standbyFor("ur-IN", { configured: true, current: "sarvam", plan: ALL_PLAN });
+    assert.equal(none.available === false && none.reason, "no_coverage");
   });
 
   it("reports an unconfigured standby as unavailable rather than as coverage", () => {
-    // These two are different incidents and must not be conflated in a postmortem.
-    const d = standbyFor("hi-IN", { configured: false, current: "sarvam" });
+    const d = standbyFor("hi-IN", { configured: false, current: "sarvam", plan: DEFAULT_PLAN });
     assert.equal(d.available === false && d.reason, "not_configured");
   });
 
   it("does not loop back to Sarvam once failed over", () => {
-    const d = standbyFor("hi-IN", { configured: true, current: "deepgram" });
+    const d = standbyFor("hi-IN", { configured: true, current: "deepgram", plan: DEFAULT_PLAN });
     assert.equal(d.available === false && d.reason, "already_failed_over");
+  });
+
+  it("refuses to plan a language Deepgram cannot hear, and warns for an untuned one", () => {
+    const { problems, warnings } = planAsrFailover({ languages: ["hi-IN", "ta", "xx-IN"] });
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!, /cannot hear "xx-IN"/);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /ta-IN fails over to Nova-3/);
   });
 });
 

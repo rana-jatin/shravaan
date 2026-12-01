@@ -37,6 +37,7 @@ import { NETWORK_FILLER_MS, NETWORK_MS } from "./external.ts";
 import type { ToolSpec } from "./registry.ts";
 import { getJson, nodeFetch, type HttpFetch } from "@sp-i/shared/providers/http.ts";
 import type { SessionToolHost } from "./types.ts";
+import { playedVideoIds, radioKey } from "./media-key.ts";
 
 export type MusicMode = "radio" | "song";
 
@@ -110,8 +111,15 @@ export function durationSeconds(iso: string): number {
  */
 export function pickSongLike(
   details: YouTubeDetail[],
+  /**
+   * Video ids already played this session. A result NOT in here wins over one that
+   * is, so "play something else" with the same search moves down the list rather
+   * than returning the same track. Only a preference: if everything found has
+   * been played, the best of them plays again, because silence is worse.
+   */
+  avoid: ReadonlySet<string> = new Set(),
 ): { id: string; title: string; artist: string | null; seconds: number } | null {
-  const usable = details
+  const all = details
     .map((v) => ({
       id: v.id ?? "",
       title: v.snippet?.title ?? "",
@@ -121,7 +129,9 @@ export function pickSongLike(
     }))
     .filter((v) => v.id !== "" && !v.live && v.seconds >= MIN_SONG_SECONDS);
 
-  if (usable.length === 0) return null;
+  if (all.length === 0) return null;
+  const fresh = all.filter((v) => !avoid.has(v.id));
+  const usable = fresh.length > 0 ? fresh : all;
 
   const inBand = usable.find((v) => v.seconds <= MAX_SONG_SECONDS);
   if (inBand) return inBand;
@@ -141,8 +151,10 @@ export function createPlayMusic(deps: MusicDeps): ToolSpec {
       "language, 'some old songs', 'put the radio on' — which starts a live " +
       "radio station and keeps playing. Use 'song' only when they name a " +
       "specific track or artist they want to hear. Tell them what you are " +
-      "putting on before it starts. To stop, the user just says so out loud; " +
-      "you do not need a tool for that.",
+      "putting on before it starts. To CHANGE the station or play something " +
+      "different, call this again: it picks one that has not just been played, " +
+      "so never say you cannot change it. To stop, the user just says so out " +
+      "loud; you do not need a tool for that.",
     parameters: {
       type: "object",
       properties: {
@@ -204,14 +216,21 @@ export function createPlayMusic(deps: MusicDeps): ToolSpec {
       };
     }
 
-    const title = hit.stations[0]!.name;
+    // Never played this session first (in the directory's own best-first order),
+    // then the one played LONGEST AGO. So asking to change cycles through every
+    // station there is; before this it replayed rank 1 each time, and "change the
+    // radio" could not change it.
+    const recent = host.recentMedia();
+    const lastPlayed = (name: string): number => recent.indexOf(radioKey(name));
+    const ordered = [...hit.stations].sort((a, b) => lastPlayed(a.name) - lastPlayed(b.name));
+    const title = ordered[0]!.name;
     host.playMedia({
       source: "radio",
       title,
       language,
-      // Every station, best first. Stations die constantly — the device tries
-      // the next rather than failing in front of the user.
-      urls: hit.stations.map((s) => s.url),
+      // Every station, the chosen one first. Stations die constantly — the device
+      // tries the next rather than failing in front of the user.
+      urls: ordered.map((s) => s.url),
     });
 
     return {
@@ -252,7 +271,7 @@ export function createPlayMusic(deps: MusicDeps): ToolSpec {
         `&key=${deps.youtubeApiKey}`,
       "youtube lookup",
     );
-    const pick = pickSongLike(details.items ?? []);
+    const pick = pickSongLike(details.items ?? [], playedVideoIds(host.recentMedia()));
     // Everything found was a Short or a live stream. Saying so is better than
     // playing an 18-second clip and calling it the song they asked for.
     if (!pick)

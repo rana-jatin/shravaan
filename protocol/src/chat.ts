@@ -79,9 +79,10 @@ export type ChatClientMessage = ChatSend;
 
 /**
  * Text as the model writes it, for showing progress. PROVISIONAL: the reply
- * is cleaned once it is complete (markdown out, a photo's printed words split
- * off), so a client replaces what it showed with `done.reply`. A photo's reply
- * sends no deltas at all, because the part that is hidden comes last.
+ * is cleaned once it is complete (markdown out), so a client replaces what it
+ * showed with `done.reply`. A photo's reply streams too, but only once the
+ * server has finished reading the photo, so its first delta comes after a
+ * longer pause than a typed message's does.
  */
 export type ChatDelta = { type: "delta"; id: ChatRequestId; text: string };
 

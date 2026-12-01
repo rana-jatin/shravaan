@@ -9,7 +9,8 @@
  *
  * DELTAS ARE PROVISIONAL. They are the model's raw text as it arrives. The
  * reply this resolves with is `done.reply`, cleaned of markdown on the server,
- * and is what the conversation keeps. A photo's reply sends no deltas.
+ * and is what the conversation keeps. A photo's deltas begin only after the server
+ * has read it, so they come after a pause, and never include the reading.
  *
  * ONE SOCKET PER INSTANCE, opened on first use and again after it drops.
  * Nothing is resent on a reconnect: a message whose socket died is an error

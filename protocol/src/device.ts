@@ -69,6 +69,13 @@ export type Hello = {
   locale_hint?: string;
   listen?: ListenMode;
   voice_id?: VoiceIdHello;
+  /**
+   * `"pcm"`: this device cannot fetch and decode a stream. On `play_media` the
+   * server decodes it and sends the audio as binary PCM frames, as it does a
+   * spoken reply, and the device may ignore the URLs. Absent: the device
+   * fetches `play_media` itself, as every device before this one did.
+   */
+  media?: "pcm";
 };
 
 export type Wake = {
@@ -373,6 +380,7 @@ export function parseDeviceMessage(raw: unknown): Parsed<DeviceToServer> {
       if (isString(raw["sid"])) hello.sid = raw["sid"];
       if (isString(raw["locale_hint"])) hello.locale_hint = raw["locale_hint"];
       if (raw["listen"] === "on_wake" || raw["listen"] === "always") hello.listen = raw["listen"];
+      if (raw["media"] === "pcm") hello.media = "pcm";
       const voiceId = parseVoiceIdHello(raw["voice_id"]);
       if (voiceId) hello.voice_id = voiceId;
       return { ok: true, message: hello };

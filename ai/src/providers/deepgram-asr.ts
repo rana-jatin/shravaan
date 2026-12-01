@@ -5,14 +5,13 @@
  * `hi-IN` and `en-IN` and nothing else in our set. Flux Multilingual is ten
  * languages of which exactly one is Indic
  * ([language prompting](https://developers.deepgram.com/docs/flux/language-prompting.md)).
- * Nine of our eleven speakable languages have no second ASR. See
- * src/domain/asr-failover.ts, which is where that gets decided; this file is only
- * the client.
+ * The other nine are heard by Nova-3 (./deepgram-nova-asr.ts, ADR 0020); which
+ * ear a language gets is decided in src/domain/asr-failover.ts, and this file is
+ * only the Flux client.
  *
- * Deepgram's TTS is irrelevant to us — Aura-2 has no Indic voice at all
- * ([TTS models](https://developers.deepgram.com/docs/tts-models-languages-overview.md)) —
- * so this is a hearing-only standby. We can keep listening in Hindi through a
- * Sarvam ASR outage; we cannot say a word through a Sarvam TTS outage.
+ * Deepgram's TTS is a separate standby with its own switch, since Flux TTS
+ * gained Indian voices (./deepgram-tts.ts, docs/adr/0019-deepgram-tts-standby.md).
+ * This file is hearing only.
  *
  * WHAT THIS PATH GIVES US THAT THE DEFAULT DOES NOT: `word.confidence`
  * ([quickstart](https://developers.deepgram.com/docs/flux/quickstart.md)). The

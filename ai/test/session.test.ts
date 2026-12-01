@@ -573,7 +573,7 @@ describe("session — ASR failover", () => {
     await waitFor(() => h.asrs.length === 3, "the failover");
 
     const spec = h.asr().spec;
-    assert.ok(spec.provider === "deepgram");
+    assert.ok(spec.provider === "deepgram" && spec.model !== "nova-3", "Hindi stays on Flux");
     assert.equal(spec.opts.languageHint, "hi", "Flux wants a bare primary subtag");
     assert.equal(h.session.state.asr_provider, "deepgram");
     assert.ok(h.session.degraded.includes("asr_failover_active"));
@@ -605,6 +605,78 @@ describe("session — ASR failover", () => {
 
     // WHEN D4 IS FIXED: #setLanguage calls updateLanguage("en") on the standby
     // ONLY — see the test below for the half that must not change.
+  });
+
+  /** ADR 0020: Nova-3 hears the nine Flux cannot, once a deployment names them. */
+  function novaSession(localeHint: string, languages: string[]) {
+    return opened({
+      cfg: testConfig({
+        asrFailover: { enabled: true, languages },
+        deepgram: { apiKey: "dg-test-key" },
+        echoGuard: {
+          suppressionWindowMs: 0,
+          requireTranscript: true,
+          selfEchoThreshold: 0.6,
+          halfDuplex: false,
+        },
+      }),
+      clock: manualClock(() => 0),
+      localeHint,
+    });
+  }
+
+  async function failOver(h: Awaited<ReturnType<typeof opened>>): Promise<void> {
+    h.asr().dropSocket(4000);
+    await waitFor(() => h.asrs.length === 2, "the reopen");
+    h.asr().dropSocket(4000);
+  }
+
+  it("fails a Tamil session over to Nova-3, multilingual, when Tamil is enabled", async () => {
+    const h = await novaSession("ta-IN", ["hi-IN", "en-IN", "ta-IN"]);
+    await failOver(h);
+    await waitFor(() => h.asrs.length === 3, "the failover");
+
+    const spec = h.asr().spec;
+    assert.ok(spec.provider === "deepgram" && spec.model === "nova-3");
+    assert.equal(spec.opts.language, "multi", "so a switch away from Tamil is still heard");
+    assert.ok(h.session.degraded.includes("asr_failover_active"));
+  });
+
+  it("pins Nova-3 to Malayalam, which its multilingual mode does not include", async () => {
+    const h = await novaSession("ml-IN", ["ml-IN"]);
+    await failOver(h);
+    await waitFor(() => h.asrs.length === 3, "the failover");
+
+    const spec = h.asr().spec;
+    assert.ok(spec.provider === "deepgram" && spec.model === "nova-3");
+    assert.equal(spec.opts.language, "ml");
+  });
+
+  it("reopens the standby with the same ear when Nova-3 drops", async () => {
+    const h = await novaSession("ta-IN", ["ta-IN"]);
+    await failOver(h);
+    await waitFor(() => h.asrs.length === 3, "the failover");
+    h.asr().dropSocket(1011);
+    await waitFor(() => h.asrs.length === 4, "the standby's reopen");
+
+    const spec = h.asr().spec;
+    assert.ok(spec.provider === "deepgram" && spec.model === "nova-3", "not back to Sarvam");
+  });
+
+  it("goes deaf rather than fail over a language the deployment left out", async () => {
+    // Nova-3 can hear Tamil; the default plan is Hindi and English only.
+    const h = await novaSession("ta-IN", ["hi-IN", "en-IN"]);
+    // With no standby the ladder reopens Sarvam until it gives up.
+    for (let i = 0; i < 12 && !h.session.degraded.includes("asr_unavailable"); i++) {
+      const before = h.asrs.length;
+      h.asr().dropSocket(4000);
+      await waitFor(
+        () => h.asrs.length > before || h.session.degraded.includes("asr_unavailable"),
+        "a reopen or giving up",
+      );
+    }
+    assert.ok(h.session.degraded.includes("asr_unavailable"), "lost hearing");
+    assert.ok(h.asrs.every((a) => a.provider === "sarvam"));
   });
 
   it("leaves the Sarvam socket on auto when the language changes", async () => {
@@ -649,6 +721,112 @@ describe("session — losing a dependency", () => {
     await settle();
 
     assert.equal(h.llm.rounds, 0, "answering here would talk over our own goodbye");
+  });
+});
+
+/** docs/adr/0019-deepgram-tts-standby.md */
+describe("session — TTS failover", () => {
+  function standbyConfig() {
+    return testConfig({
+      ttsFailover: { enabled: true },
+      deepgram: { apiKey: "dg-test-key" },
+      echoGuard: {
+        suppressionWindowMs: 0,
+        requireTranscript: true,
+        selfEchoThreshold: 0.6,
+        halfDuplex: false,
+      },
+    });
+  }
+
+  it("keeps talking in a Deepgram voice when Bulbul is gone for good", async () => {
+    const h = await opened({ cfg: standbyConfig() });
+    const bulbul = h.tts();
+
+    bulbul.emitUnavailable(new Error("bulbul unreachable after 5 attempts"));
+    await settle();
+
+    assert.equal(h.ttss.length, 2);
+    const standby = h.tts();
+    assert.equal(standby.provider, "deepgram");
+    assert.equal(standby.opts.languageCode, "hi-IN");
+    assert.equal(standby.opts.speaker, "ajay", "a Deepgram voice name, not Bulbul's speaker");
+    assert.equal(standby.connects, 1);
+    assert.equal(bulbul.closes, 1);
+    assert.ok(h.session.degraded.includes("tts_failover_active"));
+    assert.ok(!h.session.degraded.includes("tts_unavailable"), "no goodbye: the session goes on");
+
+    h.llm.script.push(says("Main yahin hoon."));
+    h.asr().utterance("Suno");
+    await waitFor(() => standby.spoken.length > 0, "a reply in the standby voice");
+    assert.deepEqual(bulbul.spoken, []);
+  });
+
+  it("does not leave a reply Bulbul never finished stuck in `speaking`", async () => {
+    const h = await opened({ cfg: standbyConfig() });
+    h.llm.script.push(says("Theek hai."));
+    h.asr().utterance("Suno");
+    await waitFor(() => h.session.phase === "speaking", "a reply under way");
+
+    // No `done` will ever come for it: Bulbul dropped the text and died.
+    h.tts().emitUnavailable();
+    await waitFor(() => h.session.phase === "listening", "the phase put back");
+  });
+
+  it("closes the session when the standby fails too", async () => {
+    const h = await opened({ cfg: standbyConfig() });
+    h.tts().emitUnavailable(new Error("bulbul"));
+    await settle();
+    h.tts().emitUnavailable(new Error("deepgram"));
+    await settle();
+
+    assert.equal(h.ttss.length, 2, "there is no third voice");
+    assert.ok(h.session.degraded.includes("tts_unavailable"));
+  });
+
+  it("closes the session for a language the deployment did not enable", async () => {
+    // Tamil has a Deepgram voice, but Early Access, and the default plan is
+    // Hindi and English only.
+    const h = await opened({ cfg: standbyConfig(), localeHint: "ta-IN" });
+    h.tts().emitUnavailable();
+    await settle();
+
+    assert.equal(h.ttss.length, 1);
+    assert.ok(h.session.degraded.includes("tts_unavailable"));
+  });
+
+  it("is off unless the deployment turns it on", async () => {
+    const h = await opened();
+    h.tts().emitUnavailable();
+    await settle();
+
+    assert.equal(h.ttss.length, 1);
+    assert.ok(h.session.degraded.includes("tts_unavailable"));
+  });
+
+  it("follows a language switch with the standby's voice for that language", async () => {
+    const h = await opened({ cfg: standbyConfig() });
+    h.tts().emitUnavailable();
+    await settle();
+    const standby = h.tts();
+
+    h.llm.script.push(says("Sure."));
+    h.asr().final("What time is it?", "en-IN", 0.99);
+    await waitFor(() => h.session.state.language === "en-IN", "the language switch");
+
+    assert.deepEqual(standby.reconfigures.at(-1), { languageCode: "en-IN", speaker: "naveen" });
+    assert.ok(!h.session.degraded.includes("tts_unavailable"));
+  });
+
+  it("closes the session on a switch to a language the standby cannot speak", async () => {
+    const h = await opened({ cfg: standbyConfig() });
+    h.tts().emitUnavailable();
+    await settle();
+
+    h.llm.script.push(says("சரி."));
+    h.asr().final("இப்போது என்ன நேரம்?", "ta-IN", 0.99);
+    await waitFor(() => h.session.degraded.includes("tts_unavailable"), "the goodbye");
+    assert.equal(h.ttss.length, 2);
   });
 });
 

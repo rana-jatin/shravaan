@@ -122,6 +122,12 @@ language:
 **A Tamil session has no redundancy at any stage.** State this plainly to whoever owns the
 availability target — it is a single-vendor profile, not a two-provider one.
 
+> **Amended 2026-12-01: the table above is history.** Nova-3 now hears all eleven
+> ([ADR 0020](0020-nova-3-asr-standby.md)) and Flux TTS speaks eight
+> ([ADR 0019](0019-deepgram-tts-standby.md)). Both are off by default and opt-in per language;
+> ADR 0020's *Consequences* table is the current profile. A Malayalam, Punjabi or Odia session
+> can now keep its hearing and still has no second voice.
+
 **The ASR router owns the speakability gate.** Because Saaras hears 12 Indian languages Bulbul
 cannot speak ([ADR 0005](0005-tts-provider-split.md)), the check against Bulbul's 11-language
 matrix belongs here — at session open and again on any mid-session switch — not at the TTS

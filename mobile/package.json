@@ -5,13 +5,17 @@
   "type": "module",
   "description": "Mobile companion UI — Groq-backed text chat by default, hands off to the existing Sarvam voice pipeline when the person asks for voice mode.",
   "scripts": {
+    "vendor:face": "node scripts/vendor-face-model.mjs",
+    "predev": "node scripts/vendor-face-model.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/vendor-face-model.mjs",
     "build": "tsc -p . --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p . --noEmit && tsc -p test --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.ts"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
     "@sp-i/protocol": "*",
     "@sp-i/web-client": "*",
     "react": "^18.3.1",

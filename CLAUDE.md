@@ -135,10 +135,10 @@ Any script also runs directly against one package: `npm run <script> -w ai`,
 `pi/README.md`.
 
 `npm run verify:*` scripts (now `-w ai`) talk to live providers and need real
-keys. They are deliberately outside `check`. `verify:vision` is the exception
-to `-w ai`: it lives in `backend/scripts/` because it sends the chat
-endpoint's own prompts, and its test photos are drawn first by
-`python backend/scripts/vision-fixtures/make.py`.
+keys. They are deliberately outside `check`. `verify:photo` (the two-hop photo pipeline) and `verify:vision` (its
+single-hop baseline) are the exceptions to `-w ai`: they live in
+`backend/scripts/` because they send the chat endpoint's own prompts, and their
+test photos are drawn first by `python backend/scripts/vision-fixtures/make.py`.
 
 **Run `npm run check` before every commit.** Not `npm test` alone: the lint and
 format gates catch a different class of problem, and a commit that skips them
@@ -234,7 +234,7 @@ environment's errors are reported in.
 
 **Residency is a decision, not a default.** Every hop is Sarvam, in India, on
 purpose. Anything that relocates a user's voice or words out of the country —
-the Deepgram ASR standby, care signals, Open-Meteo — is opt-in and says so at
+the Deepgram ASR and TTS standbys, care signals, Open-Meteo — is opt-in and says so at
 boot. Do not flip one of those defaults without reading
 `docs/05-open-questions.md` Q14.
 
@@ -383,6 +383,24 @@ paraphrase the numbers away.
   `retry: true` on a POST is ignored, and there is a test on that.
 - **Nine of eleven languages have placeholder spoken copy.** The server warns at
   boot. It is not shippable to users until a native speaker reviews it.
+- **The ASR standby has two ears.** Flux hears Hindi and English, as it always
+  did; Nova-3 hears the other nine (ADR 0020), `language=multi` for six of them
+  and pinned for Malayalam, Punjabi and Odia. Each language is opt-in
+  (`ASR_FAILOVER_LANGUAGES`, Hindi and English by default), because Nova has no
+  turn-taking: a turn ends at its `UtteranceEnd`, ~1.4 s after the last word,
+  and NOT at `speech_final`, which split a Hindi sentence at its comma live.
+  Both are `provider: "deepgram"`; `AsrSpec.model` says which.
+- **Bulbul has a standby voice now, off by default.** `TTS_FAILOVER_ENABLED`
+  (ADR 0019) lets a session whose language is in `TTS_FAILOVER_LANGUAGES`
+  (Hindi and English by default) keep talking in a Deepgram Flux voice when
+  Bulbul has spent its reconnects, for the rest of that session and never back.
+  It is a different person's voice and nobody is told; the reply in flight is
+  lost; and the companion's replies go to Deepgram (`DEEPGRAM_TTS_BASE`, India
+  by default — whether that endpoint keeps them in India is Deepgram's to say,
+  docs/05 Q14). Six of the eight languages Deepgram speaks are Early Access with
+  no number normalisation and nobody has listened to them: `npm run verify:tts
+  -- --render` writes the set. The plan is checked at boot even while the flag
+  is off. The copy is masculine, so the default voices are male.
 - **`SYSTEM_PROMPT`'s tuning was measured on a model we no longer run.** The
   numbers in its comment are for `sarvam-105b`; we run
   `sarvam-105b-conversations`. Re-tuning is open work.
@@ -586,22 +604,69 @@ paraphrase the numbers away.
   `session_closed` fires after `TTL.SESSION_SECONDS` idle, when the same person
   opens a new chat screen, or at shutdown. Until then it has no episode; the
   bridge's hour is what covers that gap.
-- **The vision model misreads and invents label lines, and the prompt is
-  built around that.** Measured with `npm run verify:vision` (numbers in its
-  header): it read an expiry date wrong in 3 of 5 replies at the old photo
-  size, added "(Dose: 1 tablet)" to a carton that says no such thing, and
-  took Groq's tiles of one photo for several. So `IMAGE_RULES`
-  (`chat-photo.ts`) says one photo, read only what is printed, never what a
-  medicine is for or how much unless printed, check the pack, and ask for a
-  closer photo; and the phone sends 1536px, smoothed. A change to any of
-  those is a change to measure, not to reason about — rerun the probe.
-- **A photo's printed words outlive its reply, briefly.** The vision model
-  writes them after a `[[PRINTED TEXT]]` marker; `splitPrinted` hides them
-  from the person and `PhotoNotes` keeps them, per conversation, for the
-  chat's idle window, so "and the expiry?" goes to the text model with the
-  words rather than re-sending a picture against a key that allows about
-  three a minute. Never kept for somebody with memory switched off, and never
-  written to `mem:writes` or the bridge.
+- **A photo is answered in two hops, and the first is never shown.** The vision
+  model reads it into a fixed JSON record (a category, plain English notes, the
+  printed words, a few safety flags); the text model — `GROQ_MODEL`, which
+  cannot see — writes the reply from that record under the rules of its
+  category: medicine, plant, outfit, bill, general, or a private document. The
+  record is parsed, retried once if it is not the record, and scrubbed in code
+  before anything keeps it (`backend/src/composition/chat-photo.ts`,
+  `chat-photo-pii.ts`). The rules are the ones the single-hop prompt was
+  measured to need — the vision model misread an expiry in 3 of 5 replies at the
+  old photo size, invented "(Dose: 1 tablet)", and took Groq's tiles of one
+  photo for several; numbers in the header of `verify-vision.ts`, which now
+  measures the old shape as a baseline. MEASURED 2026-12-01 (`npm run verify:photo`,
+  two drawn cartons, `--repeat 5`): qwen takes `json_schema` strict with an
+  image; 10/10 records parsed, none cut off, 8/8 facts, no expiry wrong. The
+  text model misspelt the brand ("Glucornorm") and dropped the check-the-pack
+  ending on a caption-less reply in the first run; with `COPY_PRINTED` and the
+  ending put after any question, the brand came back as printed 20/20 and the
+  ending was last in 16/16 replies that gave the expiry. Hindi read cleanly.
+  TAMIL STILL GARBLES WORDS around correct values ("500 மெகா" for 500 mg), so
+  an explicit Tamil reply is not ready. Drawn cartons, so the reading numbers
+  are optimistic. A change to the prompt or the rules is a change to measure.
+- **Only an ID or a card makes a photo private, and a private photo is dropped
+  whole.** Aadhaar, PAN, a card number that passes Luhn, and a passport, voter or
+  licence number beside its name make the whole record `sensitive_pii`: the
+  words and notes are replaced by one fixed sentence, nothing is noted for a
+  follow-up (and the last photo's notes are cleared), nothing reaches `mem:writes`
+  or the bridge, and the reply says it will not keep or repeat any numbers. It
+  does NOT say it did not read them: the photo has already gone to Groq. A
+  one-time code, CVV or UPI/ATM PIN is hidden in place and the rest of the
+  document stays. A bill's account number is let through, by decision
+  (2026-12-01); the one crossing is a bill number printed in 4-4-4 groups that
+  starts 2-9, which reads as an Aadhaar and is blocked. The model's own
+  `sensitive_pii` is trusted, and the code is the second guard, not the first.
+- **A photo's reading is kept for a follow-up, briefly, and never written down.**
+  `PhotoNotes` holds the record per conversation for the chat's idle window, so
+  "and the expiry?" goes to the text model with the same category rules and no
+  second photo against a key that allows about three a minute. Never kept for
+  somebody with memory switched off. The notes are NOT written to `mem:writes`
+  or the bridge: a monitor's display is in them, and what reaches those is the
+  reply and a "(sent a photo)" marker, as before. So the voice line cannot be
+  asked "what was the batch number?" about a photo; only the chat can.
+- **Faces are blurred on the phone, before upload, and it fails open.**
+  `mobile/src/faceBlur.ts` runs Google's MediaPipe face detector (BlazeFace, in
+  WASM, on the CPU — ML Kit is a native SDK and cannot run in a web page) on the
+  downscaled canvas and mosaics each face, grown by 35%, before the JPEG is
+  made. The model and runtime are served from the app's own origin
+  (`npm run vendor:face -w mobile`, which `dev` and `build` run first), never
+  fetched from a CDN by the phone. If they are missing or fail to load, the
+  photo goes out as it is; nothing on screen may say faces are hidden for
+  certain. On the whole picture the short-range model missed a face 11% of the
+  frame wide — a person beside the carton they held up went to Groq unblurred —
+  so it looks again in overlapping tiles, held to a stricter bar because the
+  tiles also "found" a face in a carton's printed text (`faceRegions.ts` has
+  the numbers, from one portrait and two labels). It still misses a face under
+  about 6% of the long side, and does nothing about an ID held in a hand. RUN IN REAL CHROME (headless, desktop, 2026-12-01): it
+  found the one face in a portrait and blurred it through `fileToDataUrl`, found
+  none on a drawn label, and with the model blocked it logged and sent the photo
+  unblurred. NOT run on a phone, with several faces, or through the Chat tab.
+- **A photo with no caption is answered in English, and one with a caption in
+  the caption's language.** That is the only thing the chat says about
+  language: no stored preference, no locale hint (the stored language is a
+  seed for the voice line, above). An explicit language is the next step and
+  waits on `verify:photo -- --only language`.
 
 - **`frontend/` and `pi/` are wiring-proof starters, not products.** The
   frontend shows connection status against the device protocol, and an
@@ -646,4 +711,4 @@ paraphrase the numbers away.
 | `docs/07-defect-register.md` | Known defects, with the mechanism for each. |
 | `docs/08-follow-ups.md` | What was deliberately not done, and why. |
 | `CONTRIBUTING.md` | Adding a capability, and the rules that go with it. |
-| `docs/adr/` | Eighteen decisions, including the ones still Proposed. |
+| `docs/adr/` | Twenty decisions, including the ones still Proposed. |

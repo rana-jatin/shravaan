@@ -66,7 +66,8 @@ import { atLevel } from "@sp-i/shared/domain/log.ts";
 import { nodeStreamFetch, type HttpFetch, type StreamFetch } from "@sp-i/shared/providers/http.ts";
 import type { AsrFactory, LlmFactory, TtsFactory } from "@sp-i/ai/providers/factories.ts";
 import { assertMatrixIntegrity, SPEAKABLE } from "@sp-i/ai/domain/languages.ts";
-import { redundancyProfile } from "@sp-i/ai/domain/asr-failover.ts";
+import { planTtsFailover, ttsRedundancyProfile } from "@sp-i/ai/domain/tts-failover.ts";
+import { planAsrFailover, redundancyProfile } from "@sp-i/ai/domain/asr-failover.ts";
 import { pendingNativeReview } from "@sp-i/ai/copy/refusals.ts";
 import { pendingCopyReview } from "@sp-i/ai/copy/fillers.ts";
 import { SessionRegistry } from "@sp-i/ai/orchestrator/session-registry.ts";
@@ -161,6 +162,27 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   const deviceAuth = buildDeviceAuth(cfg, log, fetch);
   // The same, for whoever watches the ops event stream. Null is no stream.
   const operator = buildOperatorAuth(cfg, log);
+
+  // The TTS standby's plan is checked here, not on the first outage: a language
+  // Deepgram has no voice for, or a voice that does not exist, is a standby the
+  // deployment believes it has and does not. Checked even while disabled, so
+  // turning the flag on later cannot be the moment a typo is found.
+  const ttsPlan = planTtsFailover(cfg.ttsFailover);
+  // The same for the ear: a language Deepgram cannot hear is a standby that is
+  // not there.
+  const asrPlan = planAsrFailover(cfg.asrFailover);
+  if (asrPlan.problems.length > 0) {
+    throw new Error(
+      `ASR failover is misconfigured:\n  - ${asrPlan.problems.join("\n  - ")}\n` +
+        "See docs/adr/0020-nova-3-asr-standby.md.",
+    );
+  }
+  if (ttsPlan.problems.length > 0) {
+    throw new Error(
+      `TTS failover is misconfigured:\n  - ${ttsPlan.problems.join("\n  - ")}\n` +
+        "See docs/adr/0019-deepgram-tts-standby.md.",
+    );
+  }
 
   const pending = [
     ...pendingNativeReview().map((p) => p.language),
@@ -280,16 +302,98 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
   holdingAudio.load();
 
   // State the availability profile at boot rather than during an incident.
-  const redundancy = redundancyProfile(SPEAKABLE.map((l) => l.code));
+  for (const warning of asrPlan.warnings) log("warn", "asr failover", { warning });
+  const redundancy = redundancyProfile(
+    SPEAKABLE.map((l) => l.code),
+    cfg.asrFailover.enabled ? asrPlan.plan : new Set(),
+  );
   log(cfg.asrFailover.enabled ? "info" : "warn", "asr failover", {
     enabled: cfg.asrFailover.enabled,
     key_present: cfg.deepgram.apiKey !== null,
     redundant_languages: redundancy.redundant,
     single_vendor_languages: redundancy.singleVendor.length,
-    tts_failover: "none, for any language — docs/adr/0005-tts-provider-split.md",
+    endpoint: cfg.deepgram.wsBase,
     residency: cfg.asrFailover.enabled
-      ? "ENABLED: a failover sends audio to Deepgram, which publishes no India region"
-      : "disabled by default; enabling relocates audio out of India (docs/05 Q14)",
+      ? "ENABLED: a failover sends audio to Deepgram at the endpoint above (docs/05 Q14)"
+      : "disabled by default; enabling sends audio to Deepgram (docs/05 Q14)",
+  });
+
+  if (cfg.llm.primary === "openai") {
+    log("warn", "llm primary", {
+      provider: "openai-compatible",
+      model: cfg.openaiCompat.model,
+      endpoint: cfg.openaiCompat.base,
+      residency:
+        "ENABLED: every turn's prompt and the memory distiller's transcripts go to this endpoint; " +
+        "whether that stays in India is the deployment region's contract to state (docs/05 Q14)",
+      caution:
+        "tool calling and latency are properties of the deployment: `npm run verify:llm -- --provider openai` measures this one (docs/adr/0021)",
+    });
+  }
+  if (cfg.llm.primary === "deepgram") {
+    log("warn", "llm primary", {
+      provider: "deepgram",
+      model: cfg.deepgram.llmModel,
+      endpoint: cfg.deepgram.llmBase,
+      residency:
+        "ENABLED: every turn's prompt (name, remembered facts, readings if enabled) and the " +
+        "memory distiller's transcripts go to Deepgram's global endpoint",
+      training: cfg.deepgram.llmMipOptOut
+        ? "opted out of Deepgram's Model Improvement Program"
+        : "Deepgram KEEPS every request for training (think-fast requires it)",
+      early_access: "contract customers only; Deepgram says not for production",
+      caution:
+        "tool calling measured 77% on the repo's scenarios, against Sarvam's 7/7 contract: " +
+        "it can say it did something and not call the tool (docs/adr/0021, npm run verify:llm)",
+    });
+  }
+
+  // Who serves FIRST, stated on its own line so nobody has to infer it from the
+  // standby lines around it. Deepgram first is not an incident-response side
+  // effect like the failover: it is every conversation, all the time.
+  if (cfg.asrFailover.primary === "deepgram") {
+    log("warn", "asr primary", {
+      provider: "deepgram",
+      languages: [...asrPlan.plan],
+      others: "Sarvam",
+      standby: "Sarvam, for every language, with no flag",
+      endpoint: cfg.deepgram.wsBase,
+      residency: "ENABLED: every word spoken in these languages goes to Deepgram (docs/05 Q14)",
+    });
+    if (asrPlan.plan.size === 0) {
+      log("warn", "asr primary", { warning: "ASR_FAILOVER_LANGUAGES is empty: Sarvam hears all" });
+    }
+  }
+  if (cfg.ttsFailover.primary === "deepgram") {
+    log("warn", "tts primary", {
+      provider: "deepgram",
+      voices: Object.fromEntries(ttsPlan.plan),
+      others: "Bulbul",
+      standby: "Bulbul, for every language, with no flag",
+      endpoint: cfg.deepgram.ttsBase,
+      residency: "ENABLED: every reply's text in these languages goes to Deepgram",
+      note: "a different voice from Bulbul's, in every conversation",
+    });
+    if (ttsPlan.plan.size === 0) {
+      log("warn", "tts primary", { warning: "TTS_FAILOVER_LANGUAGES is empty: Bulbul speaks all" });
+    }
+  }
+
+  for (const warning of ttsPlan.warnings) log("warn", "tts failover", { warning });
+  const ttsRedundancy = ttsRedundancyProfile(
+    SPEAKABLE.map((l) => l.code),
+    cfg.ttsFailover.enabled ? ttsPlan.plan : new Map(),
+  );
+  log(cfg.ttsFailover.enabled ? "info" : "warn", "tts failover", {
+    enabled: cfg.ttsFailover.enabled,
+    key_present: cfg.deepgram.apiKey !== null,
+    redundant_languages: ttsRedundancy.redundant,
+    voices: Object.fromEntries(cfg.ttsFailover.enabled ? ttsPlan.plan : []),
+    single_vendor_languages: ttsRedundancy.singleVendor.length,
+    endpoint: cfg.deepgram.ttsBase,
+    note: cfg.ttsFailover.enabled
+      ? "a Bulbul outage moves a session in these languages to a different voice, and sends its replies' text to Deepgram"
+      : "disabled by default: a Bulbul outage ends every session (docs/adr/0019-deepgram-tts-standby.md)",
   });
 
   // One port for both surfaces: the device WebSocket upgrades on it, and the
@@ -335,6 +439,9 @@ export function start(overrides: BootOverrides = {}): ServerHandle {
     // The motion stream, to the fall model. Empty unless FALL_DETECTOR_URL.
     // See ai/src/capabilities/fall.ts.
     motion: capabilities.motionHandlers,
+    // Radio for a device with no decoder (the ESP32). Only run for a hello
+    // that says `media: "pcm"`; see transport/pcm-media-relay.ts.
+    ...(cfg.music.enabled ? { pcmRelay: { ffmpegPath: cfg.music.ffmpegPath } } : {}),
     session: {
       cfg,
       store,

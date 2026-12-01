@@ -7,13 +7,24 @@ import { SpeakButton } from "./SpeakButton";
 import { useDeviceSocket } from "./useDeviceSocket";
 import { useDeviceTalk } from "./useDeviceTalk";
 import { haptics } from "./services/haptics";
-import { CameraIcon, GlobeIcon, MicIcon, StopIcon } from "./components/icons";
-import { TOUCH_MIN, usePressState } from "./components/primitives";
+import {
+  CameraIcon,
+  CheckIcon,
+  CompanionDeviceIcon,
+  GlobeIcon,
+  MicIcon,
+  PhoneIcon,
+  RefreshIcon,
+  StopIcon,
+} from "./components/icons";
+import { Button, IconBadge, TOUCH_MIN, usePressState } from "./components/primitives";
+import { useToast } from "./components/Toast";
+import { VoiceOrb, type OrbState } from "./components/VoiceOrb";
 import { useTheme } from "./theme/ThemeContext";
 import { motion, radius, space, typography } from "./theme/theme";
 
 /** What the screen says under the mic, per connection state: a title and a plain next step. */
-const READY = { title: "Tap to talk", hint: "I’m ready when you are" };
+const READY = { title: "Ready when you are", hint: "Tap Start talking, and say hello" };
 const STATUS: Record<string, { title: string; hint: string }> = {
   idle: { title: "Connecting…", hint: "One moment" },
   connecting: { title: "Connecting…", hint: "One moment" },
@@ -21,6 +32,33 @@ const STATUS: Record<string, { title: string; hint: string }> = {
   closed: { title: "Disconnected", hint: "Tap Reconnect below to start again" },
   error: { title: "Couldn’t connect", hint: "Check the connection, then tap Reconnect" },
 };
+
+/**
+ * The eleven languages in their own script, for the picker. Display only: the
+ * code sent is the server's (`SPEAKABLE_LANGUAGES`), and a code missing here
+ * falls back to its English name, so a twelfth language on the server cannot
+ * break the picker. Somebody looking for their language looks for it written
+ * the way they read it.
+ */
+const NATIVE_NAME: Record<string, string> = {
+  "hi-IN": "हिन्दी",
+  "bn-IN": "বাংলা",
+  "ta-IN": "தமிழ்",
+  "te-IN": "తెలుగు",
+  "gu-IN": "ગુજરાતી",
+  "kn-IN": "ಕನ್ನಡ",
+  "ml-IN": "മലയാളം",
+  "mr-IN": "मराठी",
+  "pa-IN": "ਪੰਜਾਬੀ",
+  "or-IN": "ଓଡ଼ିଆ",
+  "en-IN": "English",
+};
+
+function languageName(code: string): { native: string; english: string } {
+  if (!code) return { native: "Automatic", english: "I’ll follow your language" };
+  const english = SPEAKABLE_LANGUAGES.find((l) => l.code === code)?.name ?? code;
+  return { native: NATIVE_NAME[code] ?? english, english };
+}
 
 /**
  * What the call is talked through: this screen's own microphone and speaker,
@@ -68,10 +106,10 @@ type Shown = {
  * would, instead of quietly streaming audio in a tab nobody is looking at.
  *
  * TWO THINGS TO TALK THROUGH, where the server offers the second
- * (TAP_TO_TALK_ENABLED). "This device" is the call above. "Companion device"
+ * (TAP_TO_TALK_ENABLED). "This phone" is the call above. "My companion device"
  * hangs that call up and has the tap wake the device in the room instead (the
  * ESP32), which answers on its own speaker: see services/deviceTalk.ts. A
- * second tap, or switching back to "This device", switches its microphone off
+ * second tap, or switching back to "This phone", switches its microphone off
  * at once. Never both at once, because two open ears in one room both answer,
  * and each hears the other's reply.
  *
@@ -91,12 +129,33 @@ type Shown = {
  * answer it. What is not handled: the call and a reading can still talk over
  * each other, if the call speaks — a reminder, say — while one is playing.
  * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * THE ORB IS THE BUTTON. One large control in the middle of the screen, with
+ * its action written on it ("Start talking", "Stop"), and the state in words
+ * under it in a live region. The orb's motion repeats what the words say; see
+ * VoiceOrb for which states it can honestly show.
+ *
+ * A LANGUAGE IS CHOSEN BEFORE A CALL, OR BY RESTARTING ONE. The language rides
+ * on the hello, so it cannot change inside a call. It used to be a select that
+ * went grey while connected, with a note saying to disconnect first; now a
+ * choice made during a call says, on the button itself, that it restarts the
+ * call in that language — the person's own tap, never a silent hang-up.
  */
 export function VoicePanel() {
-  const { colors, cardShadow } = useTheme();
+  const { colors, gradients } = useTheme();
+  const toast = useToast();
   const [locale, setLocale] = useState("");
-  const { status, talking, error, connect, disconnect, toggleTalk, setMicMuted } =
-    useDeviceSocket();
+  const {
+    status,
+    talking,
+    speaking,
+    lastSid,
+    error,
+    connect,
+    disconnect,
+    toggleTalk,
+    setMicMuted,
+  } = useDeviceSocket();
   const [through, setThrough] = useState<Through>(storedThrough);
   const talk = useDeviceTalk(through === "companion");
   // Offered only where the server has tap to talk and admits this phone. Not
@@ -118,8 +177,7 @@ export function VoicePanel() {
   // This screen's own call is open only while it is the one talked through.
   // Two open ears in one room both answer, and each hears the other's reply.
   // On mount, and on every switch — not on `locale`: changing that takes
-  // effect on the next connect, same as the dashboard's
-  // disabled-while-connected select below.
+  // effect on the next connect (see `chooseLanguage`).
   useEffect(() => {
     if (mode === "here") connect(WS_BASE, { localeHint: locale || undefined });
     else disconnect();
@@ -127,7 +185,14 @@ export function VoicePanel() {
   }, [mode]);
 
   function choose(next: Through) {
-    if (next !== through) haptics.selection();
+    if (next !== through) {
+      haptics.selection();
+      toast(
+        next === "companion"
+          ? "Now talking through your companion device"
+          : "Now talking through this phone",
+      );
+    }
     // Leaving the companion switches its microphone off now, rather than
     // after its quiet pause: the screen is about to open its own, and the two
     // must never both be listening.
@@ -138,6 +203,26 @@ export function VoicePanel() {
 
   const connected = status === "ready";
   const looking = shown !== null && shown.answer === null && shown.error === null;
+  const busy = connected || status === "connecting";
+
+  /**
+   * A language chosen while a call is open restarts the call in it: the
+   * language is sent in the hello, and the hello has been sent. Chosen with
+   * no call open, it waits for the next connect, as the old select did.
+   */
+  function chooseLanguage(code: string) {
+    if (code === locale) return;
+    haptics.selection();
+    setLocale(code);
+    const named = code ? languageName(code).english : "Automatic";
+    if (busy) {
+      disconnect();
+      connect(WS_BASE, { localeHint: code || undefined });
+      toast(code ? `Restarting the call in ${named}` : "Restarting the call in your language");
+    } else {
+      toast(`Language set to ${named}`);
+    }
+  }
 
   async function show(image: string) {
     const mine = ++sends.current;
@@ -182,16 +267,37 @@ export function VoicePanel() {
     void show(image);
   }
 
-  const busy = connected || status === "connecting";
   const companion = talk.status?.available ? talk.status : null;
   const said =
     mode === "companion"
       ? companionSays(talk.status, talk.busy)
       : connected
-        ? talking
-          ? { title: "Listening…", hint: "Tap the button when you’re done" }
-          : READY
-        : (STATUS[status] ?? { title: status, hint: "" });
+        ? speaking
+          ? {
+              title: "Speaking…",
+              hint: talking ? "You can talk over me at any time" : "Tap Start talking to answer",
+            }
+          : talking
+            ? { title: "Listening…", hint: "Take your time. Tap Stop when you’re done." }
+            : READY
+        : status === "connecting" && lastSid !== null
+          ? { title: "Reconnecting…", hint: "One moment" }
+          : (STATUS[status] ?? { title: status, hint: "" });
+
+  const orb: OrbState =
+    mode === "companion"
+      ? companionOrb(talk.status, talk.busy)
+      : status === "ready"
+        ? speaking
+          ? "speaking"
+          : talking
+            ? "listening"
+            : "ready"
+        : status === "closed" || status === "error"
+          ? "disconnected"
+          : lastSid !== null
+            ? "reconnecting"
+            : "connecting";
 
   return (
     <div
@@ -201,109 +307,88 @@ export function VoicePanel() {
         alignItems: "center",
         height: "100%",
         overflowY: "auto",
-        padding: `${space.x3}px ${space.x2}px`,
-        gap: space.x3,
+        padding: `${space.x2}px ${space.x2}px ${space.x4}px`,
+        gap: space.x2,
+        background: gradients.glow,
       }}
     >
-      {offered && <ThroughSwitch value={mode} onChange={choose} />}
-
-      {mode === "here" && (
-        <div style={{ width: "100%", maxWidth: 360 }}>
-          <label
-            style={{
-              ...typography.label,
-              display: "flex",
-              alignItems: "center",
-              gap: space.x1,
-              color: colors.textMuted,
-            }}
-          >
-            <GlobeIcon size={16} />
-            Language
-          </label>
-          <select
-            value={locale}
-            onChange={(e) => setLocale(e.target.value)}
-            disabled={busy}
-            aria-label="Language"
-            style={{
-              ...typography.heading,
-              display: "block",
-              width: "100%",
-              minHeight: 48,
-              marginTop: space.x1,
-              padding: `0 ${space.x2}px`,
-              borderRadius: radius.md,
-              border: `1px solid ${colors.borderStrong}`,
-              background: colors.card,
-              color: colors.text,
-              opacity: busy ? 0.7 : 1,
-            }}
-          >
-            <option value="">Automatic</option>
-            {SPEAKABLE_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-          {/* The language is sent when the call opens, so it is fixed while one
-            is open. Saying how to change it beats a control that just ignores
-            the tap. */}
-          {connected && (
-            <p
-              style={{
-                ...typography.caption,
-                color: colors.textFaint,
-                margin: `${space.half}px 0 0`,
-              }}
-            >
-              To change it, tap Disconnect below, choose, then Reconnect.
-            </p>
-          )}
-        </div>
+      {offered && (
+        <DeviceChoice
+          value={mode}
+          onChange={choose}
+          phoneState={
+            mode !== "here"
+              ? "Not in use"
+              : connected
+                ? "In a call"
+                : status === "connecting"
+                  ? "Connecting…"
+                  : "Not connected"
+          }
+          companionState={
+            talk.status === null
+              ? "Checking…"
+              : !talk.status.available
+                ? "Can’t reach the server"
+                : talk.status.devices === 0
+                  ? "Not connected"
+                  : talk.status.listening
+                    ? "Listening"
+                    : "Switched on"
+          }
+          companionOn={companion !== null && companion.devices > 0}
+        />
       )}
+
+      {mode === "here" && <LanguagePicker value={locale} onChange={chooseLanguage} inCall={busy} />}
 
       <div
         style={{
-          flex: 1,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
+          gap: space.x1,
+          minHeight: 300,
           justifyContent: "center",
-          gap: space.x2,
-          minHeight: 260,
+          // Grows into spare height, never shrinks below its content: in a
+          // scrolling flex column a shrinking child overlaps the next one.
+          flex: "1 0 auto",
         }}
       >
         {mode === "here" ? (
-          <MicButton connected={connected} talking={talking} onPress={toggleTalk} />
+          <OrbButton
+            state={orb}
+            enabled={connected}
+            talking={talking}
+            onPress={() => {
+              haptics.impact();
+              toggleTalk();
+            }}
+          />
         ) : (
           // A tap while it listens is the stop: its microphone goes off now, not
           // after the quiet pause it would otherwise wait for.
-          <MicButton
+          <OrbButton
+            state={orb}
             // Enabled whenever the server offers it, even with no device
             // seen yet or a tap in flight: a tap with no device answers with
             // why (talk.problem), and one in flight is ignored, so the button
             // does not flicker grey between wake and stop.
-            connected={companion !== null}
+            enabled={companion !== null}
             talking={companion?.listening ?? false}
             onPress={() => {
               if (talk.busy) return;
+              haptics.impact();
               if (companion?.listening) talk.sleep();
               else talk.wake();
             }}
           />
         )}
-        <div aria-live="polite" style={{ textAlign: "center" }}>
+        <div aria-live="polite" style={{ textAlign: "center", maxWidth: 340 }}>
           <p style={{ ...typography.title, margin: 0, color: colors.text }}>{said.title}</p>
           {said.hint && (
             <p
-              style={{
-                fontSize: 16,
-                lineHeight: 1.45,
-                margin: `${space.half}px 0 0`,
-                color: colors.textMuted,
-              }}
+              style={{ ...typography.body, margin: `${space.half}px 0 0`, color: colors.textMuted }}
             >
               {said.hint}
             </p>
@@ -313,59 +398,109 @@ export function VoicePanel() {
               {talk.problem}
             </p>
           )}
+          {mode === "here" && error && (
+            <p style={{ ...typography.body, color: colors.notice, margin: `${space.x1}px 0 0` }}>
+              {error}
+            </p>
+          )}
         </div>
       </div>
 
-      <div
+      {mode === "here" && (
+        <div
+          style={{
+            width: "100%",
+            maxWidth: 400,
+            display: "flex",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          {busy ? (
+            <Button
+              onPress={() => {
+                haptics.selection();
+                disconnect();
+              }}
+              hint="Hangs up this phone's call. You can reconnect at any time."
+            >
+              End call
+            </Button>
+          ) : (
+            <Button
+              variant="accent"
+              size="lg"
+              fullWidth
+              icon={<RefreshIcon size={22} />}
+              onPress={() => {
+                haptics.impact();
+                connect(WS_BASE, { localeHint: locale || undefined });
+              }}
+              hint="Starts the call again"
+            >
+              Reconnect
+            </Button>
+          )}
+        </div>
+      )}
+
+      <section
+        aria-label="Show a photo"
         style={{
           width: "100%",
-          maxWidth: 360,
+          maxWidth: 400,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
+          marginTop: space.x1,
+          flexShrink: 0,
         }}
       >
         {shown && (
           <div
+            data-motion="enter"
             style={{
               alignSelf: "stretch",
               display: "flex",
               gap: space.x1_5,
               marginBottom: space.x1_5,
-              padding: space.x1_5,
+              padding: space.x2,
               borderRadius: radius.lg,
               background: colors.card,
               border: `1px solid ${colors.border}`,
-              boxShadow: cardShadow,
               textAlign: "left",
               // A long label must not push the call's own controls off screen.
-              maxHeight: "38vh",
+              maxHeight: "42vh",
               overflowY: "auto",
+              animation: `sh-bubble-in ${motion.base}ms ${motion.standard} both`,
             }}
           >
             <img
               src={shown.image}
               alt="The photo you showed"
               style={{
-                width: 60,
-                height: 60,
+                width: 76,
+                height: 76,
                 objectFit: "cover",
-                borderRadius: radius.sm,
+                borderRadius: radius.md,
                 flexShrink: 0,
               }}
             />
             <div
               style={{
+                ...typography.body,
                 flex: 1,
                 minWidth: 0,
                 color: colors.text,
-                fontSize: 16,
-                lineHeight: 1.5,
                 whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",
               }}
             >
-              {looking && <span style={{ color: colors.textMuted }}>Looking at your picture…</span>}
+              {looking && (
+                <span role="status" style={{ color: colors.textMuted }}>
+                  Looking at your picture…
+                </span>
+              )}
               {shown.answer && (
                 <>
                   {shown.answer.reply}
@@ -381,7 +516,8 @@ export function VoicePanel() {
                   {shown.answer.shared && (
                     <p
                       style={{
-                        ...typography.body,
+                        ...typography.label,
+                        fontWeight: 500,
                         color: colors.textMuted,
                         margin: `${space.x1}px 0 0`,
                       }}
@@ -393,10 +529,18 @@ export function VoicePanel() {
               )}
               {shown.error && (
                 <>
-                  <span style={{ color: colors.notice }}>{shown.error}</span>
+                  <span role="alert" style={{ color: colors.notice }}>
+                    {shown.error}
+                  </span>
                   {shown.retryable && (
                     <div style={{ marginTop: space.x1 }}>
-                      <QuietButton onClick={() => void show(shown.image)}>Try again</QuietButton>
+                      <Button
+                        variant="soft"
+                        icon={<RefreshIcon size={20} />}
+                        onPress={() => void show(shown.image)}
+                      >
+                        Try again
+                      </Button>
                     </div>
                   )}
                 </>
@@ -416,13 +560,15 @@ export function VoicePanel() {
           onChange={(e) => void handlePick(e)}
           style={{ display: "none" }}
         />
-        <QuietButton
-          onClick={() => cameraRef.current?.click()}
+        <Button
+          variant="soft"
+          onPress={() => cameraRef.current?.click()}
           disabled={looking}
-          icon={<CameraIcon size={20} />}
+          icon={<CameraIcon size={22} />}
+          hint="Opens the camera. I'll tell you what I see."
         >
-          {shown ? "Show another photo" : "Show a photo"}
-        </QuietButton>
+          {shown ? "Show another photo" : "Show me a photo"}
+        </Button>
         <p
           style={{
             ...typography.caption,
@@ -443,42 +589,24 @@ export function VoicePanel() {
           )}
         </p>
         {pickError && (
-          <p style={{ ...typography.body, color: colors.notice, margin: `${space.half}px 0 0` }}>
+          <p
+            role="alert"
+            style={{ ...typography.body, color: colors.notice, margin: `${space.half}px 0 0` }}
+          >
             {pickError}
           </p>
         )}
-      </div>
-
-      {mode === "here" && (
-        <div style={{ textAlign: "center" }}>
-          {error && (
-            <p style={{ ...typography.body, color: colors.notice, margin: `0 0 ${space.x1}px` }}>
-              {error}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() =>
-              busy ? disconnect() : connect(WS_BASE, { localeHint: locale || undefined })
-            }
-            style={{
-              ...typography.heading,
-              minHeight: TOUCH_MIN,
-              padding: `0 ${space.x2}px`,
-              border: "none",
-              background: "transparent",
-              color: busy ? colors.textMuted : colors.accent,
-              textDecoration: "underline",
-              textUnderlineOffset: 4,
-              cursor: "pointer",
-            }}
-          >
-            {busy ? "Disconnect" : "Reconnect"}
-          </button>
-        </div>
-      )}
+      </section>
     </div>
   );
+}
+
+/** The orb's state while the companion device is the one talked through. */
+function companionOrb(status: ReturnType<typeof useDeviceTalk>["status"], busy: boolean): OrbState {
+  if (status === null) return "connecting";
+  if (!status.available || status.devices === 0) return "disconnected";
+  if (busy) return "working";
+  return status.listening ? "listening" : "ready";
 }
 
 /** The words under the mic while the companion device is the one talked through. */
@@ -509,201 +637,389 @@ function companionSays(
   if (status.listening) {
     return {
       title: "Listening on the companion device…",
-      hint: "Speak to it, and it answers on its own speaker. Tap the button to switch its mic off.",
+      hint: "Speak to it, and it answers on its own speaker. Tap Stop to switch its mic off.",
     };
   }
   return {
-    title: "Tap to talk",
-    hint: "The companion device will listen, and answer on its own speaker",
+    title: "Ready when you are",
+    hint: "Tap Start talking. The companion device will listen, and answer on its own speaker.",
   };
 }
 
 /**
- * This screen, or the companion device: one control with one answer, so a
- * radio group rather than two buttons. Only shown where the server offers the
- * companion (see `offered`), so it never presents a choice that cannot work.
+ * The orb as a button: one large target with its action written on it. The
+ * label is the action a tap takes now; the words under it (in VoicePanel) are
+ * the state. Disabled while there is no call to talk into, and then the
+ * screen's Reconnect is the thing to press.
  */
-function ThroughSwitch({ value, onChange }: { value: Through; onChange: (next: Through) => void }) {
-  const { colors } = useTheme();
-  const options: Array<{ id: Through; label: string }> = [
-    { id: "here", label: "This device" },
-    { id: "companion", label: "Companion device" },
-  ];
+function OrbButton({
+  state,
+  enabled,
+  talking,
+  onPress,
+}: {
+  state: OrbState;
+  enabled: boolean;
+  talking: boolean;
+  onPress: () => void;
+}) {
+  const { colors, gradients } = useTheme();
+  const { pressed, handlers } = usePressState();
   return (
-    <div style={{ width: "100%", maxWidth: 360 }}>
+    <button
+      type="button"
+      onClick={onPress}
+      disabled={!enabled}
+      aria-label={talking ? "Stop talking" : "Start talking"}
+      aria-pressed={talking}
+      {...handlers}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 0,
+        padding: 0,
+        border: "none",
+        background: "transparent",
+        borderRadius: radius.xl,
+        cursor: enabled ? "pointer" : "default",
+        transform: pressed && enabled ? "scale(0.97)" : undefined,
+        transition: `transform ${motion.fast}ms ${motion.standard}`,
+      }}
+    >
+      <VoiceOrb state={state} size={164}>
+        {talking ? <StopIcon size={44} /> : <MicIcon size={56} strokeWidth={1.8} />}
+      </VoiceOrb>
+      <span
+        aria-hidden="true"
+        style={{
+          ...typography.heading,
+          marginTop: -space.x2,
+          minHeight: TOUCH_MIN,
+          minWidth: 180,
+          padding: `0 ${space.x3}px`,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: space.x1,
+          borderRadius: radius.pill,
+          background: enabled ? (talking ? colors.card : gradients.primary) : colors.track,
+          color: enabled ? (talking ? colors.accent : colors.accentInk) : colors.textMuted,
+          border: talking && enabled ? `2px solid ${colors.accent}` : "2px solid transparent",
+          boxShadow: enabled ? "0 6px 18px rgba(40, 107, 102, 0.18)" : undefined,
+        }}
+      >
+        {enabled ? (
+          talking ? (
+            <>
+              <StopIcon size={16} /> Stop
+            </>
+          ) : (
+            <>
+              <MicIcon size={20} /> Start talking
+            </>
+          )
+        ) : (
+          "Not connected"
+        )}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * This phone, or the companion device: one control with one answer, so a
+ * radio group — of two cards, each saying what it is and whether it is on.
+ * Only shown where the server offers the companion (see `offered`), so it
+ * never presents a choice that cannot work.
+ */
+function DeviceChoice({
+  value,
+  onChange,
+  phoneState,
+  companionState,
+  companionOn,
+}: {
+  value: Through;
+  onChange: (next: Through) => void;
+  phoneState: string;
+  companionState: string;
+  companionOn: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <div style={{ width: "100%", maxWidth: 400, flexShrink: 0 }}>
       <div
         role="radiogroup"
         aria-label="Talk through"
         style={{
           display: "grid",
           gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-          gap: 3,
-          padding: 3,
-          background: colors.cardSunken,
-          border: `1px solid ${colors.border}`,
-          borderRadius: radius.pill,
+          gap: space.x1_5,
         }}
       >
-        {options.map((option) => {
-          const selected = option.id === value;
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              onClick={() => onChange(option.id)}
-              style={{
-                ...typography.label,
-                minHeight: TOUCH_MIN - 6,
-                padding: `${space.x1}px ${space.x1}px`,
-                border: "none",
-                borderRadius: radius.pill,
-                background: selected ? colors.accent : "transparent",
-                color: selected ? colors.accentInk : colors.textMuted,
-                cursor: "pointer",
-                transition: `background-color ${motion.fast}ms ${motion.standard}, color ${motion.fast}ms ${motion.standard}`,
-              }}
-            >
-              {option.label}
-            </button>
-          );
-        })}
+        <DeviceCard
+          selected={value === "here"}
+          onSelect={() => onChange("here")}
+          icon={<PhoneIcon size={24} />}
+          title="This phone"
+          state={phoneState}
+          on={phoneState === "In a call"}
+        />
+        <DeviceCard
+          selected={value === "companion"}
+          onSelect={() => onChange("companion")}
+          icon={<CompanionDeviceIcon size={24} />}
+          title="My companion device"
+          state={companionState}
+          on={companionOn}
+        />
       </div>
       <p
         style={{
           ...typography.caption,
-          color: colors.textFaint,
+          color: colors.textMuted,
           textAlign: "center",
-          margin: `${space.half}px 0 0`,
+          margin: `${space.x1}px 0 0`,
         }}
       >
         {value === "here"
-          ? "Uses this screen’s microphone and speaker."
-          : "Uses the companion device’s microphone and speaker. This screen stays quiet."}
+          ? "You talk into this phone, and I answer on its speaker."
+          : "You talk to the device in the room, and it answers on its own speaker. This phone stays quiet."}
       </p>
     </div>
   );
 }
 
-/**
- * The one big control on this screen, and nothing about it is alarming.
- *
- * It used to turn red while listening. Red on a button somebody is holding a
- * conversation through reads as "error" or "recording, careful", which is the
- * opposite of what a companion should feel like. It stays in the accent; the
- * icon changes to a stop square, the words under it say "Listening…", and a
- * soft halo breathes behind it — three signals, and the colour is not one of
- * them. The halo is the only moving thing on the screen and switches off under
- * reduced motion with everything else (index.css).
- */
-function MicButton({
-  connected,
-  talking,
-  onPress,
-}: {
-  connected: boolean;
-  talking: boolean;
-  onPress: () => void;
-}) {
-  const { colors, raisedShadow } = useTheme();
-  const { pressed, handlers } = usePressState();
-  return (
-    <div
-      style={{
-        position: "relative",
-        width: 176,
-        height: 176,
-        display: "grid",
-        placeItems: "center",
-      }}
-    >
-      <span
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          inset: 0,
-          borderRadius: radius.pill,
-          background: connected ? colors.accentSoft : "transparent",
-          animation: talking ? "sh-breathe 2.4s ease-in-out infinite" : undefined,
-          transition: `background-color ${motion.base}ms ${motion.standard}`,
-        }}
-      />
-      <span
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          inset: 16,
-          borderRadius: radius.pill,
-          background: connected ? colors.accentSoft : "transparent",
-        }}
-      />
-      <button
-        type="button"
-        onClick={onPress}
-        disabled={!connected}
-        aria-label={talking ? "Stop talking" : "Start talking"}
-        aria-pressed={talking}
-        {...handlers}
-        style={{
-          position: "relative",
-          width: 120,
-          height: 120,
-          borderRadius: radius.pill,
-          border: "none",
-          display: "grid",
-          placeItems: "center",
-          color: connected ? colors.accentInk : colors.textFaint,
-          background: connected ? colors.accent : colors.track,
-          boxShadow: connected ? raisedShadow : undefined,
-          opacity: pressed && connected ? 0.88 : 1,
-          cursor: connected ? "pointer" : "default",
-          transition: `background-color ${motion.base}ms ${motion.standard}, opacity ${motion.fast}ms linear`,
-        }}
-      >
-        {talking ? <StopIcon size={40} /> : <MicIcon size={48} strokeWidth={1.8} />}
-      </button>
-    </div>
-  );
-}
-
-/** A bordered pill for the secondary actions here: show a photo, try again. */
-function QuietButton({
-  children,
-  onClick,
+function DeviceCard({
+  selected,
+  onSelect,
   icon,
-  disabled = false,
+  title,
+  state,
+  on,
 }: {
-  children: React.ReactNode;
-  onClick: () => void;
-  icon?: React.ReactNode;
-  disabled?: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  icon: React.ReactNode;
+  title: string;
+  state: string;
+  on: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, cardShadow } = useTheme();
   const { pressed, handlers } = usePressState();
   return (
     <button
       type="button"
-      onClick={onClick}
-      disabled={disabled}
+      role="radio"
+      aria-checked={selected}
+      aria-label={`${title}. ${state}`}
+      onClick={onSelect}
       {...handlers}
       style={{
-        ...typography.heading,
-        display: "inline-flex",
-        alignItems: "center",
+        position: "relative",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-start",
         gap: space.x1,
-        minHeight: TOUCH_MIN + 4,
-        padding: `0 ${space.x2 + space.half}px`,
-        borderRadius: radius.pill,
-        border: `1px solid ${colors.borderStrong}`,
-        background: pressed && !disabled ? colors.cardPressed : colors.card,
-        color: disabled ? colors.textFaint : colors.text,
-        cursor: disabled ? "default" : "pointer",
-        transition: `background-color ${motion.fast}ms ${motion.standard}`,
+        minHeight: 120,
+        padding: space.x1_5,
+        borderRadius: radius.lg,
+        border: `2px solid ${selected ? colors.accent : colors.border}`,
+        background: pressed ? colors.cardPressed : selected ? colors.accentSoft : colors.card,
+        boxShadow: selected ? undefined : cardShadow,
+        color: colors.text,
+        textAlign: "left",
+        cursor: "pointer",
+        transition: `background-color ${motion.fast}ms ${motion.standard}, border-color ${motion.fast}ms ${motion.standard}`,
       }}
     >
-      {icon && <span style={{ color: colors.accent }}>{icon}</span>}
-      {children}
+      <IconBadge tint={selected ? "accent" : "neutral"} size={40}>
+        {icon}
+      </IconBadge>
+      {selected && (
+        <span
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            top: space.x1_5,
+            right: space.x1_5,
+            width: 26,
+            height: 26,
+            borderRadius: radius.pill,
+            background: colors.accent,
+            color: colors.accentInk,
+            display: "grid",
+            placeItems: "center",
+          }}
+        >
+          <CheckIcon size={16} strokeWidth={2.6} />
+        </span>
+      )}
+      <span style={{ ...typography.heading, lineHeight: 1.25 }}>{title}</span>
+      <span
+        style={{
+          ...typography.caption,
+          display: "inline-flex",
+          alignItems: "center",
+          gap: space.half + 2,
+          color: colors.textMuted,
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{
+            width: 9,
+            height: 9,
+            borderRadius: radius.pill,
+            background: on ? colors.live : colors.textFaint,
+            flex: "0 0 auto",
+          }}
+        />
+        {state}
+      </span>
     </button>
+  );
+}
+
+/**
+ * The language: what it is now, written in its own script, and a button to
+ * change it that opens every choice as a large button. Closed by default —
+ * eleven buttons above the microphone would push the one control that matters
+ * below the fold for a choice most people make once.
+ */
+function LanguagePicker({
+  value,
+  onChange,
+  inCall,
+}: {
+  value: string;
+  onChange: (code: string) => void;
+  inCall: boolean;
+}) {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  const current = languageName(value);
+  const options = ["", ...SPEAKABLE_LANGUAGES.map((l) => l.code)];
+  return (
+    <div style={{ width: "100%", maxWidth: 400, flexShrink: 0 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: space.x1_5,
+          padding: `${space.x1}px ${space.x1}px ${space.x1}px ${space.x1_5}px`,
+          borderRadius: radius.lg,
+          background: colors.card,
+          border: `1px solid ${colors.border}`,
+        }}
+      >
+        <IconBadge tint="lavender" size={40}>
+          <GlobeIcon size={22} />
+        </IconBadge>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ ...typography.caption, color: colors.textMuted }}>Language</div>
+          <div style={{ ...typography.heading, color: colors.text }}>
+            {current.native}
+            {value && current.native !== current.english && (
+              <span style={{ ...typography.label, fontWeight: 500, color: colors.textMuted }}>
+                {" "}
+                · {current.english}
+              </span>
+            )}
+          </div>
+        </div>
+        <Button
+          variant="soft"
+          onPress={() => setOpen((cur) => !cur)}
+          label={open ? "Close language list" : "Change language"}
+        >
+          {open ? "Done" : "Change"}
+        </Button>
+      </div>
+
+      {open && (
+        <div
+          data-motion="enter"
+          style={{ animation: `sensor-rise ${motion.base}ms ${motion.standard} both` }}
+        >
+          <p
+            style={{
+              ...typography.caption,
+              color: colors.textMuted,
+              margin: `${space.x1_5}px ${space.half}px ${space.x1}px`,
+            }}
+          >
+            {inCall
+              ? "Choosing a language restarts the call in it."
+              : "The call will start in the language you choose."}
+          </p>
+          <div
+            role="radiogroup"
+            aria-label="Language"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+              gap: space.x1,
+            }}
+          >
+            {options.map((code) => {
+              const name = languageName(code);
+              const selected = code === value;
+              return (
+                <button
+                  key={code || "auto"}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  lang={code || undefined}
+                  aria-label={code ? `${name.english} (${name.native})` : "Automatic"}
+                  onClick={() => {
+                    onChange(code);
+                    setOpen(false);
+                  }}
+                  style={{
+                    gridColumn: code ? undefined : "1 / -1",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "flex-start",
+                    justifyContent: "center",
+                    minHeight: 64,
+                    padding: `${space.x1}px ${space.x1_5}px`,
+                    borderRadius: radius.md,
+                    border: `2px solid ${selected ? colors.accent : colors.border}`,
+                    background: selected ? colors.accentSoft : colors.card,
+                    color: colors.text,
+                    textAlign: "left",
+                    cursor: "pointer",
+                  }}
+                >
+                  <span
+                    style={{
+                      ...typography.heading,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: space.x1,
+                    }}
+                  >
+                    {name.native}
+                    {selected && (
+                      <span aria-hidden="true" style={{ color: colors.accent }}>
+                        <CheckIcon size={18} strokeWidth={2.6} />
+                      </span>
+                    )}
+                  </span>
+                  {name.native !== name.english && (
+                    <span style={{ ...typography.caption, color: colors.textMuted }}>
+                      {name.english}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

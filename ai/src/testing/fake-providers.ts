@@ -16,6 +16,7 @@ import { EventEmitter } from "node:events";
 import type { Config } from "@sp-i/shared/config/env.ts";
 import type { AsrClient, AsrEvents } from "../providers/asr-client.ts";
 import type { AsrProviderName } from "../domain/asr-failover.ts";
+import type { TtsProviderName } from "../domain/tts-failover.ts";
 import type { AsrFactory, AsrSpec, LlmFactory, TtsFactory } from "../providers/factories.ts";
 import type {
   ChatMessage,
@@ -111,6 +112,8 @@ export class FakeAsr extends EventEmitter<AsrEvents> implements AsrClient {
  */
 export class FakeTts extends EventEmitter<TtsEvents> implements TtsClient {
   readonly opts: TtsOptions;
+  /** Which voice this stands in for: Bulbul, or the Deepgram standby. */
+  readonly provider: TtsProviderName;
   readonly spoken: string[] = [];
   readonly reconfigures: Array<Partial<TtsOptions>> = [];
   connects = 0;
@@ -118,9 +121,10 @@ export class FakeTts extends EventEmitter<TtsEvents> implements TtsClient {
   cleared = 0;
   closes = 0;
 
-  constructor(opts: TtsOptions) {
+  constructor(opts: TtsOptions, provider: TtsProviderName = "sarvam") {
     super();
     this.opts = opts;
+    this.provider = provider;
   }
 
   connect(): void {
@@ -255,8 +259,8 @@ export function fakeProviders(script: LlmStep[] = []): {
       asrs.push(asr);
       return asr;
     },
-    makeTts: (_cfg: Config, opts: TtsOptions) => {
-      const tts = new FakeTts(opts);
+    makeTts: (_cfg: Config, opts: TtsOptions, provider?: TtsProviderName) => {
+      const tts = new FakeTts(opts, provider);
       ttss.push(tts);
       return tts;
     },
