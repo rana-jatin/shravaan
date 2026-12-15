@@ -90,6 +90,7 @@ import {
 } from "@sp-i/ai/providers/groq-llm.ts";
 import { RateLimitError, type StreamChunk } from "@sp-i/ai/providers/llm-client.ts";
 import { plainText } from "@sp-i/ai/domain/plain-text.ts";
+import { languageOfScript } from "@sp-i/ai/domain/script-language.ts";
 import {
   preferencesBlock,
   profileBlock,
@@ -226,6 +227,65 @@ const READINGS_RULE =
   "might mean.";
 
 /**
+ * Medicines and symptoms: the one place a warm companion can do harm by being
+ * helpful. Seen on the demo site 2026-12-15: somebody who typed (in Hindi)
+ * that they felt dizzy and had missed their tablet was told not to forget to
+ * take it. Taking a missed dose late, or doubling it, is a pharmacist's call,
+ * and dizziness may be the reason to wait. So the model never says to take a
+ * dose; it sends them to the person who knows their prescription, offers the
+ * family, and sends anything urgent to emergency help. The typed chat has no
+ * tool that reaches the family, so it suggests telling them rather than
+ * promising to.
+ */
+export const MEDICINE_RULE =
+  "If they mention a missed, late or extra dose of a medicine, or a symptom such as " +
+  "dizziness, never tell them to take, skip or double a dose: say kindly that it is best " +
+  "to check with their doctor or pharmacist first, and suggest letting a family member " +
+  "know. If they describe chest pain, trouble breathing, fainting, a fall, or feeling very " +
+  "unwell, tell them to call 108 or ask someone nearby for help right now. Keep it warm " +
+  "and short.";
+
+/**
+ * The language of a typed turn: the language of what they just typed, in the
+ * script they typed it in, whatever the earlier messages were in.
+ *
+ * Seen on the demo site 2026-12-15: a message typed in Hindi got an English
+ * answer, after a greeting in English. The prompt said nothing about language,
+ * and the history pulled the model back to English. This names no language,
+ * for the reason in CLAUDE.md ("A stored language is a seed ... never a prompt
+ * instruction"): it mirrors the person. Where their message is in an Indian
+ * script, the script is named, because "the same script" alone lets a model
+ * answer Devanagari in romanised Hindi. The script, not the language: that is
+ * what the text shows (Devanagari is Hindi and Marathi). Photos keep their
+ * own rule (`languageRule` in chat-photo.ts).
+ */
+const SCRIPT_NAME: Partial<Record<string, string>> = {
+  "hi-IN": "Devanagari",
+  "mr-IN": "Devanagari",
+  "bn-IN": "Bengali",
+  "pa-IN": "Gurmukhi",
+  "gu-IN": "Gujarati",
+  "or-IN": "Odia",
+  "ta-IN": "Tamil",
+  "te-IN": "Telugu",
+  "kn-IN": "Kannada",
+  "ml-IN": "Malayalam",
+};
+
+export function textLanguageRule(text: string): string {
+  const script = SCRIPT_NAME[languageOfScript(text)];
+  return (
+    "\n\nReply in the language of their latest message, in the same script, even if " +
+    "earlier messages were in another language: Hindi typed in English letters gets " +
+    "Hindi in English letters, and English gets English." +
+    (script === undefined
+      ? ""
+      : ` Their latest message is written in ${script} script, so write your whole reply ` +
+        `in that language, in ${script} script.`)
+  );
+}
+
+/**
  * Plain text, because the app shows a reply exactly as written — and, under
  * shared memory, the voice model reads it next.
  *
@@ -255,7 +315,9 @@ export const SYSTEM_PROMPT =
   "about the person unless they just typed them. " +
   PLAIN_TEXT_RULE +
   " " +
-  READINGS_RULE;
+  READINGS_RULE +
+  " " +
+  MEDICINE_RULE;
 
 /**
  * For a chat that shares the voice line's memory. "One companion" is the
@@ -270,7 +332,9 @@ const SHARED_SYSTEM_PROMPT =
   "is usually enough. " +
   PLAIN_TEXT_RULE +
   " " +
-  READINGS_RULE;
+  READINGS_RULE +
+  " " +
+  MEDICINE_RULE;
 
 /** What `GroqLlm` offers and this handler uses. Tests pass a fake. */
 export type ChatLlm = {
@@ -717,8 +781,10 @@ export function buildChatHandler(cfg: Config, log: Log, deps: ChatDeps): ChatHan
       const prompt = photoReplyPrompt(read, text);
       system += prompt.addendum;
       userTurn = prompt.user;
-    } else if (earlier !== null) {
-      system += followUpBlock(earlier);
+    } else {
+      if (earlier !== null) system += followUpBlock(earlier);
+      // Last, so it is the nearest instruction to the turn it is about.
+      system += textLanguageRule(text);
     }
 
     const messages: GroqMessage[] = [

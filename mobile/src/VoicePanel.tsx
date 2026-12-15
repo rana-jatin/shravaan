@@ -164,6 +164,7 @@ export function VoicePanel() {
   const offered =
     talk.status === null ? null : talk.status.available || talk.status.reason === "unreachable";
   const mode: Through = through === "companion" && offered !== false ? "companion" : "here";
+  const companionReady = talk.status !== null && talk.status.available && talk.status.devices > 0;
   // One conversation per visit to this tab, as the chat screen has one per
   // mount: the server closes it into an episode when it goes quiet.
   const [thread] = useState(() => crypto.randomUUID());
@@ -173,6 +174,11 @@ export function VoicePanel() {
   const cameraRef = useRef<HTMLInputElement>(null);
   // A newer photo supersedes one still being looked at.
   const sends = useRef(0);
+
+  // Not shown on screen (see the words under the orb); kept for debugging.
+  useEffect(() => {
+    if (error) console.warn("voice:", error);
+  }, [error]);
 
   // This screen's own call is open only while it is the one talked through.
   // Two open ears in one room both answer, and each hears the other's reply.
@@ -187,10 +193,15 @@ export function VoicePanel() {
   function choose(next: Through) {
     if (next !== through) {
       haptics.selection();
+      // Said only when it is true: with no device connected, "now talking
+      // through your companion device" contradicted the card beside it, which
+      // said Offline (review, 2026-12-15).
       toast(
-        next === "companion"
-          ? "Now talking through your companion device"
-          : "Now talking through this phone",
+        next === "here"
+          ? "Now talking through this phone"
+          : companionReady
+            ? "Now talking through your companion device"
+            : "Your companion device is offline. Switch it on to talk through it.",
       );
     }
     // Leaving the companion switches its microphone off now, rather than
@@ -204,6 +215,13 @@ export function VoicePanel() {
   const connected = status === "ready";
   const looking = shown !== null && shown.answer === null && shown.error === null;
   const busy = connected || status === "connecting";
+  // A conversation is happening only once somebody has pressed Start talking
+  // or the companion is answering. The socket opens by itself when this tab
+  // does, and calling that "In a call", with an End call button under it,
+  // before anybody had said a word, was one of the contradictions on the
+  // demo (review, 2026-12-15).
+  const inConversation = connected && (talking || speaking);
+  const micProblem = connected && !talking && !speaking && error ? micMessage(error) : null;
 
   /**
    * A language chosen while a call is open restarts the call in it: the
@@ -279,7 +297,7 @@ export function VoicePanel() {
             }
           : talking
             ? { title: "Listening…", hint: "Take your time. Tap Stop when you’re done." }
-            : READY
+            : (micProblem ?? READY)
         : status === "connecting" && lastSid !== null
           ? { title: "Reconnecting…", hint: "One moment" }
           : (STATUS[status] ?? { title: status, hint: "" });
@@ -319,19 +337,22 @@ export function VoicePanel() {
           phoneState={
             mode !== "here"
               ? "Not in use"
-              : connected
+              : inConversation
                 ? "In a call"
-                : status === "connecting"
-                  ? "Connecting…"
-                  : "Not connected"
+                : connected
+                  ? "Ready"
+                  : status === "connecting" || status === "idle"
+                    ? "Connecting…"
+                    : "Not connected"
           }
+          phoneOn={mode === "here" && connected}
           companionState={
             talk.status === null
               ? "Checking…"
               : !talk.status.available
                 ? "Can’t reach the server"
                 : talk.status.devices === 0
-                  ? "Not connected"
+                  ? "Offline"
                   : talk.status.listening
                     ? "Listening"
                     : "Switched on"
@@ -398,11 +419,10 @@ export function VoicePanel() {
               {talk.problem}
             </p>
           )}
-          {mode === "here" && error && (
-            <p style={{ ...typography.body, color: colors.notice, margin: `${space.x1}px 0 0` }}>
-              {error}
-            </p>
-          )}
+          {/* The raw error stays out of sight: a microphone's ("Requested device
+              not found") is said in plain words as the title above, right under
+              the Start button, and a lost connection already has its own title
+              ("Couldn't connect"). Logged for whoever is debugging. */}
         </div>
       </div>
 
@@ -422,9 +442,15 @@ export function VoicePanel() {
                 haptics.selection();
                 disconnect();
               }}
-              hint="Hangs up this phone's call. You can reconnect at any time."
+              hint={
+                inConversation
+                  ? "Hangs up this phone's call. You can reconnect at any time."
+                  : status === "connecting"
+                    ? "Stops connecting. You can reconnect at any time."
+                    : "Disconnects this phone. You can reconnect at any time."
+              }
             >
-              End call
+              {inConversation ? "End call" : status === "connecting" ? "Cancel" : "Disconnect"}
             </Button>
           ) : (
             <Button
@@ -609,6 +635,34 @@ function companionOrb(status: ReturnType<typeof useDeviceTalk>["status"], busy: 
   return status.listening ? "listening" : "ready";
 }
 
+/**
+ * A microphone that could not be opened, in plain words.
+ *
+ * The browser's own message ("Requested device not found", "Permission
+ * denied") used to be printed under the fold while the heading still said
+ * "Ready when you are" (review, 2026-12-15). Now it is the heading, under the
+ * Start button, and says what to do. The browser's text is matched by name and
+ * message, because a DOMException's name is not passed through this far.
+ */
+function micMessage(error: string): { title: string; hint: string } {
+  if (/not ?found|no (audio|input|microphone)/i.test(error)) {
+    return {
+      title: "No microphone found",
+      hint: "Connect a microphone and tap Start talking again, or type to me in Chat.",
+    };
+  }
+  if (/permission|denied|not ?allowed|blocked/i.test(error)) {
+    return {
+      title: "Microphone is blocked",
+      hint: "Allow the microphone for this site in your browser, then tap Start talking again.",
+    };
+  }
+  return {
+    title: "Couldn’t use the microphone",
+    hint: "Check it is connected and not in use by another app, then tap Start talking again.",
+  };
+}
+
 /** The words under the mic while the companion device is the one talked through. */
 function companionSays(
   status: ReturnType<typeof useDeviceTalk>["status"],
@@ -737,12 +791,15 @@ function DeviceChoice({
   value,
   onChange,
   phoneState,
+  phoneOn,
   companionState,
   companionOn,
 }: {
   value: Through;
   onChange: (next: Through) => void;
   phoneState: string;
+  /** This phone's call is open: the same dot the companion gets when it is on. */
+  phoneOn: boolean;
   companionState: string;
   companionOn: boolean;
 }) {
@@ -764,7 +821,7 @@ function DeviceChoice({
           icon={<PhoneIcon size={24} />}
           title="This phone"
           state={phoneState}
-          on={phoneState === "In a call"}
+          on={phoneOn}
         />
         <DeviceCard
           selected={value === "companion"}

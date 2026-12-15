@@ -79,6 +79,14 @@ const send: typeof sendChatOverSocket = CHAT_OVER_SOCKET ? sendChatOverSocket : 
 /** One send, kept whole so a retry repeats it exactly. */
 type Outgoing = { text: string; image: string | null; history: ChatTurn[] };
 
+/** The widest the conversation gets, on a desktop. */
+const COLUMN_MAX = 760;
+
+/** Side padding that keeps the conversation in a centred column of COLUMN_MAX. */
+function gutter(min: number): string {
+  return `max(${min}px, calc((100% - ${COLUMN_MAX}px) / 2))`;
+}
+
 /** Message text: the body token, kept as its own name because a conversation is read, not glanced at. */
 const MESSAGE_TEXT = typography.body;
 
@@ -200,7 +208,11 @@ export function ChatPanel({
         style={{
           flex: 1,
           overflowY: "auto",
-          padding: `${space.x2}px ${space.x2}px ${space.x3}px`,
+          // A column, not the window's width: on a desktop the bubbles ran
+          // edge to edge while every other tab is centred (review,
+          // 2026-12-15). Padding rather than a max-width, so the scrollbar
+          // stays at the window's edge.
+          padding: `${space.x2}px ${gutter(space.x2)} ${space.x3}px`,
           display: "flex",
           flexDirection: "column",
           gap: space.x2,
@@ -251,7 +263,7 @@ export function ChatPanel({
       <form
         onSubmit={(e) => void handleSend(e)}
         style={{
-          padding: `${space.x1_5}px ${space.x1_5}px`,
+          padding: `${space.x1_5}px ${gutter(space.x1_5)}`,
           borderTop: `1px solid ${colors.border}`,
           background: colors.background,
         }}
