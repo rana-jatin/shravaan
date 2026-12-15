@@ -17,12 +17,15 @@ import type { ConnectionState } from "../types/sensors";
  * then the most useful thing on the screen.
  *
  * The action changes with the state rather than the alarm level: a disconnected
- * band offers Reconnect, an unpaired one offers Pair, and neither gets a red
- * banner, because the ordinary cause of both is a charger.
+ * band offers Reconnect, and neither state gets a red banner, because the
+ * ordinary cause of both is a charger.
  *
- * "Pair" is deliberately inert — pairing, forgetting and firmware belong to
- * whatever real integration replaces the mock feed, and a button that opens a
- * screen we have not designed is worse than one that says it is coming.
+ * NOTHING PAIRED OFFERS SAMPLE READINGS, NOT "PAIR". There used to be a Pair
+ * button here that did nothing (pairing belongs to whatever real integration
+ * replaces these feeds), and on the public demo it was the one control a
+ * visitor pressed and nothing happened (review, 2026-12-15). Where the screen
+ * can show sample readings (`onShowSample`), that is the action; where it
+ * cannot, there is none, and the card says how readings get here.
  */
 
 export function DeviceCard({
@@ -31,6 +34,7 @@ export function DeviceCard({
   now,
   busy = false,
   onReconnect,
+  onShowSample,
 }: {
   status: ConnectionState;
   lastSyncedAt: number | null;
@@ -38,9 +42,11 @@ export function DeviceCard({
   /** A reconnect is already in flight. The button reports it and will not refire. */
   busy?: boolean;
   onReconnect: () => void;
+  /** Swaps in labelled sample readings. Offered only with nothing paired. */
+  onShowSample?: (() => void) | undefined;
 }) {
   const { colors } = useTheme();
-  const copy = deviceCopy(status, lastSyncedAt, now);
+  const copy = deviceCopy(status, lastSyncedAt, now, onShowSample !== undefined);
 
   return (
     <Card
@@ -88,14 +94,14 @@ export function DeviceCard({
       {copy.action !== null && (
         <Button
           variant="accent"
-          onPress={copy.action === "Reconnect" ? onReconnect : () => undefined}
-          loading={busy}
+          onPress={copy.action === "Reconnect" ? onReconnect : (onShowSample ?? onReconnect)}
+          loading={copy.action === "Reconnect" && busy}
           loadingLabel="Connecting…"
-          label={copy.action === "Reconnect" ? "Reconnect wearable" : copy.action}
+          label={copy.action === "Reconnect" ? "Reconnect wearable" : "Show sample readings"}
           hint={
             copy.action === "Reconnect"
               ? "Tries to reach your band again"
-              : "Pairing is not part of this preview"
+              : "Fills this page with made-up readings, labelled as samples, to show how it works"
           }
         >
           {copy.action}
@@ -109,6 +115,7 @@ function deviceCopy(
   status: ConnectionState,
   lastSyncedAt: number | null,
   now: number,
+  canShowSample: boolean,
 ): { title: string; detail: string; action: string | null } {
   switch (status) {
     case "connected":
@@ -129,9 +136,11 @@ function deviceCopy(
       };
     case "no-device":
       return {
-        title: "No device paired",
-        detail: "Pair a wearable to start recording",
-        action: "Pair",
+        title: "No device connected",
+        detail: canShowSample
+          ? "Readings appear here once a device is connected. Until then, you can see sample ones."
+          : "Readings appear here once a device is connected",
+        action: canShowSample ? "Show sample" : null,
       };
   }
 }

@@ -91,7 +91,7 @@ export function statusCopy(
     case "disconnected":
       return { label: `Last synced ${relativeTime(lastSyncedAt, now)}`, tone: "muted" };
     case "no-device":
-      return { label: "No device paired", tone: "notice" };
+      return { label: "No device connected", tone: "notice" };
   }
 }
 
@@ -239,7 +239,7 @@ export function dayDescriptor(
   hasReadings: boolean,
   deviating: boolean,
 ): string {
-  if (status === "no-device") return "Pair a band to start recording";
+  if (status === "no-device") return "Readings appear once a device is connected";
   if (status === "disconnected")
     return hasReadings ? "Showing your last readings" : "Not recording";
   if (!hasReadings) return "Waiting for the first reading";

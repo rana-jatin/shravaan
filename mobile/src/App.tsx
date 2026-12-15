@@ -56,11 +56,15 @@ function tabFromHash(): Tab {
   return TABS.find((tab) => tab === hash) ?? "chat";
 }
 
-/** What the header says under the name, per tab — what this screen is for, in plain words. */
-const SUBTITLE: Record<Exclude<Tab, "health">, string> = {
-  chat: "Type, or show me a photo",
-  voice: "Talk with me out loud",
-};
+/**
+ * What the header says under the name: what Shravaan is, in one line.
+ *
+ * It used to say what each tab was for ("Talk with me out loud"), which told
+ * somebody opening the link for the first time — a recruiter, a relative —
+ * nothing about the product. Each screen already says how to use it (the chat
+ * welcome, the words under the voice orb), so the header says what it is.
+ */
+const PITCH = "Voice companion for older adults · 11 Indian languages · fall detection";
 
 export function App() {
   return (
@@ -114,8 +118,8 @@ function Shell() {
           <AppMark />
           <div style={{ minWidth: 0 }}>
             <h1 style={{ ...typography.section, margin: 0, color: colors.text }}>Shravaan</h1>
-            <p style={{ ...typography.body, margin: "1px 0 0", color: colors.textMuted }}>
-              {SUBTITLE[tab]}
+            <p style={{ ...typography.caption, margin: "1px 0 0", color: colors.textMuted }}>
+              {PITCH}
             </p>
           </div>
         </header>

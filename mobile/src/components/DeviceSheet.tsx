@@ -272,15 +272,18 @@ export function DeviceSheet({
               variant="accent"
               onPress={onReconnect}
               loading={busy}
-              loadingLabel="Connecting…"
-              label={status === "no-device" ? "Pair a device" : "Reconnect device"}
+              loadingLabel={status === "no-device" ? "Checking…" : "Connecting…"}
+              // Not "Pair": pairing is not part of this preview, and a Pair
+              // button that did nothing was the one dead control on the demo.
+              // What this does is look again for a device that has connected.
+              label={status === "no-device" ? "Check for a device" : "Reconnect device"}
               hint={
                 status === "no-device"
-                  ? "Pairing is not part of this preview"
+                  ? "Looks again for a device that has connected"
                   : "Tries to reach your device again"
               }
             >
-              {status === "no-device" ? "Pair device" : "Reconnect"}
+              {status === "no-device" ? "Check again" : "Reconnect"}
             </Button>
           ) : (
             <Button
@@ -405,6 +408,6 @@ function deviceCopy(
     case "disconnected":
       return { title: "Not connected", detail: `Last synced ${relativeTime(lastSyncedAt, now)}` };
     case "no-device":
-      return { title: "No device paired", detail: "Pair a wearable to start recording" };
+      return { title: "No device connected", detail: "Readings appear once a device is connected" };
   }
 }

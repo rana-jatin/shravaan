@@ -51,12 +51,19 @@ export function FallCard({
   fall,
   now,
   notifies = false,
+  sample = false,
   onOpen,
 }: {
   fall: FallReport;
   now: number;
   /** The server alerts on a fall (DEVICE_ALERTS_ENABLED). False: nobody is told. */
   notifies?: boolean;
+  /**
+   * A made-up fall, for the Health tab's sample readings: labelled "Sample"
+   * wherever a real one says "Fall detected", and opening the explainer on
+   * SisFall's own recordings rather than a fall screen with nothing behind it.
+   */
+  sample?: boolean;
   /** Opens the newest fall; only offered when there is one. */
   onOpen: () => void;
 }) {
@@ -74,7 +81,7 @@ export function FallCard({
   const spoken =
     newest === undefined
       ? `Fall detector, ${status.label}, no falls detected in the last 24 hours`
-      : `Fall detector, ${status.label}, fall detected at ${formatClock(newest.at)}, ${relativeTime(newest.at, now)}`;
+      : `${sample ? "Sample. " : ""}Fall detector, ${status.label}, fall detected at ${formatClock(newest.at)}, ${relativeTime(newest.at, now)}`;
 
   const edge = recent
     ? {
@@ -119,7 +126,7 @@ export function FallCard({
         ) : (
           <>
             <span style={{ ...typography.label, color: recent ? colors.notice : colors.textMuted }}>
-              Fall detected
+              {sample ? "Sample fall" : "Fall detected"}
             </span>
             <ValueUnit value={formatClock(newest.at)} unit={relativeTime(newest.at, now)} />
           </>
@@ -141,6 +148,7 @@ export function FallCard({
       )}
 
       <div style={{ ...typography.caption, color: colors.textMuted, marginTop: space.x1_5 }}>
+        {sample ? "Sample, made up to show this card · " : ""}
         {fall.model ?? "SisFall model"} · validated on SisFall recordings, not on this device ·{" "}
         {fallNoticeCopy(notifies)}
       </div>
@@ -153,7 +161,11 @@ export function FallCard({
     <PressableCard
       onPress={onOpen}
       label={spoken}
-      hint="Opens the newest fall: the motion around it, and why the detector flagged it"
+      hint={
+        sample
+          ? "Opens how fall detection works, on SisFall's own recordings"
+          : "Opens the newest fall: the motion around it, and why the detector flagged it"
+      }
       style={edge}
     >
       {body}
@@ -167,7 +179,7 @@ export function FallCard({
           marginTop: space.x1,
         }}
       >
-        Why it was flagged
+        {sample ? "How the detector decides" : "Why it was flagged"}
         <ChevronRightIcon size={12} />
       </div>
     </PressableCard>

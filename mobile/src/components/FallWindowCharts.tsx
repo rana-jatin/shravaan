@@ -233,23 +233,29 @@ export function FallTimeline({
             </g>
           ))}
           <rect x={X(ws)} y={y1} width={X(we) - X(ws)} height={yA - y1} fill={colors.accentSoft} />
-          {[
-            [2, "2 g · impact"],
-            [0.6, "0.6 g · free fall"],
-          ].map(([v, text]) => (
-            <g key={String(text)}>
+          {/* The impact's name above its line, the free fall's below its own,
+              as FallMomentChart does: above, the free fall's name sat on the
+              trace, which runs near 1 g for most of every window (review,
+              2026-12-15). */}
+          {(
+            [
+              [2, "2 g · impact", -4],
+              [0.6, "0.6 g · free fall", 11],
+            ] as const
+          ).map(([v, text, dy]) => (
+            <g key={text}>
               <line
                 x1={m.l}
                 x2={W - m.r}
-                y1={Y1(Number(v))}
-                y2={Y1(Number(v))}
+                y1={Y1(v)}
+                y2={Y1(v)}
                 stroke={colors.borderStrong}
                 strokeDasharray="2 3"
               />
               {W >= 360 && (
                 <text
                   x={W - m.r - 2}
-                  y={Y1(Number(v)) - 4}
+                  y={Y1(v) + dy}
                   textAnchor="end"
                   fill={colors.textFaint}
                   stroke={colors.card}

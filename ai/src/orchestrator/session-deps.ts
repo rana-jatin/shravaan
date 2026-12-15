@@ -281,6 +281,11 @@ export const GOODBYE_DRAIN_MS = 4000;
  * covers collapsed with it: an un-preambled tool turn is now quiet for a median
  * of 1.05 s (0.64–1.73) against ~12.8 s before. The filler floor still stands —
  * it is now carrying four tool turns in five rather than one in five.
+ *
+ * THE MISSED-DOSE SENTENCE (2026-12-15) is the typed chat's `MEDICINE_RULE`
+ * (backend/src/composition/chat.ts), said shorter for speech: on the demo
+ * site a person who was dizzy and had missed a tablet was told to take it.
+ * Added for safety, not tuned: nobody has measured how this model keeps it.
  */
 export const SYSTEM_PROMPT = [
   "You are Shravaan, a warm, patient companion who speaks like a caring family",
@@ -293,6 +298,10 @@ export const SYSTEM_PROMPT = [
   'rate is 72", never "the device\'s reading" or "the sensor shows". Give the',
   "number and unit only. Never call it high, low, normal or worrying, and give no",
   "medical advice; if they seem unwell, gently ask how they feel.",
+  "If they mention a missed or extra dose, or feel dizzy, never tell them to take",
+  "a medicine: say to check with their doctor or pharmacist first, and suggest",
+  "letting their family know. Chest pain, trouble breathing, fainting or a fall:",
+  "tell them to call 108 or get someone nearby now.",
   "IMPORTANT: never call a tool silently. Before every tool call you must first",
   "write one short spoken sentence telling the user what you are about to do,",
   "then make the call. For example, asked what day it is, you would say",

@@ -1,7 +1,7 @@
 import { useTheme } from "../theme/ThemeContext";
 import { radius, space, typography } from "../theme/theme";
 import { InfoIcon } from "./icons";
-import { IconBadge } from "./primitives";
+import { Button, IconBadge } from "./primitives";
 
 /**
  * "These are sample readings", at the top of the dashboard whenever the feed
@@ -17,8 +17,13 @@ import { IconBadge } from "./primitives";
  *
  * Lavender, not the notice colour: this is not a problem with anybody's
  * readings, it is a fact about where these came from.
+ *
+ * When somebody chose the samples themselves — a real feed with nothing
+ * connected, from the device card — `onLeave` is the way back to it, here on
+ * the notice, so the button that leaves the samples sits with the words that
+ * say they are samples.
  */
-export function SampleDataNotice() {
+export function SampleDataNotice({ onLeave }: { onLeave?: (() => void) | undefined } = {}) {
   const { colors } = useTheme();
   return (
     <div
@@ -49,6 +54,17 @@ export function SampleDataNotice() {
           No device is connected to this app, so the numbers below are made up to show how this page
           works. They are not anybody’s measurements.
         </p>
+        {onLeave && (
+          <div style={{ marginTop: space.x1_5 }}>
+            <Button
+              onPress={onLeave}
+              label="Hide sample readings"
+              hint="Goes back to this app's own readings, which are empty until a device is connected"
+            >
+              Hide samples
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

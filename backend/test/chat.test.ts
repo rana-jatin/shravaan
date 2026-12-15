@@ -724,6 +724,39 @@ describe("the language a photo is answered in", () => {
   });
 });
 
+describe("the language a typed message is answered in", () => {
+  // Seen on the demo site 2026-12-15: a Hindi message after an English
+  // greeting was answered in English. The rule mirrors the person and names
+  // the script they typed in, never a stored language.
+  it("names the script of a message typed in Devanagari", async () => {
+    const h = await harness({ ctx: context({ preferred_language: "ta-IN" }) });
+    await h.post({ message: "मुझे चक्कर आ रहा है", uid: "u1", thread: THREAD });
+
+    assert.match(h.llm.system(), /language of their latest message, in the same script/);
+    assert.match(h.llm.system(), /written in Devanagari script/);
+    assert.ok(!/Tamil/.test(h.llm.system()), "the stored language is not a prompt instruction");
+  });
+
+  it("mirrors romanised or English text without naming a script", async () => {
+    const h = await harness();
+    await h.post({ message: "mujhe chakkar aa raha hai", uid: "u1", thread: THREAD });
+
+    assert.match(h.llm.system(), /language of their latest message, in the same script/);
+    assert.ok(!/script, so write your whole reply/.test(h.llm.system()));
+  });
+});
+
+describe("a missed dose or a symptom", () => {
+  it("is sent to a doctor or pharmacist, never told to take the medicine", async () => {
+    const h = await harness();
+    await h.post({ message: "I missed my tablet and feel dizzy", uid: "u1", thread: THREAD });
+
+    assert.match(h.llm.system(), /never tell them to take, skip or double a dose/);
+    assert.match(h.llm.system(), /doctor or pharmacist/);
+    assert.match(h.llm.system(), /call 108/);
+  });
+});
+
 describe("a question about a photo sent earlier", () => {
   it("shows the reply, and writes none of what the photo said in print", async () => {
     const h = await harness();

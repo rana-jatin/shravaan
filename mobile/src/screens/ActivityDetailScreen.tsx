@@ -45,7 +45,7 @@ export function ActivityDetailScreen({ feed, onBack }: { feed: SensorFeed; onBac
         <Card>
           <EmptyState
             title="No step data"
-            body="Pair a wearable to record steps, distance and active time."
+            body="Connect a wearable to record steps, distance and active time."
           />
         </Card>
       ) : (

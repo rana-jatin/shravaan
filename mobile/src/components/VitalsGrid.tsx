@@ -51,7 +51,7 @@ const UNAVAILABLE_NOTE: Record<ConnectionState, string> = {
   connected: "Waiting for the sensor",
   syncing: "Waiting for the sensor",
   disconnected: "Nothing since it disconnected",
-  "no-device": "No device paired",
+  "no-device": "No device connected",
 };
 
 export function VitalsGrid({

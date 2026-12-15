@@ -32,7 +32,8 @@ import { ActivityDetailScreen } from "./ActivityDetailScreen";
 import { HeartRateDetailScreen } from "./HeartRateDetailScreen";
 import { SleepDetailScreen } from "./SleepDetailScreen";
 import { SpO2DetailScreen } from "./SpO2DetailScreen";
-import type { MetricId, SensorService } from "../types/sensors";
+import type { FallReport, MetricId, SensorService } from "../types/sensors";
+import { mockSensorService } from "../services/mockSensorService";
 import { PhoneSensorCard } from "../components/PhoneSensorCard";
 import { MotionCard } from "../components/MotionCard";
 import { FallCard } from "../components/FallCard";
@@ -77,7 +78,16 @@ import { FallMomentScreen } from "./FallMomentScreen";
  * scroll, below the trends, and opens a screen of SisFall's own recordings cut
  * into the fall model's windows. It reads no feed, so it is the same in every
  * mode, and it is last because it explains the detector rather than reporting
- * on anybody.
+ * on anybody. EXCEPT WITH NOTHING CONNECTED: then every card is a dash, the
+ * explainer is the only real content on the tab, and it moves up to sit under
+ * the device card, where a visitor to the demo actually looks.
+ *
+ * SAMPLE READINGS, ON REQUEST. With a real feed and nothing connected, the
+ * device card offers to fill the tab with the mock's readings, and one sample
+ * fall, so somebody shown the app can see what it does. Every one is labelled
+ * (SampleDataNotice above them all, "Sample fall" on the fall), and the notice
+ * has the way back. Nothing is mixed: in sample mode the whole tab reads the
+ * mock, and the real feed is left exactly as it was.
  */
 
 /** How far the dashboard scrolls before the header contracts. */
@@ -90,8 +100,11 @@ type Route = {
 export function HealthDashboardScreen({ service }: { service?: SensorService }) {
   // The feed is a parameter so this screen can be rendered against a stub — the
   // same reason every provider in this repo takes its client rather than
-  // reaching for one. The app passes nothing and gets the mock.
-  const feed = useSensorData(service);
+  // reaching for one. The app passes nothing and gets the build's own feed.
+  // `sampleSince` is when somebody asked for sample readings, and null for the
+  // real feed; the sample fall is placed relative to it, so it does not walk.
+  const [sampleSince, setSampleSince] = useState<number | null>(null);
+  const feed = useSensorData(sampleSince !== null ? mockSensorService : service);
   const [route, setRoute] = useState<Route>({ name: "dashboard" });
   // Survives the overview unmounting while a detail screen is open, so closing
   // one returns to the card it was opened from rather than to the top (§16).
@@ -127,17 +140,47 @@ export function HealthDashboardScreen({ service }: { service?: SensorService }) 
     );
   }
 
-  return <Overview feed={feed} onOpen={open} scrollTop={scrollTop} />;
+  return (
+    <Overview
+      feed={feed}
+      onOpen={open}
+      scrollTop={scrollTop}
+      sampleSince={sampleSince}
+      onSample={(on) => {
+        haptics.selection();
+        setSampleSince(on ? Date.now() : null);
+      }}
+    />
+  );
+}
+
+/**
+ * The one fall in sample mode: an hour and a half before sample mode was
+ * opened, by the detector watching as it would on a real device. Labelled on
+ * the card itself (`FallCard`'s `sample`).
+ */
+function sampleFall(since: number): FallReport {
+  return {
+    state: "watching",
+    model: "fall_detector_v1",
+    lastScoredAt: since,
+    falls: [{ at: since - 90 * 60_000 }],
+  };
 }
 
 function Overview({
   feed,
   onOpen,
   scrollTop,
+  sampleSince,
+  onSample,
 }: {
   feed: SensorFeed;
   onOpen: (route: Route["name"]) => void;
   scrollTop: React.MutableRefObject<number>;
+  /** When sample readings were asked for; null on the build's own feed. */
+  sampleSince: number | null;
+  onSample: (on: boolean) => void;
 }) {
   const { colors } = useTheme();
   // Whose dashboard this is: the name the person gave in Settings, or the
@@ -152,6 +195,14 @@ function Overview({
   const [deviceOpen, setDeviceOpen] = useState(false);
 
   const unpaired = feed.status === "disconnected" || feed.status === "no-device";
+  const sample = sampleSince !== null;
+  // Offered only where it changes something: a real feed (the mock is already
+  // samples) that is not the phone (whose card says what a phone can count),
+  // with nothing connected.
+  const canSample = !feed.scripted && feed.source !== "phone" && feed.status === "no-device";
+  // With nothing connected the explainer is the tab's one real content, so it
+  // moves up under the device card instead of closing the scroll.
+  const explainerFirst = canSample && !feed.loading;
 
   /**
    * NOTHING PAIRED MEANS NO HISTORY EITHER.
@@ -258,7 +309,7 @@ function Overview({
               would tell a viewer its numbers were not somebody's. */}
           {feed.scripted && !feed.loading && (
             <Reveal index={0}>
-              <SampleDataNotice />
+              <SampleDataNotice onLeave={sample ? () => onSample(false) : undefined} />
             </Reveal>
           )}
 
@@ -309,7 +360,17 @@ function Overview({
                     now={now}
                     busy={feed.refreshing}
                     onReconnect={() => void feed.reconnect()}
+                    onShowSample={canSample ? () => onSample(true) : undefined}
                   />
+                </Reveal>
+              )}
+
+              {explainerFirst && (
+                <Reveal index={1} as="section" aria-label="How fall detection works">
+                  <SectionLabel icon={<InfoIcon size={20} />} tint="neutral">
+                    How fall detection works
+                  </SectionLabel>
+                  <FallWindowCard onOpen={() => onOpen("fallWindow")} />
                 </Reveal>
               )}
 
@@ -391,6 +452,20 @@ function Overview({
                 <SleepCard night={night} onOpen={() => onOpen("sleep")} />
               </Reveal>
 
+              {sample && sampleSince !== null && (
+                <Reveal index={5} as="section" aria-label="Fall detection, sample">
+                  <SectionLabel icon={<ShieldIcon size={20} />} tint="mint">
+                    Fall detection
+                  </SectionLabel>
+                  <FallCard
+                    fall={sampleFall(sampleSince)}
+                    now={now}
+                    sample
+                    onOpen={() => onOpen("fallWindow")}
+                  />
+                </Reveal>
+              )}
+
               {feed.fall != null && (
                 <Reveal index={5} as="section" aria-label="Fall detection">
                   <SectionLabel icon={<ShieldIcon size={20} />} tint="mint">
@@ -430,7 +505,7 @@ function Overview({
             </>
           )}
 
-          {!feed.loading && (
+          {!feed.loading && !explainerFirst && (
             <Reveal index={7} as="section" aria-label="How fall detection works">
               <SectionLabel icon={<InfoIcon size={20} />} tint="neutral">
                 How fall detection works
